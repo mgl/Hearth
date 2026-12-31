@@ -116,6 +116,21 @@ jobs:
         run: >-
           scripts/ci-run.sh cargo test --workspace --tests --profile ci --locked
           --features hearth-server/otel -- --skip voice_over_weak_networks
+      # what bots are written with, each in its language: the runner has Go
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: runner.os == 'Linux'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: runner.os == 'Linux'
+        with:
+          node-version: 26
+      - name: Kits for bots
+        if: runner.os == 'Linux'
+        env:
+          CARGO_ARGS: --workspace --profile ci --features hearth-server/otel
+        run: |
+          python3 -m venv target/kits
+          target/kits/bin/pip install -q -r sdk/python/requirements-test.txt
+          PATH=$PWD/target/kits/bin:$PATH scripts/ci-run.sh scripts/kits.sh
       # the release's packages, installed then removed as a user would
       - name: Packages
         if: runner.os != 'Linux'

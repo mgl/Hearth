@@ -1,6 +1,6 @@
 use anyhow::Result;
-use clap::Parser;
-use hearth_bot::{Bot, Config, config};
+use clap::{Parser, Subcommand};
+use hearth_bot::{Bot, Config, Lang, config, new};
 use std::path::PathBuf;
 
 #[global_allocator]
@@ -19,11 +19,36 @@ struct Args {
     /// Log format: `text` or `json`.
     #[arg(long, default_value = "text", env = "HEARTH_LOG_FORMAT")]
     log_format: String,
+    #[command(subcommand)]
+    what: Option<What>,
+}
+
+#[derive(Subcommand)]
+enum What {
+    /// Write a new bot in a folder of its own, ready to run.
+    New {
+        /// The folder, whose name is that of the bot.
+        folder: PathBuf,
+        #[arg(long, value_enum, default_value = "python")]
+        lang: Lang,
+        /// Your own link, from "Copy my link" in the app.
+        #[arg(long)]
+        owner: Option<String>,
+    },
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(What::New {
+        folder,
+        lang,
+        owner,
+    }) = args.what
+    {
+        print!("{}", new(&folder, lang, owner.as_deref())?);
+        return Ok(());
+    }
     if args.example {
         print!("{}", config::SAMPLE);
         return Ok(());

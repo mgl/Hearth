@@ -24,6 +24,7 @@ mod past;
 mod people;
 mod progress;
 mod scale;
+mod wishes;
 
 fn connected() -> NetEvent {
     NetEvent::Connected {

@@ -67,6 +67,7 @@ impl Club {
                 name: id.to_string(),
                 color: 1,
                 moderates,
+                by_bots: false,
             };
             c.does(ANN, role).await;
         }

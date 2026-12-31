@@ -8,7 +8,7 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 
 /// Events that wait for a program that is slow or starting again.
@@ -34,6 +34,8 @@ pub struct Line {
 /// From the program, or about it.
 #[derive(Debug)]
 pub enum Said {
+    /// It starts: what to tell it first.
+    Starts(oneshot::Sender<String>),
     Asked(Asked),
     /// It wrote something else.
     Wrong(String),
@@ -47,18 +49,13 @@ pub struct Script {
 }
 
 impl Script {
-    /// `ready` is the line that the program gets first, each time.
-    pub fn start(
-        run: Vec<String>,
-        folder: PathBuf,
-        ready: watch::Receiver<String>,
-    ) -> (Self, mpsc::Receiver<Said>) {
+    /// The program gets first, each time, what [`Said::Starts`] is answered.
+    pub fn start(run: Vec<String>, folder: PathBuf) -> (Self, mpsc::Receiver<Said>) {
         let (lines, to_tell) = mpsc::channel(WAITING);
         let (said, heard) = mpsc::channel(64);
         let keeper = Keeper {
             run,
             folder,
-            ready,
             lines: to_tell,
             said,
             holding: None,
@@ -82,7 +79,6 @@ impl Script {
 struct Keeper {
     run: Vec<String>,
     folder: PathBuf,
-    ready: watch::Receiver<String>,
     lines: mpsc::Receiver<Line>,
     said: mpsc::Sender<Said>,
     /// Being written when the program stopped: for the next one.
@@ -160,7 +156,11 @@ impl Keeper {
     }
 
     async fn tell(&mut self, mut input: ChildStdin) -> bool {
-        let ready = self.ready.borrow_and_update().clone();
+        let (tell, told) = oneshot::channel();
+        let _ = self.said.send(Said::Starts(tell)).await;
+        let Ok(ready) = told.await else {
+            return false;
+        };
         if write(&mut input, &ready).await.is_err() {
             return false;
         }
@@ -238,16 +238,20 @@ mod tests {
     use super::*;
     use crate::talk::Do;
 
-    fn sh(script: &str) -> (Script, mpsc::Receiver<Said>, watch::Sender<String>) {
-        let (ready, r) = watch::channel("ready".to_string());
+    fn sh(script: &str) -> (Script, mpsc::Receiver<Said>) {
         let run = ["sh", "-c", script].map(String::from).to_vec();
-        let (s, heard) = Script::start(run, std::env::temp_dir(), r);
-        (s, heard, ready)
+        let (s, heard) = Script::start(run, std::env::temp_dir());
+        (s, heard)
     }
 
     async fn next(heard: &mut mpsc::Receiver<Said>) -> Said {
-        let said = timeout(Duration::from_secs(20), heard.recv()).await;
-        said.expect("in time").expect("still there")
+        loop {
+            let said = timeout(Duration::from_secs(20), heard.recv()).await;
+            match said.expect("in time").expect("still there") {
+                Said::Starts(tell) => tell.send("ready".into()).unwrap(),
+                said => return said,
+            }
+        }
     }
 
     fn place() -> Place {
@@ -294,7 +298,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_program_is_told_and_heard() {
-        let (s, mut heard, _ready) = sh(ECHO);
+        let (s, mut heard) = sh(ECHO);
         assert_eq!(echoed(&mut heard).await, "ready");
         assert!(s.tell(line("one")));
         let mut read = false;
@@ -304,6 +308,7 @@ mod tests {
                 Said::Read(p) => read = p == place(),
                 Said::Asked(_) => said = true,
                 Said::Wrong(e) => panic!("{e}"),
+                Said::Starts(_) => panic!("it did not stop"),
             }
         }
         let stopping = Instant::now();
@@ -314,11 +319,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_program_that_stops_starts_again_and_misses_nothing() {
-        let (s, mut heard, ready) =
-            sh(&format!("read first; echo \"[$first\"; {ECHO} | head -n 1"));
+        let (s, mut heard) = sh(&format!("read first; echo \"[$first\"; {ECHO} | head -n 1"));
         // it is told that it is ready, and what it writes then is no JSON
         assert!(matches!(next(&mut heard).await, Said::Wrong(_)));
-        ready.send("changed".into()).unwrap();
         assert!(s.tell(line("one")));
         assert_eq!(echoed(&mut heard).await, "one");
         drop(s);
@@ -327,7 +330,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_program_that_does_not_end_is_stopped() {
-        let (s, mut heard, _ready) = sh("echo {}; exec sleep 600");
+        let (s, mut heard) = sh("echo {}; exec sleep 600");
         assert!(matches!(next(&mut heard).await, Said::Wrong(_)));
         let stopping = Instant::now();
         s.stop().await;
@@ -336,7 +339,7 @@ mod tests {
 
     #[tokio::test]
     async fn events_wait_for_it_up_to_a_limit() {
-        let (s, _heard, _ready) = sh("exec sleep 600");
+        let (s, _heard) = sh("exec sleep 600");
         // some more fit in the pipe
         let big = "x".repeat(100_000);
         let taken = (0..2 * WAITING).filter(|_| s.tell(line(&big))).count();

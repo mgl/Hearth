@@ -1,12 +1,11 @@
 //! The bot: between the people, its program and its webhooks.
 
 use crate::config::Config;
-use crate::known::{Known, reference, say};
+use crate::known::{Known, commands_of, reference, say};
 use crate::script::{Line, Said, Script};
 use crate::talk::{Asked, Place, Ref, Told};
 use crate::webhooks::{self, Post};
 use anyhow::{Context, Result, bail, ensure};
-use hearth_client::commands::BotCommand;
 use hearth_client::{
     AlertSettings, ClientConfig, ClientHandle, Command, ConnState, ConvId, Event, IdentityKey,
     Invite, MessageStatus, MessageView, MsgId, Preferences, Privacy, Snapshot, make_picture,
@@ -15,7 +14,7 @@ use hearth_client::{
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 
 /// Asked of the client after each thing to do, which it answers at once: what
 /// it told in between is how that went.
@@ -81,7 +80,6 @@ pub struct Bot {
     client: ClientHandle,
     /// Asked of the client, in order.
     doing: VecDeque<Doing>,
-    ready: watch::Sender<String>,
     script: Option<Script>,
     said: mpsc::Receiver<Said>,
     posts: mpsc::Receiver<Post>,
@@ -121,7 +119,6 @@ impl Bot {
             name: config.name.clone(),
             relay: Some(config.relay.clone()),
         };
-        let (ready, _) = watch::channel(String::new());
         let (posting, posts) = mpsc::channel(64);
         let webhooks = match config.webhooks.clone() {
             Some(w) => Some(webhooks::serve(w, posting).await?),
@@ -131,7 +128,6 @@ impl Bot {
             known: Known::new(client.me, config, &snapshot),
             client,
             doing: VecDeque::new(),
-            ready,
             script: None,
             said: mpsc::channel(1).1,
             posts,
@@ -144,11 +140,10 @@ impl Bot {
             bot.client.send(Command::Accept(conv));
             bot.known.accepted(&conv);
         }
-        bot.get_ready();
         let config = &bot.known.config;
         if !config.run.is_empty() {
             let (run, folder) = (config.run.clone(), config.folder.clone());
-            let (script, said) = Script::start(run, folder, bot.ready.subscribe());
+            let (script, said) = Script::start(run, folder);
             (bot.script, bot.said) = (Some(script), said);
         }
         for m in bot.known.not_given(&snapshot.history) {
@@ -185,11 +180,6 @@ impl Bot {
 
     // ------------------------------------------------------- the program
 
-    /// What the program is told first the next time it starts.
-    fn get_ready(&self) {
-        self.ready.send_replace(json(&self.known.ready()));
-    }
-
     fn tell(&mut self, told: &Told, read: Option<Place>) {
         let Some(script) = &self.script else {
             return;
@@ -209,6 +199,9 @@ impl Bot {
 
     fn said(&mut self, said: Said) {
         match said {
+            Said::Starts(tell) => {
+                let _ = tell.send(json(&self.known.ready()));
+            }
             Said::Asked(Asked { tag, what }) => {
                 let waits = Waits::Program(tag);
                 match self.known.command(what) {
@@ -236,7 +229,7 @@ impl Bot {
     fn post(&mut self, p: Post) {
         let waits = Waits::Webhook(p.answer);
         match self.known.place_named(&p.to) {
-            Ok(place) => self.start_doing(say(place, p.text, None), waits),
+            Ok(place) => self.start_doing(say(place, p.text, None, None), waits),
             Err(why) => {
                 tracing::warn!("a webhook goes nowhere: {why}");
                 self.answer(waits, Err(why));
@@ -279,7 +272,7 @@ impl Bot {
                 self.answer(d.waits, d.failed.map_or(Ok(sent), Err));
             }
             Event::Message(m) if m.outgoing => {
-                self.known.channels.note(m.id, m.channel.as_ref());
+                self.known.channels.note(&m);
                 // a file shows once it was opened, in the middle of other things
                 let first = self.doing.front_mut().filter(|_| m.attachment.is_none());
                 if let Some(d) = first {
@@ -316,16 +309,24 @@ impl Bot {
                     self.client.send(Command::Accept(ConvId::Group(g.id)));
                     g.accepted = true;
                 }
-                if let Some(group) = self.known.group_changed(g) {
-                    self.get_ready();
-                    self.tell(&Told::Group(group), None);
+                for t in self.known.group_changed(g) {
+                    self.tell(&t, None);
                 }
             }
             Event::GroupRemoved(id) => {
                 if let Some(group) = self.known.group_gone(id) {
-                    self.get_ready();
                     self.tell(&Told::Left { group }, None);
                 }
+            }
+            Event::Acted {
+                conv,
+                channel,
+                from,
+                on,
+                act,
+            } => {
+                let told = self.known.act(Place { conv, channel }, &from, on, act);
+                self.tell(&told, None);
             }
             Event::FileSaved { conv, id } => {
                 let message = Ref { conv, id };
@@ -366,7 +367,7 @@ impl Bot {
     }
 
     fn message(&mut self, m: &MessageView) {
-        self.known.channels.note(m.id, m.channel.as_ref());
+        self.known.channels.note(m);
         let view = self.known.view(m);
         let place = view.place.clone();
         self.tell(&Told::Message(Box::new(view)), Some(place));
@@ -375,13 +376,9 @@ impl Bot {
 
 /// What makes the profile that of the bot which the file describes.
 fn set_up(config: &Config, picture: Option<Vec<u8>>, now: &Snapshot) -> Vec<Command> {
-    let commands = config.commands.iter().map(|(name, about)| BotCommand {
-        name: name.clone(),
-        about: about.clone(),
-    });
     let mut all = vec![
         Command::Watch(false),
-        Command::ActAsBot(commands.collect()),
+        Command::ActAsBot(commands_of(config, now)),
         Command::SetPrivacy(Privacy {
             requests: config.open,
             ..Privacy::default()
@@ -420,6 +417,7 @@ fn json(told: &Told) -> String {
 mod tests {
     use super::*;
     use crate::known::tests::{contact, games, message};
+    use hearth_client::commands::BotCommand;
     use hearth_client::{Query, Text};
     use serde_json::{Value, json};
     use tokio::time::timeout;
@@ -467,7 +465,10 @@ mod tests {
             let config = "name = 'Dice'\ndata = 'd'\nrelay = '127.0.0.1:9'\nopen = true\n\
                           run = ['sh', '-c', 'cat > told']\n";
             let config = Config::parse(config, &dir).unwrap();
-            let bot = Bot::start(config, None).await.unwrap();
+            let mut bot = Bot::start(config, None).await.unwrap();
+            let starts = bot.said.recv().await.unwrap();
+            assert!(matches!(starts, Said::Starts(_)));
+            bot.said(starts);
             Self { bot, dir }
         }
 
@@ -573,9 +574,9 @@ mod tests {
         a.bot.event(Event::ContactRemoved(ANN));
         assert!(a.bot.known.contacts.is_empty());
         a.bot.event(Event::Group(games()));
-        assert!(a.bot.ready.borrow().contains("Games"));
+        assert!(json(&a.bot.known.ready()).contains("Games"));
         a.bot.event(Event::GroupRemoved(games().id));
-        assert!(!a.bot.ready.borrow().contains("Games"));
+        assert!(!json(&a.bot.known.ready()).contains("Games"));
         let told = a.told(2).await;
         assert_eq!(told[0]["event"], "group");
         assert_eq!(told[1]["event"], "left");
@@ -593,9 +594,17 @@ mod tests {
         a.bot.event(Event::Message(message(3, conv, None, "hi")));
         a.bot.event(Event::MessageDeleted { conv, id });
         a.bot.event(Event::FileSaved { conv, id });
-        let told = a.told(3).await;
+        a.bot.event(Event::Acted {
+            conv,
+            channel: None,
+            from: ANN,
+            on: hearth_client::parts::ActOn::new(id),
+            act: hearth_client::parts::Act::Press("again".into()),
+        });
+        let told = a.told(4).await;
         let events: Vec<_> = told.iter().map(|t| t["event"].as_str().unwrap()).collect();
-        assert_eq!(events, ["message", "deleted", "saved"]);
+        assert_eq!(events, ["message", "deleted", "saved", "act"]);
+        assert_eq!(told[3]["name"], "again");
         assert_eq!(told[0]["message"], told[1]["message"]);
     }
 
@@ -641,6 +650,19 @@ mod tests {
         }
         assert!(!done(&all, open));
         assert!(done(&set_up(&config("open = true\n"), None, &now), open));
+
+        // the commands of the file, or else the last ones of the program
+        let commands = |more: &str, now: &_| -> Vec<String> {
+            match &set_up(&config(more), None, now)[..] {
+                [_, Command::ActAsBot(all), ..] => all.iter().map(|c| c.name.clone()).collect(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let none: [String; 0] = [];
+        assert_eq!(commands("", &now), none);
+        now.bot = Some(vec![BotCommand::new("roll", "")]);
+        assert_eq!(commands("", &now), ["roll"]);
+        assert_eq!(commands("[commands]\nflip = ''\n", &now), ["flip"]);
 
         // nothing again for what is there already
         now.display_name = "Dice".into();

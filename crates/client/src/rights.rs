@@ -6,6 +6,7 @@
 //! messages that each member checks ([`GroupState::moderates`]).
 
 use crate::content::GroupState;
+use crate::group::Wish;
 use hearth_crypto::prims::sha256;
 use hearth_crypto::sender_key::GroupId;
 use hearth_proto::IdentityKey;
@@ -27,6 +28,8 @@ pub struct Role {
     pub color: u8,
     /// They may delete the messages of members, and remove and ban them.
     pub moderates: bool,
+    /// Bots may give it, and take it back: never one that moderates.
+    pub by_bots: bool,
 }
 
 /// Whom something is for. Administrators always are among them.
@@ -180,6 +183,23 @@ impl GroupState {
         under.copied().collect()
     }
 
+    /// Whether `by` may have this done: an administrator, and a bot for a
+    /// role left to bots. A bot gives none to itself nor to another.
+    pub fn gives(&self, by: &IdentityKey, wish: &Wish) -> bool {
+        let Some(role) = self.roles.iter().find(|r| r.id == wish.role) else {
+            return false;
+        };
+        let left = role.by_bots && !role.moderates && self.bot(&wish.member).is_none();
+        self.members.contains(&wish.member)
+            && (self.rank(by).is_some() || self.bot(by).is_some() && left)
+    }
+
+    /// Whether the person of `wish` has its role.
+    pub fn holds(&self, wish: &Wish) -> bool {
+        let held = self.holders.get(&wish.member);
+        held.is_some_and(|held| held.contains(&wish.role))
+    }
+
     /// What the sender keys of a channel go by. Those of all the channels that
     /// everyone reads are the group's own. Any other has its own keys: who has
     /// a key reads all that it seals, wherever they find it.
@@ -218,6 +238,7 @@ mod tests {
             name: id.to_string(),
             color: 0,
             moderates,
+            by_bots: false,
         }
     }
 

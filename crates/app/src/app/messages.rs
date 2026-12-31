@@ -105,7 +105,7 @@ const NEAR: usize = 16;
 /// or the name of its file.
 pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
     let holds = |l: &&str| words.iter().any(|w| l.to_lowercase().contains(w));
-    let body = plain(&m.body);
+    let body = plain(&m.text());
     let line = body.lines().find(holds).or(body.lines().next());
     match (&m.attachment, line) {
         _ if m.removed.is_some() => t!("Deleted message").into(),
@@ -469,9 +469,9 @@ impl HearthApp {
             true => t!("You").into(),
             false => self.name_of(&m.from),
         };
-        let text = match m.body.is_empty() {
-            true => excerpt(m, &[]),
-            false => plain(&m.body),
+        let text = match m.text().as_ref() {
+            "" => excerpt(m, &[]),
+            text => plain(text),
         };
         let mut told = format!("{from}, {}: {text}", fmt_clock(m.ts));
         let state = match m.status {
@@ -569,6 +569,19 @@ impl HearthApp {
             .map(|a| self.render_attachment(&m, &a, p, cx));
         let link = m.preview.clone();
         let link = link.map(|preview| self.render_preview(&m, &preview, p, cx));
+        let text = (!m.body.is_empty()).then(|| {
+            div()
+                .text_color(if pending { p.muted_fg } else { p.fg })
+                .child(self.render_text(ix, &m, p, cx))
+        });
+        let parts = m.parts.clone();
+        let text = match parts.as_ref().and_then(|parts| parts.card.as_ref()) {
+            Some(card) => Some(self.render_card(card, text, p)),
+            None => text,
+        };
+        let rows = parts.filter(|parts| !parts.rows.is_empty());
+        let rows = rows.map(|parts| self.render_rows(&m, &parts.rows, p, cx));
+        let asides = self.render_asides(ix, &m, p, cx);
         let body = h_flex()
             .items_start()
             .gap_2()
@@ -596,15 +609,10 @@ impl HearthApp {
                             .child(icon(I::Trash, 13., p.muted_fg).flex_none())
                             .child(div().flex_1().min_w_0().italic().child(text))
                     }))
-                    .when(!m.body.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_color(if pending { p.muted_fg } else { p.fg })
-                                .child(self.render_text(ix, &m, p, cx)),
-                        )
-                    })
+                    .children(text)
                     .children(attachment)
                     .children(link)
+                    .children(rows)
                     .when(m.pinned(), |d| {
                         d.child(
                             h_flex()
@@ -621,6 +629,7 @@ impl HearthApp {
                     .when(!m.reactions.is_empty(), |d| {
                         d.child(self.render_reactions(&m, p, cx))
                     })
+                    .children(asides)
                     .when(failed, |d| {
                         d.child(
                             h_flex()
@@ -1032,8 +1041,8 @@ impl HearthApp {
                         }),
                 )
             });
-        let copy = (!m.body.is_empty()).then(|| {
-            let body = m.body.clone();
+        let body = m.text().into_owned();
+        let copy = (!body.is_empty()).then(|| {
             button("copy", I::Copy, t!("Copy the text"))
                 .on_click(move |_, _, cx| menus::copy(body.clone(), cx))
         });

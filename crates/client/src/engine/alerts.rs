@@ -132,7 +132,7 @@ impl Engine {
             _ if !self.st.alerts.preview => text!("New message"),
             Some(a) if a.is_voice() => text!("Voice message"),
             Some(a) if m.body.is_empty() => a.name.clone().into(),
-            _ => plain(&m.body)
+            _ => plain(&m.text())
                 .chars()
                 .take(ALERT_TEXT)
                 .collect::<String>()

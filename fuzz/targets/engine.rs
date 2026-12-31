@@ -3,10 +3,14 @@
 //! groups, history and voice channels stay sound (`Bench::check`).
 #![no_main]
 
-use hearth_client::commands::BotCommand;
+use hearth_client::commands::{BotCommand, Kind, Opt};
 use hearth_client::fuzz::{
     Admin, Beat, Bench, BotAccess, Card, Change, DirectContent, FileRef, GroupContent, GroupDelta,
-    GroupState, Message, Own, Part, Said,
+    GroupState, Message, Own, Part, Said, Wish,
+};
+use hearth_client::parts::{
+    Act, ActOn, Answer, Button, Card as Around, Choice, Does, Field, Form, Look, Menu, Parts,
+    Question, Row,
 };
 use hearth_client::{
     Access, Audience, Callers, Channel, Command, ConvAlerts, ConvId, GroupId, GroupInvite,
@@ -71,7 +75,7 @@ fn access(n: u8) -> Access {
 
 fn change(n: u8, name: String) -> Change {
     let on = n & 1 == 0;
-    match (n >> 1) % 6 {
+    match (n >> 1) % 7 {
         0 => Change::Edit(name),
         1 => Change::Delete,
         2 => Change::React {
@@ -80,12 +84,93 @@ fn change(n: u8, name: String) -> Change {
         },
         3 => Change::React { emoji: name, on },
         4 => Change::Pin { on, at: number(n) },
+        5 => Change::Parts {
+            parts: on.then(|| parts(&name, n)),
+            body: name,
+        },
         _ => Change::Preview(Preview {
             url: name.clone(),
             title: name.clone(),
             text: name,
             picture: None,
         }),
+    }
+}
+
+/// What a bot puts under a message.
+fn parts(name: &str, b: u8) -> Parts {
+    let key = NAMES[usize::from(b & 3)].to_string();
+    let button = |does| Button {
+        label: name.into(),
+        look: Look::Primary,
+        does,
+        off: b & 16 != 0,
+    };
+    let choice = |value: &str| Choice {
+        value: value.into(),
+        label: name.into(),
+        about: name.into(),
+    };
+    let field = Field {
+        name: name.into(),
+        value: name.into(),
+        short: b & 8 == 0,
+    };
+    let around = Around {
+        title: name.into(),
+        color: Some(b),
+        fields: vec![field; usize::from(b >> 6)],
+    };
+    let menu = Menu {
+        key: NAMES[usize::from(b >> 2 & 3)].into(),
+        hint: name.into(),
+        options: NAMES.iter().map(|n| choice(n)).collect(),
+        least: b >> 6,
+        most: b >> 4 & 3,
+        off: false,
+    };
+    let buttons = vec![
+        button(Does::Tell(key)),
+        button(Does::Open(format!("https://{name}"))),
+    ];
+    Parts {
+        card: (b & 32 == 0).then_some(around),
+        rows: vec![Row::Buttons(buttons), Row::Menu(menu)],
+    }
+}
+
+/// What someone does with it.
+fn act(key: String, name: &str, b: u8) -> Act {
+    match b >> 2 & 3 {
+        0 | 1 => Act::Press(key),
+        2 => Act::Choose {
+            key,
+            values: vec![NAMES[usize::from(b >> 6)].into()],
+        },
+        _ => Act::Fill {
+            answers: vec![(key.clone(), name.into())],
+            key,
+        },
+    }
+}
+
+/// What a bot answers to that.
+fn answer(key: String, name: String, b: u8) -> Option<Answer> {
+    match b >> 2 & 3 {
+        0 => None,
+        1 => Some(Answer::Aside(name)),
+        _ => Some(Answer::Ask(Form {
+            questions: vec![Question {
+                key: key.clone(),
+                label: name.clone(),
+                hint: name.clone(),
+                value: name.clone(),
+                required: b < 128,
+                long: b & 64 == 0,
+            }],
+            key,
+            title: name,
+        })),
     }
 }
 
@@ -194,6 +279,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                                 name: name.clone(),
                                 color: a,
                                 moderates: i == 0,
+                                by_bots: i == 1,
                             })
                             .collect(),
                         holders: [(from, [0, 1].into()), (other, [u32::from(a % 3)].into())].into(),
@@ -399,6 +485,12 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                             on,
                         },
                         Change::Pin { on, .. } => Command::PinMessage { conv, id, on },
+                        Change::Parts { body, parts } => Command::SetParts {
+                            conv,
+                            id,
+                            body,
+                            parts,
+                        },
                         Change::Preview(p) => Command::Forward {
                             conv,
                             id,
@@ -507,6 +599,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         name,
                         color: b,
                         moderates: a < 128,
+                        by_bots: a % 2 == 0,
                     },
                     5 => Command::RemoveRole {
                         group,
@@ -529,8 +622,83 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     let command = BotCommand {
                         name: NAMES[usize::from(b >> 2 & 3)].into(),
                         about: name.clone(),
+                        options: vec![
+                            Opt {
+                                name: name.clone(),
+                                about: name.clone(),
+                                kind: match b % 3 {
+                                    0 => Kind::Text,
+                                    1 => Kind::Person,
+                                    _ => Kind::Choice(vec![name.clone(); 2]),
+                                },
+                                required: b < 128,
+                            };
+                            usize::from(b >> 6)
+                        ],
                     };
-                    match a % 8 {
+                    let on = ActOn {
+                        message: id,
+                        act: [b >> 4 & 3; 16],
+                    };
+                    let conv =
+                        [ConvId::Group(group), ConvId::Direct(from)][usize::from(b >> 2 & 1)];
+                    let key = NAMES[usize::from(b & 3)].to_string();
+                    match a % 20 {
+                        8 | 9 => {
+                            let parts = parts(&name, b);
+                            let channel = Some("general".into());
+                            bench.command(Command::SendParts {
+                                conv,
+                                channel,
+                                body: name,
+                                reply: None,
+                                parts,
+                            })
+                        }
+                        10 => bench.command(Command::SetParts {
+                            conv,
+                            id,
+                            parts: (b < 128).then(|| parts(&name, b)),
+                            body: name,
+                        }),
+                        11 => {
+                            let message = Message {
+                                parts: Some(parts(&name, b)),
+                                ..Message::text(id, ts, name.clone())
+                            };
+                            let channel = "general".into();
+                            bench.direct(from, DirectContent::Message(message.clone()));
+                            say(bench, GroupContent::Message { channel, message })
+                        }
+                        12 => bench.command(Command::Act {
+                            conv,
+                            on,
+                            act: act(key, &name, b),
+                        }),
+                        13 | 14 => {
+                            let group = (b < 128).then_some(group);
+                            let act = act(key, &name, b);
+                            bench.direct(from, DirectContent::Act { group, on, act })
+                        }
+                        15 | 16 => {
+                            let answer = answer(key, name, b);
+                            match a % 40 < 20 {
+                                true => bench.direct(from, DirectContent::Answer { on, answer }),
+                                false => bench.command(Command::Answer {
+                                    to: from,
+                                    on,
+                                    answer: answer.unwrap_or(Answer::Aside(String::new())),
+                                }),
+                            }
+                        }
+                        17 => {
+                            let wish = Wish {
+                                role: u32::from(b & 3),
+                                member: other,
+                                on: b < 128,
+                            };
+                            bench.direct(from, DirectContent::Wish { group, wish })
+                        }
                         0 | 1 => bench.direct(from, DirectContent::Bot(vec![command])),
                         2 => bench.command(Command::ActAsBot(vec![command])),
                         3 => bench.command(Command::SetBotAccess {
@@ -554,6 +722,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     let commands = vec![BotCommand {
                         name: name.clone(),
                         about: name.clone(),
+                        options: Vec::new(),
                     }];
                     let commands = (b % 8 < 4).then_some(commands);
                     let cards = vec![Card {

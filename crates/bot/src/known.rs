@@ -2,34 +2,43 @@
 
 use crate::config::{Config, Webhook};
 use crate::talk::{
-    Attached, Channel, Command as Order, Do, Group, Message, Place, Reaction, Ref, Told, Who,
+    Act, ActRef, Attached, Channel, Command as Order, Do, Given, Group, Member, Message, Place,
+    Reaction, Ref, Told, Who,
 };
-use hearth_client::commands::Called;
+use hearth_client::commands::{self, BotCommand, Called};
+use hearth_client::parts::{self, ActOn, Answer, Form};
 use hearth_client::{
     Command, ContactView, ConvId, GroupId, GroupView, IdentityKey, MessageView, MsgId, Snapshot,
     identity_to_string,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::mem::take;
 
 /// In which channel the last messages are, to answer them there.
 #[derive(Default)]
 pub struct Channels {
     of: HashMap<MsgId, String>,
+    /// Of these, those that others wrote.
+    others: HashSet<MsgId>,
     order: VecDeque<MsgId>,
 }
 
 impl Channels {
     const MAX: usize = 20_000;
 
-    pub fn note(&mut self, id: MsgId, channel: Option<&String>) {
-        let Some(channel) = channel else { return };
-        if self.of.insert(id, channel.clone()).is_none() {
-            self.order.push_back(id);
+    pub fn note(&mut self, m: &MessageView) {
+        let Some(channel) = &m.channel else { return };
+        if self.of.insert(m.id, channel.clone()).is_none() {
+            self.order.push_back(m.id);
+        }
+        if !m.outgoing {
+            self.others.insert(m.id);
         }
         if self.order.len() > Self::MAX
             && let Some(first) = self.order.pop_front()
         {
             self.of.remove(&first);
+            self.others.remove(&first);
         }
     }
 }
@@ -40,16 +49,30 @@ pub struct Known {
     pub contacts: HashMap<IdentityKey, ContactView>,
     pub groups: HashMap<ConvId, GroupView>,
     pub channels: Channels,
+    /// Those of the file, until the program gives its own.
+    pub commands: Vec<BotCommand>,
+}
+
+/// Those of the file, or else those that the program gave when it last ran:
+/// what came since is read with them.
+pub fn commands_of(config: &Config, now: &Snapshot) -> Vec<BotCommand> {
+    if config.commands.is_empty() {
+        return now.bot.clone().unwrap_or_default();
+    }
+    let all = config.commands.iter();
+    all.map(|(name, about)| BotCommand::new(name, about))
+        .collect()
 }
 
 impl Known {
     pub fn new(me: IdentityKey, config: Config, now: &Snapshot) -> Self {
         let mut channels = Channels::default();
         for m in now.history.iter().flat_map(|(_, h)| h) {
-            channels.note(m.id, m.channel.as_ref());
+            channels.note(m);
         }
         let groups = now.groups.iter().cloned();
         Self {
+            commands: commands_of(&config, now),
             me,
             config,
             contacts: now.contacts.iter().map(|c| (c.id, c.clone())).collect(),
@@ -104,6 +127,14 @@ impl Known {
         Who::new(id, self.name_of(id, group))
     }
 
+    fn member(&self, id: &IdentityKey, g: &GroupView) -> Member {
+        Member {
+            who: self.who(id, Some(g)),
+            admin: g.admins.contains(id),
+            roles: g.roles_of(id).map(|r| r.name.clone()).collect(),
+        }
+    }
+
     fn group(&self, g: &GroupView) -> Group {
         let conv = ConvId::Group(g.id);
         let channel = |name: &String| Channel {
@@ -121,7 +152,12 @@ impl Known {
             name: g.name.clone(),
             channels: g.channels.iter().map(|c| channel(&c.name)).collect(),
             reads_all: g.bot(&self.me).is_none_or(|b| b.reads_all),
-            members: g.members.iter().map(|m| self.who(m, Some(g))).collect(),
+            members: g.members.iter().map(|m| self.member(m, g)).collect(),
+            gives: (g.roles.iter().filter(|r| r.by_bots))
+                .map(|r| r.name.clone())
+                .collect(),
+            roles: g.roles.iter().map(|r| r.name.clone()).collect(),
+            moderates: g.moderates,
         }
     }
 
@@ -134,12 +170,49 @@ impl Known {
         }
     }
 
-    /// What to tell the program of `g`, which is new or changed, if anything.
-    pub fn group_changed(&mut self, g: GroupView) -> Option<Group> {
-        let told = g.accepted.then(|| self.group(&g));
-        let before = self.groups.insert(ConvId::Group(g.id), g);
-        let before = before.filter(|g| g.accepted).map(|g| self.group(&g));
-        told.filter(|g| before.as_ref() != Some(g))
+    /// What to tell the program of `g`, which is new or changed.
+    pub fn group_changed(&mut self, g: GroupView) -> Vec<Told> {
+        let conv = ConvId::Group(g.id);
+        let mut before = self.groups.insert(conv, g);
+        let now = &self.groups[&conv];
+        // each message changes those
+        if let Some(b) = &mut before {
+            (b.unread, b.left_out) = (now.unread, now.left_out);
+            b.unread_in.clone_from(&now.unread_in);
+        }
+        if !now.accepted || before.as_ref() == Some(now) {
+            return Vec::new();
+        }
+        let mut told = self.group(now);
+        let Some(before) = before.filter(|g| g.accepted) else {
+            return vec![Told::Group(told)];
+        };
+        let mut old = self.group(&before);
+        let (are, were) = (take(&mut told.members), take(&mut old.members));
+        let other = told != old;
+        let group = told.place.clone();
+        let mut all = Vec::new();
+        if other {
+            // first: it says who is there
+            told.members.clone_from(&are);
+            all.push(Told::Group(told));
+        }
+        let mut before: HashMap<_, _> = were.into_iter().map(|m| (m.who.id.clone(), m)).collect();
+        let mut new = Vec::new();
+        for member in are {
+            let group = group.clone();
+            match before.remove(&member.who.id) {
+                None => new.push(Told::Joined { group, member }),
+                Some(was) if !other && was != member => new.push(Told::Member { group, member }),
+                Some(_) => {}
+            }
+        }
+        all.extend(before.into_values().map(|m| Told::Gone {
+            group: group.clone(),
+            who: m.who,
+        }));
+        all.extend(new);
+        all
     }
 
     /// What to tell it when the bot is no longer in a group.
@@ -193,7 +266,7 @@ impl Known {
             group: group.map(|g| g.name.clone()),
             channel: m.channel.clone(),
             text: m.body.clone(),
-            command: self.called(&m.body).filter(|_| !m.forwarded),
+            command: self.called(&m.body, group).filter(|_| !m.forwarded),
             mentioned: !hearth_client::mentions::mentions(&m.body, &self.config.name).is_empty(),
             reply_to: reply,
             file,
@@ -203,16 +276,72 @@ impl Known {
     }
 
     /// The command of a message, if it is one of the bot's.
-    fn called(&self, body: &str) -> Option<Order> {
+    fn called(&self, body: &str, group: Option<&GroupView>) -> Option<Order> {
         let called = Called::parse(body)?;
         let args = called.args(&self.config.name)?;
         let name = called.name.to_ascii_lowercase();
-        let mut known = self.config.commands.keys();
-        let ours = self.config.commands.is_empty() || known.any(|k| k.eq_ignore_ascii_case(&name));
-        ours.then(|| Order {
+        let mut order = Order {
             name,
             args: args.into(),
-        })
+            options: Default::default(),
+            wrong: None,
+        };
+        let mut known = self.commands.iter();
+        let Some(command) = known.find(|c| c.name.eq_ignore_ascii_case(&order.name)) else {
+            return self.commands.is_empty().then_some(order);
+        };
+        let names_someone = command
+            .options
+            .iter()
+            .any(|o| o.kind == commands::Kind::Person);
+        let people: Vec<_> = group.filter(|_| names_someone).map_or(Vec::new(), |g| {
+            let people = g.members.iter().map(|m| self.who(m, Some(g)));
+            people.collect()
+        });
+        let names: Vec<_> = people.iter().map(|p| &p.name[..]).collect();
+        match command.read(args, &names) {
+            Err(_) => order.wrong = Some(command.usage()),
+            Ok(given) => {
+                let options = command.options.iter().zip(given);
+                let options = options.filter_map(|(o, given)| {
+                    let given = match given {
+                        commands::Given::Nothing => return None,
+                        commands::Given::Text(t) => Given::Text(t),
+                        commands::Given::Number(n) => Given::Number(n),
+                        commands::Given::Person(i) => Given::Person(people[i].clone()),
+                    };
+                    Some((o.name.clone(), given))
+                });
+                order.options = options.collect();
+            }
+        }
+        Some(order)
+    }
+
+    /// What the program is told when `from` does this.
+    pub fn act(&self, place: Place, from: &IdentityKey, on: ActOn, act: parts::Act) -> Told {
+        let conv = place.conv;
+        let (name, values, answers) = match act {
+            parts::Act::Press(name) => (name, None, None),
+            parts::Act::Choose { key, values } => (key, Some(values), None),
+            parts::Act::Fill { key, answers } => (key, None, Some(answers.into_iter().collect())),
+        };
+        Told::Act(Box::new(Act {
+            act: ActRef {
+                conv,
+                on,
+                from: *from,
+            },
+            message: Ref {
+                conv,
+                id: on.message,
+            },
+            place,
+            from: self.who(from, self.groups.get(&conv)),
+            name,
+            values,
+            answers,
+        }))
     }
 
     /// The messages that came before the bot stopped, and that its program
@@ -259,13 +388,13 @@ impl Known {
             .ok_or_else(|| "the bot is not there".into())
     }
 
-    pub fn command(&self, what: Do) -> Result<Command, String> {
+    pub fn command(&mut self, what: Do) -> Result<Command, String> {
         Ok(match what {
-            Do::Send { place, text } => {
+            Do::Send { place, text, parts } => {
                 self.is_there(&place)?;
-                say(place, text, None)
+                say(place, text, None, parts.check()?)
             }
-            Do::Reply { to, text } => {
+            Do::Reply { to, text, parts } => {
                 let channel = match to.conv {
                     ConvId::Direct(_) => None,
                     ConvId::Group(_) => {
@@ -278,17 +407,98 @@ impl Known {
                     channel,
                 };
                 self.is_there(&place)?;
-                say(place, text, Some(to.id))
+                say(place, text, Some(to.id), parts.check()?)
             }
-            Do::Edit { message, text } => Command::EditMessage {
+            Do::Edit {
+                message,
+                text,
+                parts,
+            } => Command::SetParts {
                 conv: message.conv,
                 id: message.id,
                 body: text,
+                parts: parts.check()?,
             },
-            Do::Delete { message } => Command::DeleteMessage {
-                conv: message.conv,
-                id: message.id,
+            Do::Delete { message } => {
+                match (self.channels.others.contains(&message.id), message.conv) {
+                    (true, ConvId::Group(group)) => Command::RemoveMessage {
+                        group,
+                        id: message.id,
+                    },
+                    (_, conv) => Command::DeleteMessage {
+                        conv,
+                        id: message.id,
+                    },
+                }
+            }
+            Do::Aside { to, text } => Command::Answer {
+                to: to.from,
+                on: to.on,
+                answer: Answer::Aside(text),
             },
+            Do::Form {
+                to,
+                name,
+                title,
+                questions,
+            } => {
+                let asked = questions.len();
+                let questions = questions.into_iter().map(Into::into).collect();
+                let form = Form {
+                    key: name,
+                    title,
+                    questions,
+                };
+                let form = form.clean().filter(|f| f.questions.len() == asked);
+                let form = form.ok_or("a form has a name, and 1 to 5 questions that differ")?;
+                Command::Answer {
+                    to: to.from,
+                    on: to.on,
+                    answer: Answer::Ask(form),
+                }
+            }
+            Do::Commands { commands } => {
+                let given = commands.len();
+                let new = commands::clean_commands(commands.into_iter().map(Into::into).collect());
+                if new.len() != given {
+                    return Err("a command has a name of letters, digits, - and _, once, and there are 50 at most".into());
+                }
+                self.commands = new.clone();
+                Command::ActAsBot(new)
+            }
+            Do::Remove { group, who, ban } => {
+                let ConvId::Group(group) = group.conv else {
+                    return Err("this is no group".into());
+                };
+                let member = who.0;
+                match ban {
+                    true => Command::BanGroupMember {
+                        group,
+                        member,
+                        messages: false,
+                    },
+                    false => Command::RemoveGroupMember { group, member },
+                }
+            }
+            Do::GiveRole {
+                group,
+                who,
+                role,
+                on,
+            } => {
+                let ConvId::Group(id) = group.conv else {
+                    return Err("this is no group".into());
+                };
+                let known = self.groups.get(&group.conv);
+                let mut roles = known.into_iter().flat_map(|g| &g.roles);
+                let left = roles.find(|r| r.name == role && r.by_bots);
+                Command::GiveRole {
+                    group: id,
+                    id: left.ok_or("no role of this name is left to bots")?.id,
+                    member: who.0,
+                    on,
+                }
+            }
             Do::React { message, emoji, on } => Command::React {
                 conv: message.conv,
                 id: message.id,
@@ -334,7 +544,21 @@ impl Known {
     }
 }
 
-pub fn say(place: Place, body: String, reply: Option<MsgId>) -> Command {
+pub fn say(
+    place: Place,
+    body: String,
+    reply: Option<MsgId>,
+    parts: Option<parts::Parts>,
+) -> Command {
+    if let Some(parts) = parts {
+        return Command::SendParts {
+            conv: place.conv,
+            channel: place.channel,
+            body,
+            reply: reply.map(Into::into),
+            parts,
+        };
+    }
     Command::SendText {
         conv: place.conv,
         channel: place.channel,
@@ -354,6 +578,7 @@ pub fn reference(m: &MessageView) -> Ref {
 pub mod tests {
     use super::*;
     use hearth_client::{BotView, CallEnd, ChannelView, ConvAlerts, MessageStatus, Person};
+    use serde_json::json;
     use std::path::Path;
 
     const ME: IdentityKey = [1; 32];
@@ -441,6 +666,7 @@ pub mod tests {
             call: None,
             removed: None,
             given: None,
+            parts: None,
         }
     }
 
@@ -451,13 +677,21 @@ pub mod tests {
             "name = 'Dice'\ndata = 'd'\nrun = ['x']\nrelay = 'r.example:1'\nowners = ['{ann}']\n{more}"
         );
         let people = [contact(ANN, true), contact(BOB, true), contact(EVE, false)];
-        Known {
+        let mut k = Known {
             me: ME,
             config: Config::parse(&config, Path::new("/bots")).unwrap(),
             contacts: people.map(|c| (c.id, c)).into(),
             groups: [(GAMES, games())].into(),
             channels: Channels::default(),
-        }
+            commands: vec![],
+        };
+        k.commands = k
+            .config
+            .commands
+            .keys()
+            .map(|n| BotCommand::new(n, ""))
+            .collect();
+        k
     }
 
     fn place(conv: ConvId, channel: Option<&str>) -> Place {
@@ -514,26 +748,33 @@ pub mod tests {
             panic!("what it is told first");
         };
         assert_eq!((bot.name.as_str(), groups.len()), ("Dice", 1));
-        assert_eq!(k.group_changed(games()), None);
+        assert_eq!(k.group_changed(games()), []);
         let mut g = games();
         g.unread = 1;
-        assert_eq!(k.group_changed(g.clone()), None);
+        assert_eq!(k.group_changed(g.clone()), []);
         g.bots = vec![BotView {
             id: ME,
             reads_all: false,
             commands: vec![],
         }];
-        let told = k.group_changed(g.clone()).unwrap();
+        let told = k.group_changed(g.clone());
+        let [Told::Group(told)] = &told[..] else {
+            panic!("only that");
+        };
         assert!(!told.reads_all);
         assert_eq!(told.channels[1].place, place(GAMES, Some("dice")));
         g.accepted = false;
-        assert_eq!(k.group_changed(g.clone()), None);
+        for name in ["Games", "Others"] {
+            g.name = name.into();
+            assert_eq!(k.group_changed(g.clone()), []);
+        }
         let Told::Ready { groups, .. } = k.ready() else {
             panic!("what it is told first");
         };
         assert_eq!(groups, []);
         assert_eq!(k.group_gone(g.id), None);
-        assert_eq!(k.group_changed(games()).unwrap().name, "Games");
+        let told = k.group_changed(games());
+        assert!(matches!(&told[..], [Told::Group(g)] if g.name == "Games"));
         assert_eq!(k.group_gone(g.id), Some(place(GAMES, None)));
         assert_eq!(k.group_gone(g.id), None);
     }
@@ -627,9 +868,10 @@ pub mod tests {
         let reply = |conv| Do::Reply {
             to: Ref { conv, id: [7; 16] },
             text: "yes".into(),
+            parts: Default::default(),
         };
         assert!(k.command(reply(GAMES)).unwrap_err().contains("too old"));
-        k.channels.note([7; 16], Some(&"dice".into()));
+        k.channels.note(&message(7, GAMES, Some("dice"), ""));
         let Ok(Command::SendText {
             channel, reply: to, ..
         }) = k.command(reply(GAMES))
@@ -653,6 +895,7 @@ pub mod tests {
         let send = |conv| Do::Send {
             place: place(conv, None),
             text: "hi".into(),
+            parts: Default::default(),
         };
         assert!(k.command(send(GAMES)).is_ok());
         assert!(k.command(send(ConvId::Direct(EVE))).is_err());
@@ -706,17 +949,263 @@ pub mod tests {
         let mut channels = Channels::default();
         let id = |n: usize| (n as u128).to_le_bytes();
         let general = "general".to_owned();
-        channels.note(id(0), None);
+        let of = |n: usize, channel: Option<&str>| MessageView {
+            id: id(n),
+            outgoing: n.is_multiple_of(2),
+            ..message(1, GAMES, channel, "")
+        };
+        channels.note(&of(0, None));
         assert!(channels.of.is_empty());
         for n in 1..=Channels::MAX {
-            channels.note(id(n), Some(&general));
+            channels.note(&of(n, Some("general")));
         }
-        channels.note(id(1), Some(&general));
+        channels.note(&of(1, Some("general")));
         assert_eq!(channels.of.len(), Channels::MAX);
+        assert!(channels.others.contains(&id(1)) && !channels.others.contains(&id(2)));
         assert_eq!(channels.of.get(&id(1)), Some(&general));
-        channels.note(id(0), Some(&general));
+        channels.note(&of(0, Some("general")));
         assert_eq!(channels.of.len(), Channels::MAX);
         assert!(!channels.of.contains_key(&id(1)), "the oldest goes");
         assert!(channels.of.contains_key(&id(0)));
+        assert_eq!(channels.others.len(), Channels::MAX / 2 - 1);
+    }
+
+    #[test]
+    fn who_comes_and_goes_is_told_after_the_group() {
+        let mut k = known("");
+        let mut g = games();
+        g.members = vec![ANN, ME, EVE];
+        let told = k.group_changed(g);
+        let [Told::Gone { who: gone, .. }, Told::Joined { group, member }] = &told[..] else {
+            panic!("{told:?}");
+        };
+        let ids = [&BOB, &EVE].map(identity_to_string);
+        assert_eq!([&gone.id, &member.who.id], [&ids[0], &ids[1]]);
+        assert_eq!(*group, place(GAMES, None));
+    }
+
+    #[test]
+    fn roles_are_given_by_name_and_who_has_them_is_told_alone() {
+        let mut k = known("");
+        let role = |id, name: &str, by_bots| hearth_client::Role {
+            id,
+            name: name.into(),
+            color: 0,
+            moderates: false,
+            by_bots,
+        };
+        let mut g = games();
+        g.roles = vec![role(1, "Red", false), role(2, "Red", true)];
+        let told = k.group_changed(g.clone());
+        assert!(matches!(&told[..], [Told::Group(g)] if g.gives == ["Red"]));
+        let who = identity_to_string(&BOB);
+        let mut give = |group, role: &str| {
+            let what = json!({"do": "give_role", "group": group, "who": who, "role": role});
+            asks(&mut k, what)
+        };
+        assert!(matches!(
+            give(place(GAMES, None), "Red"),
+            Ok(Command::GiveRole {
+                id: 2,
+                member: BOB,
+                on: true,
+                ..
+            })
+        ));
+        assert!(give(place(GAMES, None), "Blue").is_err());
+        assert!(give(place(ConvId::Direct(BOB), None), "Red").is_err());
+        g.holders.insert(BOB, [2].into());
+        let told = k.group_changed(g.clone());
+        let [Told::Member { group, member }] = &told[..] else {
+            panic!("{told:?}");
+        };
+        assert_eq!(
+            (*group == place(GAMES, None), &member.roles[..]),
+            (true, &["Red".to_owned()][..])
+        );
+        // the group says it all
+        g.holders.clear();
+        g.name = "Fun".into();
+        assert!(matches!(&k.group_changed(g)[..], [Told::Group(_)]));
+    }
+
+    fn asks(k: &mut Known, what: serde_json::Value) -> Result<Command, String> {
+        let asked: crate::talk::Asked = serde_json::from_value(what).unwrap();
+        k.command(asked.what)
+    }
+
+    #[test]
+    fn the_program_gives_commands_with_options() {
+        let mut k = known("");
+        let commands = json!([{"name": "warn", "about": "Warn someone", "options": [
+            {"name": "who", "kind": "person"},
+            {"name": "times", "kind": "number"},
+            {"name": "how", "kind": "choice", "choices": ["softly"], "required": false},
+            {"name": "why", "required": false},
+        ]}, {"name": "ban", "options": [{"name": "who", "kind": "person"}]}]);
+        let made = asks(&mut k, json!({"do": "commands", "commands": commands}));
+        assert!(matches!(made, Ok(Command::ActAsBot(c)) if c[0].options.len() == 4));
+        let told = |body: &str| k.view(&message(1, GAMES, Some("dice"), body)).command;
+        let bob = k.name_of(&BOB, Some(&games()));
+        let order = told(&format!("/warn @{bob} 2 softly for spam")).unwrap();
+        let options = serde_json::to_value(&order.options).unwrap();
+        let who = json!({"id": identity_to_string(&BOB), "name": bob});
+        let ban = told(&format!("/ban @{bob}")).unwrap();
+        assert_eq!(
+            serde_json::to_value(&ban.options).unwrap(),
+            json!({"who": who})
+        );
+        let all = json!({"who": who, "times": 2, "how": "softly", "why": "for spam"});
+        assert_eq!((options, order.wrong), (all, None));
+        let order = told("/warn").unwrap();
+        assert!(order.options.is_empty());
+        assert_eq!(order.wrong.unwrap(), "/warn <@who> <times> [softly] [why]");
+        for bad in [
+            json!([{"name": "a b"}]),
+            json!([{"name": "a"}, {"name": "A"}]),
+        ] {
+            assert!(asks(&mut k, json!({"do": "commands", "commands": bad})).is_err());
+        }
+        assert_eq!(k.commands[0].name, "warn", "as they were");
+    }
+
+    #[test]
+    fn parts_are_sent_whole_or_not_at_all() {
+        let mut k = known("");
+        let mut send = |what: serde_json::Value| {
+            let mut all = json!({"do": "send", "in": place(GAMES, None)});
+            all.as_object_mut()
+                .unwrap()
+                .extend(what.as_object().unwrap().clone());
+            asks(&mut k, all)
+        };
+        let made = send(json!({
+            "text": "Vote",
+            "card": {"title": "Pizza?", "color": "pink", "fields": [{"name": "a", "value": "b"}]},
+            "rows": [
+                [{"label": "Yes", "name": "yes", "look": "primary"},
+                 {"label": "No", "name": "no", "look": "danger", "off": true},
+                 {"label": "Menu", "link": "https://a.b"}],
+                {"name": "size", "options": [{"value": "s"}, {"value": "l", "label": "Large"}]},
+            ],
+        }));
+        let Ok(Command::SendParts { parts, body, .. }) = made else {
+            panic!("{made:?}");
+        };
+        assert_eq!(body, "Vote");
+        assert_eq!(parts.card.unwrap().color, Some(7));
+        let [parts::Row::Buttons(all), parts::Row::Menu(menu)] = &parts.rows[..] else {
+            panic!();
+        };
+        let looks: Vec<_> = all.iter().map(|b| (b.look, b.off)).collect();
+        use parts::Look::*;
+        assert_eq!(looks, [(Primary, false), (Danger, true), (Plain, false)]);
+        assert_eq!((menu.least, menu.most), (1, 1));
+        let labels: Vec<_> = menu.options.iter().map(|o| &o.label[..]).collect();
+        assert_eq!(labels, ["s", "Large"]);
+        let button = |b: serde_json::Value| json!({"rows": [[b]]});
+        for bad in [
+            button(json!({"label": "x"})),
+            button(json!({"label": "x", "name": "x", "link": "https://a.b"})),
+            button(json!({"label": "x", "link": "http://a.b"})),
+            button(json!({"label": "", "name": "x"})),
+            json!({"rows": [[{"label": "x", "name": "x"}, {"label": "y", "name": "x"}]]}),
+            json!({"rows": [{"name": "m", "options": [{"value": "s"}, {"value": "s"}]}]}),
+            json!({"card": {}}),
+            json!({"text": "a", "card": {"fields": [{"name": "", "value": ""}]}}),
+        ] {
+            assert!(send(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn what_people_do_is_told_and_answered() {
+        let mut k = known("");
+        let on = ActOn {
+            message: [7; 16],
+            act: [8; 16],
+        };
+        let there = || place(GAMES, Some("dice"));
+        let told = |k: &Known, act| serde_json::to_value(k.act(there(), &BOB, on, act)).unwrap();
+        let pressed = told(&k, parts::Act::Press("yes".into()));
+        assert_eq!(
+            (&pressed["event"], &pressed["name"]),
+            (&json!("act"), &json!("yes"))
+        );
+        assert_eq!(pressed["from"]["id"], json!(identity_to_string(&BOB)));
+        assert_eq!(pressed["in"], json!(there()));
+        assert!(pressed.get("values").is_none() && pressed.get("answers").is_none());
+        let values = vec!["s".to_owned()];
+        let key = "size".to_owned();
+        let chosen = told(&k, parts::Act::Choose { key, values });
+        assert_eq!(chosen["values"], json!(["s"]));
+        let answers = vec![("why".to_owned(), "x".to_owned())];
+        let key = "report".to_owned();
+        let filled = told(&k, parts::Act::Fill { key, answers });
+        assert_eq!(filled["answers"], json!({"why": "x"}));
+
+        let to = &pressed["act"];
+        let aside = asks(&mut k, json!({"do": "aside", "to": to, "text": "ok"}));
+        let Ok(Command::Answer {
+            to: who,
+            on: what,
+            answer,
+        }) = aside
+        else {
+            panic!("{aside:?}");
+        };
+        assert_eq!((who, what, answer), (BOB, on, Answer::Aside("ok".into())));
+        let mut form = |questions: serde_json::Value| {
+            let ask = json!({
+                "do": "form", "to": to, "name": "report", "title": "Why?", "questions": questions
+            });
+            asks(&mut k, ask)
+        };
+        let one = json!({"name": "why", "label": "Why?"});
+        let made = form(json!([one]));
+        let Ok(Command::Answer {
+            answer: Answer::Ask(f),
+            ..
+        }) = made
+        else {
+            panic!("{made:?}");
+        };
+        assert!(f.questions[0].required && !f.questions[0].long);
+        assert!(form(json!([])).is_err() && form(json!([one, one])).is_err());
+        for bad in ["", "x!y!z", "group:00#00!00!00"] {
+            assert!(bad.parse::<ActRef>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_bot_moderates_by_what_it_deletes_and_whom_it_removes() {
+        let mut k = known("");
+        let theirs = message(7, GAMES, Some("dice"), "spam");
+        let mut ours = message(8, GAMES, Some("dice"), "hi");
+        ours.outgoing = true;
+        k.channels.note(&theirs);
+        k.channels.note(&ours);
+        let mut delete = |m: &MessageView| {
+            asks(&mut k, json!({"do": "delete", "message": reference(m)})).unwrap()
+        };
+        assert!(matches!(delete(&theirs), Command::RemoveMessage { id, .. } if id == [7; 16]));
+        assert!(matches!(delete(&ours), Command::DeleteMessage { id, .. } if id == [8; 16]));
+        let mut out = |group: Place, ban: bool| {
+            let who = identity_to_string(&BOB);
+            asks(
+                &mut k,
+                json!({"do": "remove", "group": group, "who": who, "ban": ban}),
+            )
+        };
+        let group = || place(GAMES, None);
+        assert!(matches!(
+            out(group(), false),
+            Ok(Command::RemoveGroupMember { member: BOB, .. })
+        ));
+        assert!(matches!(
+            out(group(), true),
+            Ok(Command::BanGroupMember { member: BOB, .. })
+        ));
+        assert!(out(place(ConvId::Direct(BOB), None), true).is_err());
     }
 }

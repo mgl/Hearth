@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hearth-bot"
+version = "0.1.0"
+description = "Write bots for Hearth."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = []
+classifiers = ["Typing :: Typed", "Private :: Do Not Upload"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["hearth_bot"]
+
+[tool.mypy]
+strict = true
+
+[tool.ruff]
+src = [".", "template", "tests"]
+line-length = 100

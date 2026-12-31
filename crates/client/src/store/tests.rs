@@ -347,6 +347,7 @@ fn message(id: u8, attachment: Option<AttachmentView>) -> MessageView {
         forwarded: false,
         removed: None,
         given: None,
+        parts: None,
     }
 }
 
@@ -1006,8 +1007,11 @@ fn a_device_takes_the_whole_copy() {
     new.strangers.push_back(other.me);
     new.pass_told.insert(other.me);
     let old = new.pass;
+    let said = message(1, None).id;
+    assert!(!new.known(&said));
     new.turned_away.insert(other.me);
     new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
+    assert!(new.known(&said));
     assert_eq!(new.passes[&other.me], [3; 16]);
     assert!(new.left_out.is_empty() && new.strangers.is_empty());
     assert!(new.pass != old && new.pass_told.is_empty());

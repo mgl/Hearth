@@ -27,6 +27,7 @@ use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::{IdentityKey, Pass, Tag};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -254,6 +255,8 @@ pub struct State {
     pub bot: Option<Vec<BotCommand>>,
     /// Those of who told us that they are bots, contacts or members.
     pub bots: HashMap<IdentityKey, Vec<BotCommand>>,
+    #[serde(skip)]
+    pub held: Held,
 }
 
 /// A file being uploaded; announced once the relay holds all of it.
@@ -303,11 +306,43 @@ pub struct ProfileCopy {
 /// The largest [`ProfileCopy`], as encoded; older messages stay out of it.
 const COPY_MAX: usize = 16 << 20;
 
-/// The place of the oldest message that is not pinned. Not beyond as many as
-/// may be: whoever pins could fill the disk.
+/// Messages that a bot keeps of each conversation.
+pub const HISTORY_OF_BOT: usize = 200;
+
+/// The place of the oldest message that is not pinned, nor one of ours that
+/// people press the buttons of. Not beyond as many as may be: whoever pins
+/// could fill the disk.
 fn first_to_go(h: &History) -> usize {
-    let kept = h.iter().take_while(|m| m.pinned()).count();
+    let used = |m: &MessageView| m.outgoing && m.parts.as_ref().is_some_and(|p| !p.rows.is_empty());
+    let kept = h.iter().take_while(|m| m.pinned() || used(m)).count();
     if kept <= MAX_PINS { kept } else { 0 }
+}
+
+/// The ids of the messages that the conversations hold, and of some that they
+/// held: made when it is first asked, then kept up.
+#[derive(Clone, Default)]
+pub struct Held(OnceCell<(HashSet<MsgId>, usize)>);
+
+impl Held {
+    fn has(&self, id: &MsgId, all: &HashMap<ConvId, History>) -> bool {
+        let (held, _) = self.0.get_or_init(|| {
+            let ids: HashSet<_> = all.values().flat_map(|h| h.iter()).map(|m| m.id).collect();
+            let most = 2 * ids.len() + 10_000;
+            (ids, most)
+        });
+        held.contains(id)
+    }
+
+    fn add(&mut self, id: MsgId) {
+        let Some((held, most)) = self.0.get_mut() else {
+            return;
+        };
+        held.insert(id);
+        // most of them are gone: made again without them
+        if held.len() > *most {
+            self.0.take();
+        }
+    }
 }
 
 impl State {
@@ -345,6 +380,7 @@ impl State {
             prekeys: PrekeyStore::new(now),
             sessions: SessionStore::default(),
             group_keys: GroupKeyStore::default(),
+            held: Held::default(),
             own_keys: HashMap::new(),
             contacts: HashMap::new(),
             groups: HashMap::new(),
@@ -488,6 +524,7 @@ impl State {
             in_voice: c.in_voice,
             bots: c.bots,
             bot: None,
+            held: Held::default(),
             entered: None,
             uploads: HashMap::new(),
             saves: HashMap::new(),
@@ -698,6 +735,7 @@ impl State {
 
     /// Put these messages in the history of `conv`, by their time.
     pub fn insert_past(&mut self, conv: ConvId, past: Vec<MessageView>) {
+        self.held = Held::default();
         let h = self.history.remove(&conv).unwrap_or_default();
         let mut all: Vec<_> = past.into_iter().chain(h).collect();
         all.sort_by_key(|m| m.ts);
@@ -724,8 +762,7 @@ impl State {
     /// one that a conversation still holds, however old. An id names one
     /// message for good, whoever sends it again and wherever.
     pub fn known(&self, id: &MsgId) -> bool {
-        let held = || self.history.values().any(|h| h.iter().any(|m| m.id == *id));
-        seen::contains(&self.seen, id) || held()
+        seen::contains(&self.seen, id) || self.held.has(id, &self.history)
     }
 
     /// Returns false if the message id was already seen (dedup).
@@ -743,7 +780,11 @@ impl State {
 
     /// The messages that a conversation keeps.
     pub fn history_max(&self) -> usize {
-        self.preferences.history as usize
+        match self.bot {
+            // it answers what is new, in many groups
+            Some(_) => HISTORY_OF_BOT,
+            None => self.preferences.history as usize,
+        }
     }
 
     /// Forget what goes beyond [`Self::history_max`], but what is pinned: the conversations that
@@ -770,6 +811,7 @@ impl State {
             false => self.history_max(),
         };
         let (from, group) = (m.from, matches!(m.conv, ConvId::Group(_)));
+        self.held.add(m.id);
         let h = self.history.entry(m.conv).or_default();
         h.push_back(m);
         // one in, at most one out
@@ -832,5 +874,21 @@ impl State {
         let r = self.next_req.clamp(1, 0x7fff_ffff);
         self.next_req = if r == 0x7fff_ffff { 1 } else { r + 1 };
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ids_that_are_held_do_not_grow_without_end() {
+        let (mut held, none) = (Held::default(), HashMap::new());
+        let id = |n: u128| n.to_be_bytes();
+        assert!(!held.has(&id(0), &none));
+        (0..10_000).for_each(|n| held.add(id(n)));
+        assert!(held.has(&id(0), &none));
+        held.add(id(10_000));
+        assert!(!held.has(&id(0), &none), "made again");
     }
 }

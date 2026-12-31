@@ -103,6 +103,7 @@ impl Engine {
 
     pub(super) fn snapshot(&self) -> Snapshot {
         Snapshot {
+            bot: self.st.bot.clone(),
             me: self.me(),
             own_devices: self.own_devices(),
             removed: self.st.removed,

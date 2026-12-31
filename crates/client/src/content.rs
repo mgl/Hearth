@@ -10,6 +10,8 @@ use crate::api::{
 };
 use crate::commands::BotCommand;
 use crate::delta::GroupDelta;
+use crate::group::Wish;
+use crate::parts::{Act, ActOn, Answer, Parts};
 use crate::rights::{BotAccess, Channel, Role, RoleId, Room};
 use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::media::MediaKey;
@@ -269,6 +271,8 @@ pub struct Message {
     pub file: Option<FileRef>,
     /// Seconds after which whoever has it forgets it.
     pub lifetime: Option<u32>,
+    /// Of a bot: from anyone else, they are not shown.
+    pub parts: Option<Parts>,
 }
 
 impl Message {
@@ -280,6 +284,7 @@ impl Message {
             reply: None,
             file: None,
             lifetime: None,
+            parts: None,
         }
     }
 }
@@ -302,6 +307,11 @@ pub enum Change {
     },
     /// Its author saw what its link leads to.
     Preview(Preview),
+    /// Its author, a bot, has another text and other parts for it.
+    Parts {
+        body: String,
+        parts: Option<Parts>,
+    },
 }
 
 /// Who a device speaks for: the person, and the list of devices they signed.
@@ -439,6 +449,23 @@ pub enum DirectContent {
         group: GroupId,
         cards: Vec<Card>,
     },
+    /// What we do with the parts of a message of theirs, as they are a bot;
+    /// in this group, or between us.
+    Act {
+        group: Option<GroupId>,
+        on: ActOn,
+        act: Act,
+    },
+    /// We are a bot, and got what they did (`None`), or answer it.
+    Answer {
+        on: ActOn,
+        answer: Option<Answer>,
+    },
+    /// We are a bot, and ask the administrators of this group for this.
+    Wish {
+        group: GroupId,
+        wish: Wish,
+    },
 }
 
 /// How a member of a group is called, from an administrator whom they told
@@ -575,6 +602,8 @@ pub fn is_ephemeral(c: &DirectContent) -> bool {
             | DirectContent::CallDecline { .. }
             | DirectContent::CallKey { .. }
             | DirectContent::VoicePresence { .. }
+            | DirectContent::Act { .. }
+            | DirectContent::Answer { .. }
     )
 }
 

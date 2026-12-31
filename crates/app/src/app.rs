@@ -34,6 +34,7 @@ mod alerts;
 mod backup;
 mod bots;
 mod calls;
+mod cards;
 mod conversation;
 #[cfg(not(target_arch = "wasm32"))]
 mod detached;
@@ -377,6 +378,7 @@ pub struct HearthApp {
     keep_files: Option<u64>,
     /// The message whose reactions are being picked.
     reacting: Option<MsgId>,
+    acts: cards::Acts,
     /// The message under the pointer, which shows what can be done with it.
     hovered: Option<MsgId>,
     /// The one whose actions are under the pointer, over another message.
@@ -597,6 +599,7 @@ impl HearthApp {
             filtering: false,
             keep_files: None,
             reacting: None,
+            acts: cards::Acts::default(),
             hovered: None,
             handled: None,
             picking: None,

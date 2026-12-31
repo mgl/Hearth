@@ -69,7 +69,10 @@ The first release. Hearth has:
 - **Bots and webhooks**: a bot is a member that a program of yours runs, in any
   language, on your own machine. The app gives it only its commands, its mentions
   and the answers to it, unless an administrator lets it read everything, which
-  the group is told.
+  the group is told. Bots have commands with options, buttons, menus, forms and
+  cards, answer one person alone, welcome newcomers, give the roles left to them
+  and moderate. Kits in Python, TypeScript, Go and Rust, and one command,
+  `hearth-bot new`, for a bot that works.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
   you choose, and Hearth reminds you when you have none or an old one. Each

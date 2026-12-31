@@ -327,7 +327,7 @@ impl State {
         };
         let body = match m.removed {
             Some(_) => t!("Deleted message"),
-            None => m.body.as_str().into(),
+            None => m.text().into_owned().into(),
         };
         Message {
             id: hex(&m.id),
@@ -454,7 +454,7 @@ fn summary(m: &MessageView) -> String {
         (Some(CallEnd::Ended { .. }), _) => t!("Voice call"),
         (None, Some(a)) if m.body.is_empty() && a.is_voice() => t!("Voice message"),
         (None, Some(a)) if m.body.is_empty() => a.name.as_str().into(),
-        _ => plain(&m.body).into(),
+        _ => plain(&m.text()).into(),
     };
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     words.chars().take(PREVIEW).collect()
@@ -551,6 +551,7 @@ mod tests {
             forwarded: false,
             removed: None,
             given: None,
+            parts: None,
         }
     }
 

@@ -4,16 +4,22 @@
 use super::*;
 use gpui_component::menu::PopupMenuItem;
 use hearth_client::BotView;
-use hearth_client::commands::{BotCommand, is_command};
+use hearth_client::commands::{BotCommand, Kind, is_command};
+use std::ops::Range;
 
 /// Commands offered at once.
 const OFFERED: usize = 8;
+
+/// What is typed, and what may be there instead.
+type Completed = (Range<usize>, Vec<String>);
 
 /// A command of a bot, as it is offered.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Offer {
     /// What to write, with the name of the bot when another has the same.
     pub text: String,
+    /// What comes after it.
+    pub usage: String,
     pub about: String,
     pub bot: String,
 }
@@ -41,6 +47,7 @@ pub(super) fn offered(bots: &[(String, &[BotCommand])], query: &str) -> Vec<Offe
                     true => format!("/{}@{bot}", c.name),
                     false => format!("/{}", c.name),
                 },
+                usage: c.usage()[1 + c.name.len()..].into(),
                 about: c.about.clone(),
                 bot: bot.clone(),
             }
@@ -49,6 +56,36 @@ pub(super) fn offered(bots: &[(String, &[BotCommand])], query: &str) -> Vec<Offe
     found.sort_by(|a, b| a.text.cmp(&b.text));
     found.truncate(OFFERED);
     found
+}
+
+/// The command that `text` gives, and where what comes after it begins.
+fn given<'a>(bots: &[(String, &'a [BotCommand])], text: &str) -> Option<(&'a BotCommand, usize)> {
+    let rest = text.strip_prefix('/')?;
+    bots.iter().find_map(|(bot, all)| {
+        all.iter().find_map(|c| {
+            let after = rest.strip_prefix(&c.name[..])?;
+            let after = after.strip_prefix(&format!("@{bot}")).unwrap_or(after);
+            let apart = after.starts_with(char::is_whitespace);
+            apart.then(|| (c, text.len() - after.len()))
+        })
+    })
+}
+
+/// The words that complete the option being typed at `cursor`, when it has to
+/// be one of some.
+fn words(command: &BotCommand, start: usize, text: &str, cursor: usize) -> Option<Completed> {
+    let before = text.get(start..cursor).filter(|t| !t.contains('"'))?;
+    let word = before.rsplit(char::is_whitespace).next()?;
+    let at = before[..before.len() - word.len()]
+        .split_whitespace()
+        .count();
+    let Kind::Choice(all) = &command.options.get(at)?.kind else {
+        return None;
+    };
+    let query = word.to_ascii_lowercase();
+    let begun = |c: &&String| c.to_ascii_lowercase().starts_with(&query) && **c != word;
+    let found: Vec<_> = all.iter().filter(begun).take(OFFERED).cloned().collect();
+    (!found.is_empty()).then_some((cursor - word.len()..cursor, found))
 }
 
 /// What a bot reads in a group.
@@ -108,6 +145,20 @@ impl HearthApp {
         found
     }
 
+    /// The words that would complete what is typed after a command.
+    pub(super) fn words_for(&self, text: &str, cursor: usize) -> Option<Completed> {
+        let bots = self.bots_here();
+        let (command, start) = given(&bots, text)?;
+        words(command, start, text, cursor)
+    }
+
+    /// How to write the command that is being typed, and what it does.
+    pub(super) fn usage_of(&self, text: &str) -> Option<(String, String)> {
+        let bots = self.bots_here();
+        let (command, _) = given(&bots, text)?;
+        (!command.options.is_empty()).then(|| (command.usage(), command.about.clone()))
+    }
+
     /// Have a bot read all of a group, or what is addressed to it alone.
     pub(super) fn access_item(&self, group: GroupId, bot: &BotView) -> PopupMenuItem {
         let label = match bot.reads_all {
@@ -125,6 +176,7 @@ impl HearthApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hearth_client::commands::Opt;
 
     #[test]
     fn commands_are_offered_where_a_message_starts_with_one() {
@@ -144,6 +196,7 @@ mod tests {
         let command = |name: &str| BotCommand {
             name: name.into(),
             about: format!("does {name}"),
+            options: Vec::new(),
         };
         let dice = [command("roll"), command("help")];
         let cards = [command("deal"), command("help")];
@@ -157,7 +210,47 @@ mod tests {
         assert!(texts("x").is_empty());
         let roll = &offered(&bots, "roll")[0];
         assert_eq!((&roll.bot[..], &roll.about[..]), ("Dice", "does roll"));
+        assert_eq!(roll.usage, "");
         let many: Vec<_> = (0..20).map(|n| command(&format!("c{n}"))).collect();
         assert_eq!(offered(&[("Many".into(), &many)], "").len(), OFFERED);
+    }
+
+    #[test]
+    fn what_follows_a_command_is_completed() {
+        let option = |name: &str, kind| Opt {
+            name: name.into(),
+            about: String::new(),
+            kind,
+            required: true,
+        };
+        let sizes = ["small", "Large", "special"].map(String::from).to_vec();
+        let mut pizza = BotCommand::new("pizza", "Orders one");
+        pizza.options = vec![
+            option("size", Kind::Choice(sizes)),
+            option("for", Kind::Person),
+        ];
+        let all = [pizza, BotCommand::new("pizzas", "")];
+        let bots = [("Luigi Bot".into(), &all[..])];
+        for (text, found) in [
+            ("/pizza ", Some((7..7, vec!["small", "Large", "special"]))),
+            ("/pizza s", Some((7..8, vec!["small", "special"]))),
+            ("/pizza@Luigi Bot la", Some((17..19, vec!["Large"]))),
+            ("/pizza small", None),
+            ("/pizza small s", None),
+            ("/pizza x", None),
+            ("/pizza \"s", None),
+            ("/pizzas s", None),
+            ("/pizza", None),
+        ] {
+            let words = given(&bots, text).and_then(|(c, at)| words(c, at, text, text.len()));
+            let found = found.map(|(r, all)| (r, all.into_iter().map(String::from).collect()));
+            assert_eq!(words, found, "{text}");
+        }
+        assert_eq!(given(&bots, "/pizzas x").unwrap().0.name, "pizzas");
+        assert!(given(&bots, "/pizza@Other x").is_none());
+        assert_eq!(
+            offered(&bots, "pizza")[0].usage,
+            " <small|Large|special> <@for>"
+        );
     }
 }

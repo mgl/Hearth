@@ -385,6 +385,7 @@ mod tests {
             forwarded: false,
             removed: None,
             given: None,
+            parts: None,
         };
         let all = [
             message("image/png", None, 0),

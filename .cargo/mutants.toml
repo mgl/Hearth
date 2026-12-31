@@ -25,6 +25,9 @@ exclude_globs = [
     # tests under `cfg(all(test, ...))`, which cargo-mutants does not recognise
     "crates/client/src/store/tests.rs",
     "crates/client/src/store/tests/**",
+    # copied into bots, and tested as the kits of the other languages are
+    # (scripts/kits.sh)
+    "sdk/**",
     # browser-only glue, not compiled natively
     "crates/client-web/**",
     "crates/client/src/web/**",

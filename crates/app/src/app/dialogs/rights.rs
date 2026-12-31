@@ -23,6 +23,7 @@ pub(in crate::app) struct RoleDialog {
     pub(super) name: Entity<InputState>,
     color: u8,
     moderates: bool,
+    by_bots: bool,
 }
 
 /// Someone to remove from a group.
@@ -34,7 +35,7 @@ pub(in crate::app) struct PutOutDialog {
 }
 
 /// One of the colors of the roles, to be read on the background.
-pub(super) fn color_of_role(color: u8, p: Pal) -> Hsla {
+pub(in crate::app) fn color_of_role(color: u8, p: Pal) -> Hsla {
     const HUES: [f32; ROLE_COLORS as usize] = [25., 55., 95., 150., 200., 255., 300., 350.];
     let lightness = if p.bg.l < 0.5 { 0.77 } else { 0.5 };
     let hue = HUES[usize::from(color) % HUES.len()];
@@ -278,6 +279,7 @@ impl HearthApp {
             // not that of the one before
             color: role.map_or(there as u8 * 3 % ROLE_COLORS, |r| r.color),
             moderates: role.is_some_and(|r| r.moderates),
+            by_bots: role.is_some_and(|r| r.by_bots),
         };
         self.open_modal(Modal::Role(dialog), window, cx);
     }
@@ -324,6 +326,21 @@ impl HearthApp {
                 }
                 cx.notify();
             }));
+        // a bot makes no moderator
+        let by_bots = Switch::new("by-bots")
+            .label(SharedString::from(t!("Bots may give it")))
+            .checked(d.by_bots && !d.moderates)
+            .disabled(d.moderates)
+            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                if let Some(Modal::Role(d)) = &mut this.modal {
+                    d.by_bots = *on;
+                }
+                cx.notify();
+            }));
+        let left = t!(
+            "A bot of the group may then give this role and take it back: it chooses who enters \
+             the channels and voice rooms that the role opens."
+        );
         let help = t!(
             "Delete the messages of other members, remove them and ban them, except admins and \
              those who can moderate."
@@ -354,7 +371,8 @@ impl HearthApp {
                         h_flex().flex_wrap().gap_1().children(colors),
                         p,
                     ))
-                    .child(v_flex().gap_1().child(moderates).child(small(help, p))),
+                    .child(v_flex().gap_1().child(moderates).child(small(help, p)))
+                    .child(v_flex().gap_1().child(by_bots).child(small(left, p))),
             )
             .footer(self.footer_after(remove, Some(accept), cx))
     }
@@ -372,6 +390,7 @@ impl HearthApp {
                 name,
                 color: d.color,
                 moderates: d.moderates,
+                by_bots: d.by_bots && !d.moderates,
             }
         })
     }
@@ -587,6 +606,7 @@ mod tests {
             name: "Crew".into(),
             color: 0,
             moderates: false,
+            by_bots: false,
         };
         let mut channel = ChannelView {
             name: "news".into(),

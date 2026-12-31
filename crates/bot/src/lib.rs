@@ -9,9 +9,11 @@
 pub mod bot;
 pub mod config;
 mod known;
+mod new;
 mod script;
 pub mod talk;
 mod webhooks;
 
 pub use bot::Bot;
 pub use config::Config;
+pub use new::{Lang, new};

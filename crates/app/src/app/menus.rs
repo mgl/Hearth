@@ -355,8 +355,9 @@ impl HearthApp {
         if !selected.is_empty() {
             texts.push(copies(item(I::Copy, t!("Copy the selection")), selected));
         }
-        if !m.body.is_empty() {
-            texts.push(copies(item(I::Copy, t!("Copy the text")), m.body.clone()));
+        let whole = m.text().into_owned();
+        if !whole.is_empty() {
+            texts.push(copies(item(I::Copy, t!("Copy the text")), whole));
         }
         let mut answers = Vec::new();
         if answered {

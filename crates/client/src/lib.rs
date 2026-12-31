@@ -34,6 +34,7 @@ mod media;
 pub mod memory;
 pub mod mentions;
 mod net;
+pub mod parts;
 mod photo;
 mod picture;
 #[cfg(any(native_player, target_arch = "wasm32"))]
@@ -67,6 +68,7 @@ pub mod fuzz {
     };
     pub use crate::delta::GroupDelta;
     pub use crate::engine::bench::Bench;
+    pub use crate::group::Wish;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;
     pub use crate::rights::BotAccess;
     pub use crate::transfer::{accept, clean_name, sniff};

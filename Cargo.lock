@@ -3566,6 +3566,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hearth-bot-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "hearth-client"
 version = "0.1.0"
 dependencies = [

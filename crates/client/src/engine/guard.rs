@@ -21,6 +21,9 @@ pub(super) const TALK_BURST: f64 = 300.0;
 /// networks between us.
 pub(super) const OUR_BURST: f64 = 250.0;
 const TALK_PER_MINUTE: f64 = 30.0;
+/// What a message of a bot costs in a group, where it answers everyone. An
+/// administrator let it in, and can put it out.
+const COST_OF_BOT: f64 = 0.25;
 /// A call takes as much as so many messages.
 pub(super) const CALL_COST: f64 = 10.0;
 
@@ -80,6 +83,7 @@ impl Engine {
     /// devices hold themselves to it.
     pub(super) fn takes(&mut self, conv: ConvId, from: IdentityKey, cost: f64, ts: u64) -> bool {
         let ts = ts.max(self.backlog_from).min(now_millis());
+        let cost = cost * self.cost_of(&conv, &from);
         let takes = from == self.me() || self.floods.take((conv, from), cost, TALK_BURST, ts);
         if !takes {
             self.flooded(conv, from);
@@ -91,11 +95,23 @@ impl Engine {
     /// what is too much. If not, the user knows.
     pub(super) fn may_send(&mut self, conv: ConvId, cost: f64) -> bool {
         let us = (conv, self.me());
+        let cost = cost * self.cost_of(&conv, &us.1);
         let may = self.floods.take(us, cost, OUR_BURST, now_millis());
         if !may {
             self.error(text!("Not sent: you send too much at once. Wait a minute."));
         }
         may
+    }
+
+    fn cost_of(&self, conv: &ConvId, who: &IdentityKey) -> f64 {
+        let group = match conv {
+            ConvId::Group(g) => self.st.groups.get(g),
+            ConvId::Direct(_) => None,
+        };
+        match group.is_some_and(|gr| gr.state.bot(who).is_some()) {
+            true => COST_OF_BOT,
+            false => 1.0,
+        }
     }
 
     /// Whether `person` is more to us than someone who wrote once.

@@ -137,6 +137,14 @@ impl HearthApp {
             Event::Blocked(ids) => self.blocked = ids.into_iter().collect(),
 
             Event::Message(m) => self.on_message(m, window, cx),
+            Event::Answered {
+                conv,
+                bot,
+                on,
+                answer,
+                ..
+            } => self.on_answered((conv, bot), on, answer, window, cx),
+            Event::Acted { .. } => {} // for bots
             Event::MessageStatus { conv, id, status } => {
                 self.update_message(conv, id, |m| m.status = status);
                 // its picture can show now, if it could not while it left
@@ -145,7 +153,10 @@ impl HearthApp {
                     self.files.remove(&id);
                 }
             }
-            Event::MessageChanged(m) => self.update_message(m.conv, m.id, |old| *old = m.clone()),
+            Event::MessageChanged(m) => {
+                self.acts.changed(m.id);
+                self.update_message(m.conv, m.id, |old| *old = m.clone())
+            }
             Event::MessageDeleted { conv, id } => self.remove_message(conv, id, window, cx),
             Event::Found { query, messages } => self.on_found(&query, messages, cx),
             Event::History { conv, messages } => self.on_history(conv, messages, cx),

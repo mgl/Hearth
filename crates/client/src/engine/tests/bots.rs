@@ -3,6 +3,7 @@
 use super::club::*;
 use super::*;
 use crate::commands::BotCommand;
+use crate::parts::{Act, ActOn, Answer, Button, Does, Form, Look, Parts, Question, Row};
 
 /// The bot of these tests.
 const BOT: usize = TOM;
@@ -11,6 +12,7 @@ fn roll() -> BotCommand {
     BotCommand {
         name: "roll".into(),
         about: "Rolls dice".into(),
+        options: Vec::new(),
     }
 }
 
@@ -302,4 +304,279 @@ async fn a_person_is_told_nothing_apart_from_the_group() {
     // a stranger who says to be a bot is nothing to us
     c.all[ANN].e.direct([7; 32], 0, DirectContent::Bot(vec![]));
     assert_eq!(c.all[ANN].e.st.bots.keys().collect::<Vec<_>>(), [&bot]);
+}
+
+fn press(key: &str) -> Parts {
+    let button = Button {
+        label: "Ok".into(),
+        look: Look::Plain,
+        does: Does::Tell(key.into()),
+        off: false,
+    };
+    Parts {
+        card: None,
+        rows: vec![Row::Buttons(vec![button])],
+    }
+}
+
+fn with_parts(c: &Club, body: &str, parts: Parts) -> Command {
+    Command::SendParts {
+        conv: c.conv(),
+        channel: Some("general".into()),
+        body: body.into(),
+        reply: None,
+        parts,
+    }
+}
+
+fn on(message: MsgId, act: u8) -> ActOn {
+    ActOn {
+        message,
+        act: [act; 16],
+    }
+}
+
+/// The last message that `who` has.
+fn last(c: &Club, who: usize) -> &MessageView {
+    c.all[who].e.st.history[&c.conv()].iter().last().unwrap()
+}
+
+/// What `who`, a bot, was told that people did.
+fn acted(c: &mut Club, who: usize) -> Vec<(IdentityKey, Act)> {
+    let acted = |e| match e {
+        Event::Acted { from, act, .. } => Some((from, act)),
+        _ => None,
+    };
+    c.told(who).into_iter().filter_map(acted).collect()
+}
+
+fn answered(c: &mut Club, who: usize) -> Vec<Option<Answer>> {
+    let answered = |e| match e {
+        Event::Answered { answer, .. } => Some(answer),
+        _ => None,
+    };
+    c.told(who).into_iter().filter_map(answered).collect()
+}
+
+#[tokio::test]
+async fn a_button_of_a_bot_tells_it_alone_and_it_answers_who_pressed() {
+    let mut c = with_bot("bot-press").await;
+    c.does(BOT, with_parts(&c, "Ready?", press("yes"))).await;
+    let m = last(&c, EVE);
+    assert!(m.parts.is_some());
+    let (id, conv, on) = (m.id, c.conv(), on(m.id, 1));
+    let act = Act::Press("yes".into());
+    c.told(BOT);
+    let press = |on, act| Command::Act { conv, on, act };
+    c.does(EVE, press(on, act.clone())).await;
+    assert_eq!(acted(&mut c, BOT), [(c.id(EVE), act.clone())]);
+    assert_eq!(answered(&mut c, EVE), [None], "it got it");
+
+    let to = c.id(EVE);
+    let aside = |text: &str| Answer::Aside(text.into());
+    let answer = |answer| Command::Answer { to, on, answer };
+    for (n, who) in [(5, EVE), (0, BOB)] {
+        for _ in 0..6 {
+            c.does(BOT, answer(aside("only you"))).await;
+        }
+        assert_eq!(answered(&mut c, who).len(), n, "not without end");
+    }
+    let nobody = Command::Answer {
+        to: c.id(BOB),
+        on,
+        answer: aside("hey"),
+    };
+    assert!(c.does(BOT, nobody).await, "he did nothing");
+    assert!(c.does(BOT, answer(aside(" "))).await);
+
+    // nor long after
+    let again = super::bots::on(id, 3);
+    c.does(EVE, press(again, act.clone())).await;
+    assert_eq!(answered(&mut c, EVE), [None]);
+    c.all[EVE].e.acts.did.back_mut().unwrap().until = Instant::now();
+    let on = again;
+    let answer = aside("late");
+    c.does(BOT, Command::Answer { to, on, answer }).await;
+    assert_eq!(answered(&mut c, EVE), []);
+    acted(&mut c, BOT);
+
+    // the bot takes the button away
+    let set = Command::SetParts {
+        conv,
+        id,
+        body: "Done".into(),
+        parts: None,
+    };
+    c.does(BOT, set).await;
+    let m = last(&c, EVE);
+    assert!(m.body == "Done" && m.edited && m.parts.is_none());
+    c.does(EVE, press(super::bots::on(id, 2), act.clone()))
+        .await;
+    assert_eq!(acted(&mut c, BOT), []);
+}
+
+#[tokio::test]
+async fn a_bot_believes_no_one_about_what_it_offers() {
+    let mut c = with_bot("bot-forged").await;
+    c.does(BOT, with_parts(&c, "Ready?", press("yes"))).await;
+    let id = last(&c, EVE).id;
+    let (g, eve, tom) = (c.g, c.id(EVE), [77; 32]);
+    let yes = || Act::Press("yes".into());
+    c.told(BOT);
+    let bot = &mut c.all[BOT].e;
+    bot.peer_acts(eve, Some(g), on(id, 1), Act::Press("no".into()));
+    bot.peer_acts(eve, Some(g), on([9; 16], 1), yes());
+    bot.peer_acts(eve, None, on(id, 1), yes());
+    bot.peer_acts(tom, Some(g), on(id, 1), yes());
+    assert_eq!(acted(&mut c, BOT), []);
+    let bot = &mut c.all[BOT].e;
+    bot.peer_acts(eve, Some(g), on(id, 1), yes());
+    bot.peer_acts(eve, Some(g), on(id, 1), yes());
+    assert_eq!(acted(&mut c, BOT), [(eve, yes())], "once");
+    // nor all that comes at once
+    let bot = &mut c.all[BOT].e;
+    for n in 0..500_u16 {
+        let mut on = on(id, 2);
+        on.act[..2].copy_from_slice(&n.to_le_bytes());
+        bot.peer_acts(eve, Some(g), on, yes());
+    }
+    let n = acted(&mut c, BOT).len();
+    assert!((250..310).contains(&n), "{n}");
+    // nor does someone who is no bot take what is for one
+    c.all[ANN].e.peer_acts(eve, Some(g), on(id, 3), yes());
+    assert_eq!(acted(&mut c, ANN), []);
+}
+
+#[tokio::test]
+async fn a_form_is_asked_of_one_person_and_filled_once() {
+    let mut c = with_bot("bot-form").await;
+    c.does(BOT, with_parts(&c, "Report", press("open"))).await;
+    let (conv, on) = (c.conv(), on(last(&c, EVE).id, 1));
+    let act = |act| Command::Act { conv, on, act };
+    let form = Form {
+        key: "report".into(),
+        title: "Report".into(),
+        questions: vec![Question {
+            key: "why".into(),
+            label: "Why?".into(),
+            hint: String::new(),
+            value: String::new(),
+            required: true,
+            long: true,
+        }],
+    };
+    let filled = form.fill(&[("why".into(), "spam".into())]).unwrap();
+    c.told(BOT);
+    c.does(EVE, act(filled.clone())).await;
+    assert_eq!(acted(&mut c, BOT), [], "it asked nothing yet");
+    assert!(c.all[EVE].e.acts.did.is_empty(), "nor is it told");
+    c.does(EVE, act(Act::Press("open".into()))).await;
+    let to = c.id(EVE);
+    let answer = Answer::Ask(form);
+    let ask = Command::Answer {
+        to,
+        on,
+        answer: answer.clone(),
+    };
+    c.does(BOT, ask).await;
+    assert_eq!(answered(&mut c, EVE), [None, Some(answer)]);
+    acted(&mut c, BOT);
+    let lacks = Act::Fill {
+        key: "report".into(),
+        answers: vec![("why".into(), String::new())],
+    };
+    c.does(EVE, act(lacks)).await;
+    let (other, again) = (self::on(on.message, 9), filled.clone());
+    let elsewhere = Command::Act {
+        conv,
+        on: other,
+        act: again,
+    };
+    c.does(EVE, elsewhere).await;
+    let did = &c.all[EVE].e.acts.did;
+    assert!(did.len() == 1 && did[0].form.is_some());
+    assert_eq!(acted(&mut c, BOT), []);
+    c.does(EVE, act(filled.clone())).await;
+    c.does(EVE, act(filled.clone())).await;
+    assert_eq!(acted(&mut c, BOT), [(to, filled)]);
+}
+
+#[tokio::test]
+async fn only_a_bot_has_parts() {
+    let mut c = with_bot("bot-parts").await;
+    c.does(EVE, with_parts(&c, "Click", press("x"))).await;
+    assert!(last(&c, EVE).parts.is_none() && last(&c, BOB).parts.is_none());
+    // from an app that does not play by the rules
+    let mut m = Message::text([5; 16], 1, "Click me".into());
+    m.parts = Some(press("x"));
+    let (g, eve) = (c.g, c.id(EVE));
+    let channel = "general".into();
+    let said = GroupContent::Message {
+        channel,
+        message: m,
+    };
+    c.all[BOB].e.group_content(g, eve, now_millis(), said, &g);
+    assert_eq!(last(&c, BOB).body, "Click me");
+    assert!(last(&c, BOB).parts.is_none());
+    let parts = Some(press("x"));
+    let change = Change::Parts {
+        body: "Click".into(),
+        parts,
+    };
+    let change = GroupContent::Change {
+        id: [5; 16],
+        change,
+    };
+    c.all[BOB].e.group_content(g, eve, now_millis(), change, &g);
+    assert_eq!(last(&c, BOB).body, "Click me");
+}
+
+#[tokio::test]
+async fn a_bot_answers_more_than_a_person_would_write() {
+    let mut c = with_bot("bot-pace").await;
+    let (g, bot, eve) = (c.g, c.id(BOT), c.id(EVE));
+    let conv = c.conv();
+    let bob = &mut c.all[BOB].e;
+    // as of one moment: nothing comes back in between
+    let now = now_millis();
+    let takes = |e: &mut Engine, who| (0..5000).filter(|_| e.takes(conv, who, 1.0, now)).count();
+    // one of them wrote already
+    assert_eq!((takes(bob, eve), takes(bob, bot)), (299, 1200));
+    let sends = |e: &mut Engine| (0..5000).filter(|_| e.may_send(conv, 1.0)).count();
+    assert!((1000..1010).contains(&sends(&mut c.all[BOT].e)));
+    let n = sends(&mut c.all[EVE].e);
+    assert!((249..260).contains(&n), "{n}");
+    // not to a person, whom nobody asked about it
+    let alone = ConvId::Direct(bot);
+    let bob = &mut c.all[BOB].e;
+    let n = (0..5000)
+        .filter(|_| bob.takes(alone, bot, 1.0, now))
+        .count();
+    assert_eq!(n, 300);
+    assert!(bob.st.groups.contains_key(&g));
+}
+
+#[tokio::test]
+async fn a_bot_keeps_little_but_the_buttons_that_people_press() {
+    let mut c = with_bot("bot-keeps").await;
+    c.does(BOT, with_parts(&c, "Roles", press("red"))).await;
+    let conv = c.conv();
+    let of = |n: usize| MessageView {
+        id: random(),
+        body: n.to_string(),
+        outgoing: false,
+        parts: None,
+        ..last(&c, BOT).clone()
+    };
+    let more: Vec<_> = (0..300).map(of).collect();
+    let st = &mut c.all[BOT].e.st;
+    let (first, gone) = (more[0].id, more[50].id);
+    for m in more {
+        st.push_history(m);
+    }
+    let h = &st.history[&conv];
+    assert_eq!(h.len(), 200);
+    let kept: Vec<_> = h.iter().map(|m| &m.body[..]).collect();
+    assert!(kept.contains(&"Roles") && !kept.contains(&"50") && kept.contains(&"299"));
+    assert!(!st.known(&first) && !st.known(&gone));
 }
