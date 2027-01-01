@@ -6,7 +6,7 @@ use crate::outbox::Outbox;
 use crate::store::{MAX_QUEUE_MSGS, Queued};
 use crate::wire::Wire;
 use bytes::Bytes;
-use hearth_proto::{IdentityKey, ServerMsg};
+use hearth_proto::{Health, IdentityKey, ServerMsg};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -238,6 +238,14 @@ impl Session {
         }
     }
 
+    /// How the relay does: the last one counts, and it is told again at the
+    /// next connection.
+    pub fn tell_health(&self, health: &Health) {
+        if self.inbox.lock().greeted {
+            let _ = self.tx.try_send(ServerMsg::Health(health.clone()));
+        }
+    }
+
     /// Send what is not kept: lost if the client is not welcomed yet, or does
     /// not read.
     pub fn signal(&self, payload: Bytes) {
@@ -280,6 +288,12 @@ impl Sessions {
     /// `None` if it is gone, or was cut off.
     pub fn deliver(&self, who: &IdentityKey, conn: u64, m: Queued) -> Option<Delivered> {
         self.get(who, conn)?.deliver(m)
+    }
+
+    /// Tell everyone how the relay does.
+    pub fn tell_health(&self, health: &Health) {
+        let all: Vec<_> = self.0.lock().values().cloned().collect();
+        all.iter().for_each(|s| s.tell_health(health));
     }
 
     pub fn replaced(&self, identity: &IdentityKey, conn: u64) {

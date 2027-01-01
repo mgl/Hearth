@@ -8,6 +8,7 @@
 mod downlink;
 
 use crate::config::Calls;
+use crate::health::{LOSSY, Late};
 use crate::networks::Network;
 use crate::outbox::Outbox;
 use bytes::Bytes;
@@ -418,6 +419,18 @@ impl Rooms {
         let members = rooms.values().map(|r| r.members.read().len());
         let ours: Vec<usize> = members.filter(|&n| n > 0).collect();
         (ours.len(), ours.iter().sum())
+    }
+
+    /// Those members, and how many of them lose much of what is sent to them.
+    pub fn listeners(&self) -> Late {
+        let mut listeners = Late::default();
+        for r in self.all() {
+            for m in r.members.read().iter() {
+                listeners.all += 1;
+                listeners.late += u64::from(m.rate.lock().loss.pct() >= LOSSY);
+            }
+        }
+        listeners
     }
 
     fn all(&self) -> Vec<Arc<Room>> {

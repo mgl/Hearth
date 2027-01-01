@@ -8,6 +8,8 @@
 //! learn who sends a message. Several relays can make one service
 //! (`cluster`).
 
+pub mod admin;
+pub mod alerts;
 mod blobs;
 mod bucket;
 mod cluster;
@@ -15,6 +17,7 @@ mod conduct;
 pub mod config;
 mod conn;
 mod cut;
+pub mod health;
 mod ids;
 mod kv;
 mod limits;
@@ -69,6 +72,7 @@ pub(crate) struct Shared {
     pub certs: Arc<tls::Certs>,
     pub blobs: blobs::Blobs,
     pub waker: wake::Waker,
+    pub health: health::Watch,
     pub tokens: tokens::Tokens,
     /// Cancelled when the relay shuts down: connections close.
     pub closing: tokio_util::sync::CancellationToken,
@@ -189,6 +193,9 @@ impl ServerHandle {
             tracing::warn!("connections still open 5 s after shutdown");
         }
         let _ = maintenance.await;
+        if let Some(dir) = &shared.config.read().data {
+            admin::closed(dir);
+        }
         shared.store.close().await;
         // time for the clients to hear of it
         let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.wait_idle()).await;
@@ -267,6 +274,7 @@ async fn run(config: Config) -> Result<ServerHandle> {
         certs,
         blobs,
         waker,
+        health: health::Watch::new(config.data.as_deref()),
         tokens: tokens::Tokens::new(hearth_proto::now_millis(), secret),
         closing: Default::default(),
         conns: Default::default(),
@@ -277,8 +285,15 @@ async fn run(config: Config) -> Result<ServerHandle> {
     let mut tasks = vec![
         tokio::spawn(tasks::accept_quic(shared.clone(), endpoint.clone())),
         tokio::spawn(tasks::adapt_rates(shared.clone())),
-        tokio::spawn(telemetry::watch(shared.clone())),
+        tokio::spawn(health::watch(shared.clone())),
+        tokio::spawn(health::take_turns(shared.clone())),
     ];
+    if let Some(dir) = &config.data {
+        match admin::open(dir).await {
+            Ok(commands) => tasks.push(tokio::spawn(admin::serve(shared.clone(), commands))),
+            Err(e) => tracing::error!("the commands of the operator will not work: {e:#}"),
+        }
+    }
     if !shared.cluster.alone() {
         let (links, endpoint) = (shared.clone(), endpoint.clone());
         tasks.push(tokio::spawn(async move {

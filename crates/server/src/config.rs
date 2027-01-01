@@ -32,7 +32,24 @@ pub struct Config {
     pub browsers: Browsers,
     pub wake: Wake,
     pub cluster: Cluster,
+    pub alerts: Alerts,
     pub log: Log,
+}
+
+/// Where the operator hears of problems (`alerts.rs`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Alerts {
+    /// Empty: only in the log.
+    pub url: String,
+    pub format: AlertFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AlertFormat {
+    Text,
+    Slack,
+    Discord,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -205,6 +222,11 @@ impl Config {
                 && b.secret.is_some() == !b.endpoint.is_empty()
                 && b.secret.is_some() == !b.key.is_empty(),
             "bucket.endpoint, bucket.name, bucket.key and bucket.secret go together"
+        );
+        let to = &c.alerts.url;
+        ensure!(
+            to.is_empty() || to.starts_with("https://") || to.starts_with("http://"),
+            "alerts.url is not the address of a web page"
         );
         c.log
             .filter()
@@ -379,7 +401,11 @@ fn bytes<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
 }
 
 fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
-    let text = String::deserialize(d)?;
+    parse_duration(&String::deserialize(d)?).map_err(D::Error::custom)
+}
+
+/// Read "2 hours" and the like.
+pub fn parse_duration(text: &str) -> Result<Duration, String> {
     let seconds = text.split_once(' ').and_then(|(n, unit)| {
         let unit = match unit.trim_end_matches('s') {
             "day" => 86_400,
@@ -390,9 +416,7 @@ fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
         n.parse::<u64>().ok()?.checked_mul(unit)
     });
     seconds.map(Duration::from_secs).ok_or_else(|| {
-        D::Error::custom(format!(
-            "{text:?} is not a duration, like \"30 days\", \"12 hours\" or \"5 minutes\""
-        ))
+        format!("{text:?} is not a duration, like \"30 days\", \"12 hours\" or \"5 minutes\"")
     })
 }
 
@@ -493,6 +517,10 @@ mod tests {
                     node: String::new(),
                     secret: None,
                     copy_files_after: Duration::from_secs(300),
+                },
+                alerts: Alerts {
+                    url: String::new(),
+                    format: AlertFormat::Text,
                 },
                 log: Log {
                     level: "info".into(),
@@ -629,6 +657,7 @@ mod tests {
             ("[files]\nkeep = \"30\"", "\"30\" is not a duration"),
             ("[files]\nmax_size = \"65 GiB\"", "above 64 GiB"),
             ("[files]\nrate = \"63 KiB\"", "below 64 KiB"),
+            ("[alerts]\nurl = \"ntfy.sh/x\"", "alerts.url is not"),
             ("[log]\nlevel = \"a=b=c\"", "log.level = \"a=b=c\""),
             ("[log]\nformat = \"xml\"", "unknown variant `xml`"),
             ("[browsers]\nkey = \"k\"", "go together"),

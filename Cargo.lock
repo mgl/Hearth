@@ -3755,6 +3755,7 @@ dependencies = [
  "quinn-proto",
  "rcgen",
  "reqwest 0.13.5",
+ "rustix",
  "rustls",
  "rusty-s3",
  "serde",

@@ -114,8 +114,9 @@ pub type BlobId = [u8; 16];
 /// Version 23: roles, restricted channels, voice rooms and moderation in
 /// groups. Version 24: bots. Version 25: each recipient of a group message gets
 /// their own [`Tag`], and a group is told what changed in it. Version 26: cards,
-/// buttons, menus and forms of bots, and roles that they give.
-pub const PROTOCOL_VERSION: u16 = 26;
+/// buttons, menus and forms of bots, and roles that they give. Version 27:
+/// relays say how they do ([`Health`]).
+pub const PROTOCOL_VERSION: u16 = 27;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
 /// What every client says it speaks over QUIC, as a browser on a web site
@@ -491,6 +492,41 @@ pub enum ErrorCode {
     NoWaking,
 }
 
+/// What is wrong with a relay, for the people who use it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Trouble {
+    /// Everything takes longer.
+    Slow,
+    /// It takes no more messages for those who are away.
+    MessagesFull,
+    /// It takes no more files.
+    FilesFull,
+    /// It can store nothing for now.
+    NotStoring,
+}
+
+/// The operator will stop the relay, or did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Maintenance {
+    /// Unix times, in ms. It may be over before.
+    pub start: u64,
+    pub end: u64,
+    /// What the operator has to say about it, at most [`MAX_NOTE`]
+    /// characters; may be empty.
+    pub note: String,
+}
+
+/// The longest [`Maintenance::note`], in characters.
+pub const MAX_NOTE: usize = 200;
+
+/// How a relay does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Health {
+    /// What matters most, if several things go wrong.
+    pub trouble: Option<Trouble>,
+    pub maintenance: Option<Maintenance>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerMsg {
     Welcome {
@@ -618,6 +654,9 @@ pub enum ServerMsg {
     Signal {
         payload: Bytes,
     },
+    /// To those signed in: after the [`ServerMsg::Welcome`] unless all is
+    /// well, then at each change.
+    Health(Health),
 }
 
 #[derive(Debug, thiserror::Error)]

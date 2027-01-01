@@ -70,7 +70,7 @@ async fn the_log_tells_of_limits_and_how_the_relay_does() {
 
     let limit = lines("nearly at the limit of");
     assert_eq!(limit.len(), 1, "{limit:?}");
-    assert!(limit[0].contains("connections.max") && limit[0].contains("max=2"));
+    assert!(limit[0].contains("connections.max") && limit[0].contains("(2 of 2)"));
     assert_eq!(lines("browsers.certificate expires").len(), 1);
     let status = lines("status");
     assert_eq!(status.len(), 1, "{status:?}");

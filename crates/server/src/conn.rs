@@ -253,10 +253,20 @@ where
                 tx.send(ServerMsg::WebCerts { hashes }).await?;
             }
         }
-        match &session {
-            Some(session) => session.catch_up(mailbox.pending).await,
-            None => Ok(()),
+        let health = shared.health.told();
+        let Some(session) = &session else {
+            return Ok(());
+        };
+        if health != Health::default() {
+            tx.send(ServerMsg::Health(health.clone())).await?;
         }
+        session.catch_up(mailbox.pending).await?;
+        // it is told of the changes from now on
+        let now = shared.health.told();
+        if now != health {
+            session.tell_health(&now);
+        }
+        Ok(())
     };
     let greeted = greeting.await;
 

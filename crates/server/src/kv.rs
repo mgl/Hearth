@@ -6,6 +6,7 @@
 //! tables later, in the background. What a write costs does not depend on how
 //! much is stored, and what is read often stays in memory, up to a limit.
 
+use crate::health::Pace;
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use parking_lot::RwLock;
@@ -76,6 +77,8 @@ pub struct Kv {
     broken: AtomicBool,
     /// Something was written since the last [`Self::sync`].
     unsynced: AtomicBool,
+    /// How long the disk takes.
+    pub writes: Pace,
 }
 
 fn open(dir: &Path) -> fjall::Result<Disk> {
@@ -113,6 +116,7 @@ impl Kv {
             tables: RwLock::new(Tables::Memory(Default::default())),
             broken: false.into(),
             unsynced: false.into(),
+            writes: Pace::default(),
         }
     }
 
@@ -145,6 +149,7 @@ impl Kv {
             tables: RwLock::new(Tables::Disk(disk)),
             broken: false.into(),
             unsynced: false.into(),
+            writes: Pace::default(),
         })
     }
 
@@ -259,6 +264,7 @@ impl Kv {
                 let started = std::time::Instant::now();
                 let synced = d.db.persist(fjall::PersistMode::SyncData);
                 crate::telemetry::stored("sync", started, synced.is_ok());
+                self.writes.disk(started.elapsed());
                 synced.map_err(|e| self.fail(&e))
             }
             Tables::Closed => Err(Broken),

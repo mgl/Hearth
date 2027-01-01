@@ -5,6 +5,7 @@
 //! file from its id, and deletes the days that are over.
 
 use crate::config;
+use crate::health::Pace;
 use crate::telemetry::stored;
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
@@ -47,6 +48,8 @@ pub struct Bucket {
     http: reqwest::Client,
     /// Read lately, the last one at the end.
     blocks: Mutex<VecDeque<((BlobId, usize), Bytes)>>,
+    /// Requests, and those that failed.
+    pub asked: Pace,
 }
 
 impl Bucket {
@@ -71,6 +74,7 @@ impl Bucket {
             credentials: Credentials::new(c.key.clone(), secret.trim()),
             http,
             blocks: Mutex::default(),
+            asked: Pace::default(),
         }))
     }
 
@@ -79,6 +83,7 @@ impl Bucket {
         let started = std::time::Instant::now();
         let sent = self.send(id, file).await;
         stored("bucket_write", started, sent.is_ok());
+        self.asked.note(sent.is_err());
         sent
     }
 
@@ -120,6 +125,7 @@ impl Bucket {
         let started = std::time::Instant::now();
         let read = self.read(key).await;
         stored("bucket_read", started, read.is_ok());
+        self.asked.note(read.is_err());
         let Some(block) = read? else {
             return Ok(None);
         };

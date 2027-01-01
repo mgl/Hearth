@@ -134,6 +134,16 @@ secret = ""
 # other copies its files to a third.
 copy_files_after = "5 minutes"
 
+[alerts]
+# Where to tell you, the operator, that something is full, slow or failing, and
+# that it is over: an address that a message can be posted to. Empty: only the
+# log says so. Whoever knows the address can write there: keep it to yourself.
+# `hearth-server try-alert` sends one, to see that it comes.
+url = ""
+# What it expects: "text" for ntfy and hearth-bot, "slack" also for Mattermost
+# and Rocket.Chat, or "discord".
+format = "text"
+
 [log]
 # error, warn, info, debug or trace; or per module: "info,quinn=warn".
 # debug and trace show the addresses of clients.

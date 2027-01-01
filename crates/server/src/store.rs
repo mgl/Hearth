@@ -13,6 +13,7 @@
 
 use crate::config::Messages;
 use crate::cut;
+use crate::health::Pace;
 use crate::kv::{Broken, Kv, Table, Write};
 use crate::limits::TokenBucket;
 use anyhow::Result;
@@ -932,6 +933,11 @@ impl Store {
     /// Whether the disk refuses what is stored.
     pub fn failing(&self) -> bool {
         self.kv.failing()
+    }
+
+    /// How long the disk takes to write what was done.
+    pub fn writes(&self) -> &Pace {
+        &self.kv.writes
     }
 
     /// If the disk failed, see whether it works again.

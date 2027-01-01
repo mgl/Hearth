@@ -109,9 +109,9 @@ impl<'a> Control<'a> {
             self.handle(me, msg).await?;
             self.faults.check()?;
             if let Some(kind) = kind {
-                let kind = KeyValue::new("request", kind);
-                let took = started.elapsed().as_secs_f64();
-                METRICS.request_time.record(took, &[kind]);
+                let (kind, took) = (KeyValue::new("request", kind), started.elapsed());
+                METRICS.request_time.record(took.as_secs_f64(), &[kind]);
+                self.shared.health.requests.request(took);
             }
         }
         Ok(())

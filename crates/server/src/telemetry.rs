@@ -6,10 +6,11 @@
 //! message size of a single user is ever an attribute.
 
 use crate::Shared;
+use crate::health::Share;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter, UpDownCounter};
 use std::sync::{Arc, LazyLock, Weak};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tracing::Level;
 use tracing_subscriber::layer::{Context, Layer};
 
@@ -143,7 +144,7 @@ pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
 /// what does not apply to it.
 type Read = fn(&crate::Shared) -> Option<u64>;
 
-const GAUGES: [(&str, &str, &str, Read); 16] = [
+const GAUGES: [(&str, &str, &str, Read); 19] = [
     (
         "hearth.relay.rooms",
         "",
@@ -214,6 +215,24 @@ const GAUGES: [(&str, &str, &str, Read); 16] = [
         |s| Some(s.store.failing().into()),
     ),
     (
+        "hearth.relay.slow",
+        "",
+        "1 while people wait longer than they should, 0 otherwise",
+        |s| Some(s.health.is_slow().into()),
+    ),
+    (
+        "hearth.relay.disk.used_bytes",
+        "By",
+        "Bytes used on the disk of the data folder, by anything",
+        |s| s.health.disk().map(|d| d.used),
+    ),
+    (
+        "hearth.relay.disk.size_bytes",
+        "By",
+        "Size of that disk",
+        |s| s.health.disk().map(|d| d.max),
+    ),
+    (
         "hearth.relay.certificate.expires",
         "s",
         "When the operator's certificate for browsers expires, as a Unix time",
@@ -232,7 +251,7 @@ const GAUGES: [(&str, &str, &str, Read); 16] = [
         "process.open_file_descriptor.count",
         "",
         "Files and sockets open (Linux)",
-        |_| open_files(),
+        |_| open_files().map(|f| f.used),
     ),
 ];
 
@@ -257,15 +276,36 @@ pub(crate) fn register_gauges(shared: &Arc<Shared>) {
     }
 }
 
-fn memory() -> Option<u64> {
+pub(crate) fn memory() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find_map(|l| l.strip_prefix("VmRSS:"))?;
     let kib: u64 = line.trim().strip_suffix(" kB")?.parse().ok()?;
     Some(kib * 1024)
 }
 
-fn open_files() -> Option<u64> {
-    Some(std::fs::read_dir("/proc/self/fd").ok()?.count() as u64)
+/// The memory of the machine (Linux).
+pub(crate) fn memory_left() -> Option<Share> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kib = |name: &str| {
+        let line = info.lines().find_map(|l| l.strip_prefix(name))?;
+        line.trim().strip_suffix(" kB")?.parse::<u64>().ok()
+    };
+    let (max, left) = (kib("MemTotal:")? * 1024, kib("MemAvailable:")? * 1024);
+    let used = max.saturating_sub(left);
+    Some(Share { used, max })
+}
+
+/// Files and sockets open, of those the system allows (Linux).
+pub(crate) fn open_files() -> Option<Share> {
+    let used = std::fs::read_dir("/proc/self/fd").ok()?.count() as u64;
+    let limits = std::fs::read_to_string("/proc/self/limits").ok()?;
+    let max = limits
+        .lines()
+        .find_map(|l| l.strip_prefix("Max open files"));
+    let max = max?.split_whitespace().next()?;
+    // or "unlimited"
+    let max = max.parse().unwrap_or(u64::MAX);
+    Some(Share { used, max })
 }
 
 /// Count how long a use of the disk or of the bucket took since `started`.
@@ -292,97 +332,6 @@ impl<S: tracing::Subscriber> Layer<S> for CountProblems {
         // not those of the export itself, which would count without end
         if event.metadata().target().starts_with("hearth") {
             METRICS.problems.add(1, &[KeyValue::new("level", level)]);
-        }
-    }
-}
-
-/// How often limits are looked at.
-const LOOK: Duration = Duration::from_secs(15);
-/// How often the log says how the relay does, in looks: every hour.
-const STATUS: u64 = 240;
-/// What is left to a certificate when the log warns, in seconds: 2 days.
-const EXPIRES_SOON: u64 = 172_800;
-
-/// `expires` is in seconds, `now` in milliseconds.
-fn soon(expires: u64, now: u64) -> bool {
-    expires < now / 1000 + EXPIRES_SOON
-}
-
-/// Something to warn of once, until it is over.
-#[derive(Default)]
-struct Alarm(bool);
-
-impl Alarm {
-    /// Whether to warn now that `used` of `max` is in use: from 90 %, and not
-    /// again before it went under 80 %.
-    fn nearly_full(&mut self, used: u64, max: u64) -> bool {
-        let share = used as f64 / max as f64;
-        self.starts(share >= if self.0 { 0.8 } else { 0.9 })
-    }
-
-    fn starts(&mut self, on: bool) -> bool {
-        !std::mem::replace(&mut self.0, on) && on
-    }
-}
-
-/// Log how the relay does, for operators without metrics: every hour, and
-/// when it comes near a limit.
-pub(crate) async fn watch(shared: Arc<Shared>) {
-    let mut tick = tokio::time::interval(LOOK);
-    let [mut connections, mut messages, mut files, mut certificate] = <[Alarm; 4]>::default();
-    let near = |alarm: &mut Alarm, used: u64, max: u64, what: &str, then: &str| {
-        if alarm.nearly_full(used, max) {
-            tracing::warn!(used, max, "nearly at the limit of {what}: {then}");
-        }
-    };
-    let mut looks = 0u64;
-    loop {
-        tick.tick().await;
-        looks += 1;
-        let config = shared.config.read().clone();
-        let open = shared.conns.len() as u64;
-        near(
-            &mut connections,
-            open,
-            config.connections.max as u64,
-            "connections.max",
-            "new clients will be turned away",
-        );
-        let (queued, queued_bytes) = shared.store.queued();
-        near(
-            &mut messages,
-            queued_bytes,
-            config.messages.storage,
-            "messages.storage",
-            "messages to people who are away will be refused",
-        );
-        let (stored, stored_bytes) = shared.blobs.stored();
-        near(
-            &mut files,
-            stored_bytes,
-            config.files.storage,
-            "files.storage",
-            "the oldest files will go early",
-        );
-        let now = hearth_proto::now_millis();
-        let expires = shared.certs.expires();
-        if certificate.starts(expires.is_some_and(|at| soon(at, now))) {
-            tracing::warn!(
-                "browsers.certificate expires in less than 2 days: browsers will not connect"
-            );
-        }
-        if looks.is_multiple_of(STATUS) {
-            let (calls, in_calls) = shared.rooms.counts();
-            tracing::info!(
-                connections = open,
-                calls,
-                in_calls,
-                queued_messages = queued,
-                queued_bytes,
-                files = stored,
-                files_bytes = stored_bytes,
-                "status"
-            );
         }
     }
 }
@@ -414,24 +363,6 @@ pub(crate) fn rejected(transport: &'static str, reason: &'static str) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_alarm_goes_off_once_until_it_is_over() {
-        let mut a = Alarm::default();
-        let said = [89, 90, 95, 85, 80, 90, 79, 89, 90].map(|used| a.nearly_full(used, 100));
-        let expected = [false, true, false, false, false, false, false, false, true];
-        assert_eq!(said, expected);
-        assert!(
-            !Alarm::default().nearly_full(0, 0),
-            "nothing allowed or used"
-        );
-    }
-
-    #[test]
-    fn a_certificate_expires_soon_two_days_before() {
-        assert!(soon(9, 10_000) && soon(172_809, 10_000));
-        assert!(!soon(172_810, 10_000) && !soon(400_000, 10_000));
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn the_process_is_measured() {
@@ -443,6 +374,9 @@ mod tests {
         let some: Vec<_> = (0..200)
             .map(|_| std::fs::File::open("/dev/null").unwrap())
             .collect();
-        assert!(open_files().unwrap() > some.len() as u64);
+        assert!(open_files().unwrap().used > some.len() as u64);
+        let all = memory_left().unwrap();
+        assert!(all.used >= memory().unwrap() && all.max > all.used);
+        assert!(open_files().unwrap().max >= 256);
     }
 }
