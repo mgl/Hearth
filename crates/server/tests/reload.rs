@@ -12,6 +12,7 @@ fn config(max: usize, per_ip: usize) -> Config {
             max,
             per_ip,
             new_per_ip: 100,
+            check_clients: true,
         },
         ..Default::default()
     }

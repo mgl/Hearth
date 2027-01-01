@@ -137,6 +137,11 @@ impl Room {
         }
     }
 
+    /// The most video that one member may send, in bits per second.
+    pub fn most_video(&self) -> u32 {
+        self.most_video.load(Ordering::Relaxed)
+    }
+
     /// Call `f` for each of the other relays with members in the room.
     pub fn each_relay(&self, f: impl FnMut(usize)) {
         self.remote.read().iter().map(|r| r.node).for_each(f);
@@ -574,6 +579,17 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn one_member_sends_as_much_video_as_the_operator_lets_them() {
+        let rooms = rooms();
+        let (m, ..) = member(1);
+        let room = rooms.join([9; 16], m).unwrap();
+        assert_eq!(room.most_video(), MAX_VIDEO);
+        rooms.limits.write().video_rate = 100_000;
+        rooms.adapt_rates(|_, _| ());
+        assert_eq!(room.most_video(), 800_000);
     }
 
     #[test]

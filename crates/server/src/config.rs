@@ -40,6 +40,8 @@ pub struct Connections {
     pub max: usize,
     pub per_ip: usize,
     pub new_per_ip: usize,
+    /// Hold clients to what our apps do (`conduct.rs`).
+    pub check_clients: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -353,6 +355,7 @@ fn set(settings: &mut Table, key: &str, text: &str) -> Result<()> {
 fn parse_like(old: &Value, text: &str) -> Result<Value> {
     Ok(match old {
         Value::Integer(_) => Value::Integer(text.parse().context("not a whole number")?),
+        Value::Boolean(_) => Value::Boolean(text.parse().context("not true or false")?),
         Value::Array(_) => text
             .split(',')
             .map(str::trim)
@@ -425,6 +428,16 @@ mod tests {
     }
 
     #[test]
+    fn what_is_on_can_be_turned_off_from_anywhere() {
+        let on = |env: &[_], set: &[_]| read("", env, set).map(|c| c.connections.check_clients);
+        assert!(on(&[], &[]).unwrap());
+        assert!(!on(&[("HEARTH_CONNECTIONS_CHECK_CLIENTS", "false")], &[]).unwrap());
+        assert!(!on(&[], &[("connections.check_clients", "false")]).unwrap());
+        let e = error("", &[], &[("connections.check_clients", "no")]);
+        assert!(e.contains("not true or false"), "{e}");
+    }
+
+    #[test]
     fn the_defaults_are_the_documented_ones() {
         let (settings, c) = Sources::default().read(|_| None).unwrap();
         assert_eq!(settings, DEFAULTS.parse().unwrap());
@@ -438,6 +451,7 @@ mod tests {
                     max: 50_000,
                     per_ip: 32,
                     new_per_ip: 100,
+                    check_clients: true,
                 },
                 messages: Messages {
                     storage: 4 << 30,

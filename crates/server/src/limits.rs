@@ -19,6 +19,12 @@ impl TokenBucket {
         }
     }
 
+    /// Another rate and burst from now on, with no more tokens than before.
+    pub fn change(&mut self, rate: f64, burst: f64) {
+        self.tokens = self.left().min(burst);
+        (self.rate, self.burst) = (rate, burst);
+    }
+
     /// The tokens there are now.
     pub fn left(&mut self) -> f64 {
         self.take(0.0);

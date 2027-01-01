@@ -100,6 +100,7 @@ shows addresses.
 | `hearth_relay_connection_limit` | gauge | |
 | `hearth_relay_handshakes_total` | counter | `transport`, `result` (`ok`, `failed`) |
 | `hearth_relay_connections_rejected_total` | counter | `transport`, `reason` (`limit`, `ip_limit`, `tls`, `protocol`, `timeout`) |
+| `hearth_relay_connections_misbehaved_total` | counter | connections closed for doing what no Hearth app does |
 | `hearth_relay_messages_total` | counter | `delivery` (`online`, `queued`) |
 | `hearth_relay_message_bytes_total` | counter | |
 | `hearth_relay_refusals_total` | counter | `code` |
@@ -107,7 +108,7 @@ shows addresses.
 | `hearth_relay_queued_bytes`, `hearth_relay_queued_limit_bytes` | gauge | |
 | `hearth_relay_rooms`, `hearth_relay_room_members` | gauge | |
 | `hearth_relay_datagrams_received_total`, `hearth_relay_datagrams_forwarded_total` | counter | |
-| `hearth_relay_datagrams_dropped_total` | counter | `reason` (`pacing`, `rate_limit`, `oversize`) |
+| `hearth_relay_datagrams_dropped_total` | counter | `reason` (`pacing`, `rate_limit`, `call_rate`, `oversize`, `malformed`) |
 | `hearth_relay_blob_bytes_total` | counter | `direction` (`upload`, `download`) |
 | `hearth_relay_blobs`, `hearth_relay_blob_stored_bytes` | gauge | |
 | `hearth_relay_blob_storage_limit_bytes` | gauge | |

@@ -398,7 +398,13 @@ async fn an_anonymous_connection_cannot_sign_in_later() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_signed_in_connection_cannot_send_fetch_transfer_files_or_call() {
-    let server = relay().await;
+    let mut config = hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    };
+    // all of them on one connection
+    config.connections.check_clients = false;
+    let server = hearth_server::start(config).await.unwrap();
     let mut a = Peer::new(server.addr).await;
     let b = Peer::new(server.addr).await.id.public;
     let refused = [

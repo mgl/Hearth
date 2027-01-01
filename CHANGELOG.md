@@ -85,11 +85,12 @@ The first release. Hearth has:
   computers. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
-- **Protection against abuse**: limits for each network on the relay, a mailbox
-  that strangers cannot fill, and an app that neither a flood nor a message made
-  to crash it stops. Whoever sends or misses a message that a limit stopped is
-  told. Hearth warns before it opens a link that passes for another site, or saves
-  a file that can run a program.
+- **Protection against abuse**: limits for each network on the relay, which
+  also holds modified apps to what Hearth's apps do, a mailbox that strangers
+  cannot fill, and an app that neither a flood nor a message made to crash it
+  stops. Whoever sends or misses a message that a limit stopped is told. Hearth
+  warns before it opens a link that passes for another site, or saves a file that
+  can run a program.
 - **Antivirus check of files**, off by default: on Windows, the antivirus of the
   computer looks at each file received before it is saved, and the file shows
   it. One with a virus is saved only after a warning. Everywhere, a button

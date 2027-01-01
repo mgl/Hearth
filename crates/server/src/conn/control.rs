@@ -4,6 +4,7 @@ use super::CurrentRoom;
 use super::files::{Chunk, Files};
 use crate::Shared;
 use crate::cluster::front;
+use crate::conduct::{Faults, weight};
 use crate::limits::*;
 use crate::networks::Network;
 use crate::outbox::Outbox;
@@ -53,6 +54,9 @@ pub(super) struct Control<'a> {
     frames: TokenBucket,
     /// Paces the messages sent, by their size for each recipient.
     bytes: TokenBucket,
+    /// Whether requests have a weight, and faults count.
+    checks: bool,
+    faults: Faults,
 }
 
 impl<'a> Control<'a> {
@@ -64,6 +68,7 @@ impl<'a> Control<'a> {
         bulk_tx: &'a mpsc::Sender<ServerMsg>,
         room: &'a CurrentRoom,
     ) -> Self {
+        let checks = shared.config.read().connections.check_clients;
         Self {
             shared,
             conn,
@@ -74,6 +79,8 @@ impl<'a> Control<'a> {
             files: None,
             frames: TokenBucket::new(CONTROL_RATE.0, CONTROL_RATE.1),
             bytes: TokenBucket::new(BYTES_RATE.0, BYTES_RATE.1),
+            checks,
+            faults: Faults::new(checks),
         }
     }
 
@@ -95,10 +102,12 @@ impl<'a> Control<'a> {
                 // Later rather than never: a client may have hundreds of
                 // messages to send at once, as when it leaves a call in a
                 // large group. It is not read meanwhile, which slows it down.
-                self.frames.take_when_ready(1.0).await;
+                let weight = if self.checks { weight(&msg) } else { 1.0 };
+                self.frames.take_when_ready(weight).await;
             }
             let (kind, started) = (timed(&msg), Instant::now());
             self.handle(me, msg).await?;
+            self.faults.check()?;
             if let Some(kind) = kind {
                 let kind = KeyValue::new("request", kind);
                 let took = started.elapsed().as_secs_f64();
@@ -142,7 +151,7 @@ impl<'a> Control<'a> {
             } => {
                 // the relay serves no other
                 if verify_signed_prekey(&me.identity, &key, &signed_prekey).is_err() {
-                    return self.refuse(0, ErrorCode::BadRequest);
+                    return self.fault(ErrorCode::BadRequest);
                 }
                 let now = now_millis();
                 if !self.client.published {
@@ -173,7 +182,7 @@ impl<'a> Control<'a> {
             }
             ClientMsg::UploadOneTime { keys } => {
                 if keys.len() > MAX_ONE_TIME_PREKEYS {
-                    return self.refuse(0, ErrorCode::TooLarge);
+                    return self.fault(ErrorCode::TooLarge);
                 }
                 if !self.client.published {
                     return self.refuse(0, ErrorCode::BadRequest);
@@ -189,7 +198,7 @@ impl<'a> Control<'a> {
                 }
                 Ok(())
             }
-            _ => self.refuse(0, ErrorCode::BadRequest),
+            _ => self.fault(ErrorCode::BadRequest),
         }
     }
 
@@ -226,6 +235,9 @@ impl<'a> Control<'a> {
                 index,
                 data,
             } => {
+                if data.len() > BLOB_CHUNK {
+                    self.faults.add();
+                }
                 let put = Chunk::Put {
                     req,
                     blob,
@@ -254,13 +266,18 @@ impl<'a> Control<'a> {
                 }
                 Ok(())
             }
-            _ => self.refuse(0, ErrorCode::BadRequest),
+            _ => self.fault(ErrorCode::BadRequest),
         }
     }
 
     /// Tokens for the identity, within what its network may have.
-    async fn grant(&self, me: &Session, mut blinded: Vec<[u8; 32]>) -> Result<Grant, ErrorCode> {
+    async fn grant(
+        &mut self,
+        me: &Session,
+        mut blinded: Vec<[u8; 32]>,
+    ) -> Result<Grant, ErrorCode> {
         if blinded.is_empty() || blinded.len() > TOKEN_BATCH {
+            self.faults.add();
             return Err(ErrorCode::BadRequest);
         }
         let (networks, now) = (&self.shared.networks, now_millis());
@@ -285,6 +302,7 @@ impl<'a> Control<'a> {
         payload: Vec<u8>,
     ) -> Result<Vec<IdentityKey>, ErrorCode> {
         if payload.len() > MAX_PAYLOAD || to.len() > MAX_RECIPIENTS || to.is_empty() {
+            self.faults.add();
             return Err(ErrorCode::TooLarge);
         }
         let bytes = cost(&to, &payload);
@@ -303,7 +321,7 @@ impl<'a> Control<'a> {
 
     fn signal(&mut self, to: Vec<Recipient>, payload: Vec<u8>) -> Result<()> {
         if payload.len() > MAX_SIGNAL || to.len() > MAX_RECIPIENTS {
-            return self.refuse(0, ErrorCode::TooLarge);
+            return self.fault(ErrorCode::TooLarge);
         }
         if !self.bytes.take(cost(&to, &payload) as f64) {
             return self.refuse(0, ErrorCode::RateLimited);
@@ -347,6 +365,12 @@ impl<'a> Control<'a> {
 
     fn answer(&self, req: u32, result: Result<ServerMsg, ErrorCode>) -> Result<()> {
         answer(self.tx, req, result)
+    }
+
+    /// Refuse what no app of ours asks for.
+    fn fault(&mut self, code: ErrorCode) -> Result<()> {
+        self.faults.add();
+        self.refuse(0, code)
     }
 
     fn refuse(&self, req: u32, code: ErrorCode) -> Result<()> {

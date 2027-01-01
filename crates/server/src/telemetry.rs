@@ -32,11 +32,14 @@ pub(crate) struct Metrics {
     pub wakes: Counter<u64>,
     /// Requests refused, by error code.
     pub refusals: Counter<u64>,
+    /// Connections closed for what no app of ours does.
+    pub misbehaved: Counter<u64>,
     /// Media datagrams received from talkers.
     pub datagrams_in: Counter<u64>,
     /// Media datagrams sent on to listeners.
     pub datagrams_out: Counter<u64>,
-    /// Media datagrams dropped, by reason (`rate_limit`, `oversize`, `pacing`).
+    /// Media datagrams dropped, by reason (`rate_limit`, `call_rate`,
+    /// `oversize`, `malformed`, `pacing`).
     pub datagrams_dropped: Counter<u64>,
     /// Attachment bytes, by direction (`upload`, `download`).
     pub blob_bytes: Counter<u64>,
@@ -95,6 +98,10 @@ pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
         refusals: m
             .u64_counter("hearth.relay.refusals")
             .with_description("Requests refused, by error code")
+            .build(),
+        misbehaved: m
+            .u64_counter("hearth.relay.connections.misbehaved")
+            .with_description("Connections closed for doing what no Hearth app does")
             .build(),
         datagrams_in: m
             .u64_counter("hearth.relay.datagrams.received")

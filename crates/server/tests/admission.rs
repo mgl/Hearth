@@ -12,6 +12,7 @@ fn config(per_ip: usize) -> hearth_server::Config {
             max: 100,
             per_ip,
             new_per_ip: 100,
+            check_clients: true,
         },
         ..Default::default()
     }

@@ -449,14 +449,14 @@ async fn a_call_spans_relays() {
         sees(p, &[1, 2, 3, 4]).await;
     }
     // the largest packet there is
-    let packet = vec![7; media::MAX_MEDIA_PACKET];
+    let packet = vec![media::MediaKind::Voice as u8; media::MAX_MEDIA_PACKET];
     assert!(a.session.send_datagram(packet.clone().into()));
     for p in [&b, &d, &e] {
         assert_eq!(hears(p).await, packet);
     }
-    assert!(e.session.send_datagram(vec![8; 50].into()));
+    assert!(e.session.send_datagram(vec![4; 50].into()));
     for p in [&a, &b, &d] {
-        assert_eq!(hears(p).await, [8; 50], "once, and not one's own");
+        assert_eq!(hears(p).await, [4; 50], "once, and not one's own");
     }
     // what one can take caps those who talk to it, wherever they are. Those
     // who talk at once share it too, which alone caps them less than this

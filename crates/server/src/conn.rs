@@ -6,6 +6,7 @@ mod files;
 
 use crate::Shared;
 use crate::cluster::{self, front};
+use crate::conduct::CallCheck;
 use crate::limits::*;
 use crate::networks::Network;
 use crate::outbox::{Waiting, outbox};
@@ -16,6 +17,7 @@ use crate::wire::Wire;
 use auth::authenticate;
 use control::{Client, Control};
 use hearth_proto::frame::write_frame;
+use hearth_proto::rate::MAX_VIDEO;
 use hearth_proto::*;
 use opentelemetry::KeyValue;
 use parking_lot::Mutex;
@@ -323,21 +325,33 @@ async fn write_frames<W: AsyncWrite + Unpin>(
 /// Hands the media packets of a connection to the call it is in.
 async fn forward_media(shared: Arc<Shared>, conn: Wire, conn_id: u64, room: CurrentRoom) {
     let mut bucket = TokenBucket::new(DATAGRAM_RATE.0, DATAGRAM_RATE.1);
+    let checks = shared.config.read().connections.check_clients;
+    let mut check = checks.then(|| CallCheck::new(MAX_VIDEO));
     while let Some(d) = conn.read_datagram().await {
         METRICS.datagrams_in.add(1, &[]);
-        let drop = if d.len() > media::MAX_MEDIA_PACKET {
+        let r = room.lock().clone();
+        let mut drop = if d.len() > media::MAX_MEDIA_PACKET {
             Some("oversize")
         } else if !bucket.take(1.0) {
             Some("rate_limit")
         } else {
             None
         };
+        if let (None, Some(check)) = (drop, &mut check) {
+            let most = r.as_ref().map_or(MAX_VIDEO, |r| r.most_video());
+            drop = match check.refuses(&d, most) {
+                Ok(refused) => refused,
+                Err(e) => {
+                    tracing::debug!("closed: {e:#}");
+                    return conn.close(1, b"not a Hearth app");
+                }
+            };
+        }
         if let Some(reason) = drop {
             let reason = KeyValue::new("reason", reason);
             METRICS.datagrams_dropped.add(1, &[reason]);
             continue;
         }
-        let r = room.lock().clone();
         if let Some(r) = r {
             r.each_relay(|n| shared.cluster.send_media(n, &r.id, &d));
             r.forward(conn_id, d);

@@ -11,6 +11,7 @@
 mod blobs;
 mod bucket;
 mod cluster;
+mod conduct;
 pub mod config;
 mod conn;
 mod cut;
