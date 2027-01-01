@@ -5,7 +5,7 @@ use aes_gcm::{Aes256Gcm, KeyInit};
 use hearth_proto::DSA_PUBLIC;
 use hmac::{Hmac, Mac};
 use ml_dsa::MlDsa44;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use zeroize::Zeroize;
 
 pub fn random<const N: usize>() -> [u8; N] {
@@ -16,6 +16,14 @@ pub fn random<const N: usize>() -> [u8; N] {
 
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     let mut h = Sha256::new();
+    for p in parts {
+        h.update(p);
+    }
+    h.finalize().into()
+}
+
+pub fn sha512(parts: &[&[u8]]) -> [u8; 64] {
+    let mut h = Sha512::new();
     for p in parts {
         h.update(p);
     }

@@ -4,23 +4,63 @@
 //! * A signature is two, of the same message: Ed25519 and ML-DSA-44 (FIPS
 //!   204). Forging one takes breaking both, so neither a quantum computer nor
 //!   a flaw found in the younger ML-DSA is enough.
-//! * The ID that people share is the hash of the public key, which is too
-//!   long to be typed: whoever shows a signature shows the key with it, and
+//! * The ID that people share stands for the public key, which is too long
+//!   to be typed: whoever shows a signature shows the key with it, and
 //!   [`verify`] says whose it is.
 //! * The keys of a device also say whom they belong to ([`Identity::owned`]),
 //!   so its ID does too: see [`crate::devices`].
+//!
+//! # What an ID is
+//!
+//! An ID is a point of the curve of Ed25519, made from the whole public key:
+//!
+//! ```text
+//! c  = SHA-256(both keys, their owner)
+//! t  = SHA-512("hearth-id-v3", A, c), as a number below the order of the curve
+//! ID = A + t·G
+//! ```
+//!
+//! where `A` is the Ed25519 key. With the secret number `a` of that key
+//! (`A = a·G`), its owner has the secret number of the ID itself, `a + t`:
+//! [`crate::devices`] signs with it where the relay keeps the list of the
+//! devices, and nobody else can.
+//!
+//! That an ID stands for one public key rests on the hash and on nothing
+//! else. Someone who wants other keys under an ID that exists must find `A'`
+//! and `c'` with `A' + SHA-512(A', c')·G = ID`. They choose `A'` and `c'`
+//! before they know the hash, and the hash then has to be the one number in
+//! about 2^252 that fits: about as hard as finding what hashes to a given
+//! value, for a quantum computer too. Computing discrete logarithms does not
+//! help: knowing which number each point is leaves the same equation between
+//! numbers. And `c'` stands for the ML-DSA key and the owner as a hash does.
+//! So a quantum computer that finds `a + t` from an ID can do what
+//! [`crate::devices`] says, and still signs nothing as that identity: that
+//! takes the ML-DSA key that the ID was made from.
+//!
+//! The number `a + t` signs nothing itself, and the key made from it in
+//! [`crate::devices`] has nonces of its own: what it signs tells nothing of
+//! `a`, as each signature is of its own public key too.
+//!
+//! A public key whose Ed25519 half is no point of the curve is the key of
+//! nobody: no signature is checked with it. [`id_of`] still gives it an ID,
+//! a plain hash, so that nothing has to tell such keys from those whose
+//! secret half is lost: it is the ID of someone who never signs.
 
 use crate::backend::{DsaSigner, Signer, dsa_verify, ed25519_verify};
+use crate::curve::{self, Scalar};
 use crate::prims::{hmac256, random, sha256};
 use crate::{CryptoError, Result};
 use hearth_proto::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 pub use hearth_proto::IdentityKey;
 
 const SIGN_CONTEXT: &[u8] = b"hearth-signature-v2";
 const KEYS_CONTEXT: &[u8] = b"hearth-keys-v2";
 const ID_CONTEXT: &[u8] = b"hearth-id-v2";
+const POINT_CONTEXT: &[u8] = b"hearth-id-v3";
+const NO_POINT_CONTEXT: &[u8] = b"hearth-id-v3 no point";
 const OWNER_CONTEXT: &[u8] = b"hearth-owner-v2";
 const ED_SIGNATURE: usize = 64;
 
@@ -56,7 +96,7 @@ impl Identity {
     }
 
     pub fn from_secret(s: &IdentitySecret) -> Result<Self> {
-        let ed = Signer::from_seed(&hmac256(&s.seed, b"hearth-identity-v2 ed25519"))?;
+        let ed = Signer::from_seed(&ed_seed(&s.seed))?;
         let dsa = DsaSigner::from_seed(&hmac256(&s.seed, b"hearth-identity-v2 ml-dsa-44"))?;
         let key = Box::new(PublicKey {
             ed: ed.public(),
@@ -79,7 +119,7 @@ impl Identity {
         Self::from_secret(&IdentitySecret { seed, owner }).expect("the same keys")
     }
 
-    /// Its public key, which its ID is the hash of.
+    /// Its public key, which its ID is made from.
     pub fn key(&self) -> &PublicKey {
         &self.key
     }
@@ -87,6 +127,12 @@ impl Identity {
     /// The hash of its keys alone, whomever they belong to.
     pub(crate) fn keys(&self) -> [u8; 32] {
         hash_keys(&self.key)
+    }
+
+    /// The secret number of its ID: `ID = n·G`.
+    pub(crate) fn id_secret(&self) -> Zeroizing<Scalar> {
+        let ed = curve::secret_of(&ed_seed(&self.secret.seed));
+        Zeroizing::new(*ed + tweak(&self.key.ed, &self.keys(), &self.key.owner))
     }
 
     pub fn sign(&self, msg: &[u8]) -> Signature {
@@ -107,6 +153,11 @@ impl Identity {
 /// to their owner.
 fn signed_message(id: &IdentityKey, msg: &[u8]) -> Vec<u8> {
     [SIGN_CONTEXT, id, msg].concat()
+}
+
+/// The seed of the Ed25519 key of an identity.
+fn ed_seed(seed: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(hmac256(seed, b"hearth-identity-v2 ed25519"))
 }
 
 /// Whose signature of `msg` this is: that of the identity whose public key
@@ -130,15 +181,26 @@ pub fn verify_from(who: &IdentityKey, key: &PublicKey, msg: &[u8], sig: &Signatu
 
 /// The identity whose public key is `key`.
 pub fn id_of(key: &PublicKey) -> IdentityKey {
-    id_owned(&hash_keys(key), &key.owner)
+    id_owned(&key.ed, &hash_keys(key), &key.owner)
 }
 
 fn hash_keys(key: &PublicKey) -> [u8; 32] {
     sha256(&[KEYS_CONTEXT, &key.ed, &key.dsa])
 }
 
-fn id_owned(keys: &[u8; 32], owner: &[u8; 32]) -> IdentityKey {
-    sha256(&[ID_CONTEXT, keys, owner])
+/// What is added to the Ed25519 key `ed` to make an ID of it: it depends on
+/// all that the ID stands for.
+fn tweak(ed: &[u8; 32], keys: &[u8; 32], owner: &[u8; 32]) -> Scalar {
+    let all = sha256(&[ID_CONTEXT, keys, owner]);
+    curve::scalar(&[POINT_CONTEXT, ed, &all])
+}
+
+/// The ID of the keys that hash to `keys`, of which `ed` is the Ed25519 one,
+/// as those of `owner`.
+fn id_owned(ed: &[u8; 32], keys: &[u8; 32], owner: &[u8; 32]) -> IdentityKey {
+    // no point: nobody signs with these keys, whatever their ID
+    curve::moved(ed, &tweak(ed, keys, owner))
+        .unwrap_or_else(|| sha256(&[NO_POINT_CONTEXT, ed, keys, owner]))
 }
 
 /// What the keys of a device of `root` have as their owner. It depends on
@@ -147,9 +209,10 @@ fn owner_of(root: &IdentityKey, keys: &[u8; 32]) -> [u8; 32] {
     sha256(&[OWNER_CONTEXT, root, keys])
 }
 
-/// The ID of the device of `root` that has these `keys` ([`Identity::keys`]).
-pub(crate) fn device_id(root: &IdentityKey, keys: &[u8; 32]) -> IdentityKey {
-    id_owned(keys, &owner_of(root, keys))
+/// The ID of the device of `root` that has these `keys` ([`Identity::keys`]),
+/// of which `ed` is the Ed25519 one.
+pub(crate) fn device_id(root: &IdentityKey, ed: &[u8; 32], keys: &[u8; 32]) -> IdentityKey {
+    id_owned(ed, keys, &owner_of(root, keys))
 }
 
 /// Human-shareable form of an identity (base58, 43-44 chars).
@@ -202,9 +265,52 @@ mod tests {
         // nor is putting a key of ours beside one of theirs: it is someone else
         let mut mixed = id.key().clone();
         mixed.dsa = other.key().dsa;
-        assert_ne!(id_of(&mixed), id.public);
-        assert_ne!(id_of(&mixed), other.public);
+        let neither = id_of(&mixed);
+        assert!(neither != id.public && neither != other.public);
         assert!(verify(&mixed, b"msg", &good).is_err());
+        let mut mixed = id.key().clone();
+        mixed.ed = other.key().ed;
+        let neither = id_of(&mixed);
+        assert!(neither != id.public && neither != other.public);
+        assert!(verify(&mixed, b"msg", &other.sign(b"msg")).is_err());
+    }
+
+    /// The owner of an identity has the secret number of its ID, and the ID
+    /// is not the Ed25519 key itself.
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn an_id_is_the_point_of_a_number_that_its_owner_has() {
+        let id = Identity::generate();
+        for id in [id.owned(&[1; 32]), id] {
+            let key = curve::SigningKey::new(&id.id_secret(), Zeroizing::new(random()));
+            assert_eq!(key.public(), id.public);
+            assert_ne!(id.public, id.key().ed);
+            assert_eq!(id_of(id.key()), id.public);
+            // so what it signs with that number is checked with the ID alone
+            let sig = key.sign(b"msg");
+            assert_eq!(ed25519_verify(&id.public, b"msg", &sig), Ok(()));
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_key_that_is_no_point_signs_nothing() {
+        let id = Identity::generate();
+        let mut key = id.key().clone();
+        // y = 2 is on no point of the curve
+        key.ed = [0; 32];
+        key.ed[0] = 2;
+        let nobody = id_of(&key);
+        let sig = id.sign(b"msg");
+        assert_eq!(verify(&key, b"msg", &sig), Err(CryptoError::BadSignature));
+        let unknown = verify_from(&nobody, &key, b"msg", &sig);
+        assert_eq!(unknown, Err(CryptoError::BadSignature));
+        // its ID still tells it from the others
+        assert_eq!(nobody, id_of(&key));
+        let listed = device_id(&[1; 32], &key.ed, &hash_keys(&key));
+        assert!(nobody != id.public && nobody != listed);
+        key.owner = [1; 32];
+        assert_ne!(id_of(&key), nobody);
     }
 
     #[test]
@@ -216,7 +322,8 @@ mod tests {
         assert!(a.public != b.public && a.public != id.public);
         assert_eq!(a.public, id.owned(&[1; 32]).public);
         assert_eq!(a.public, b.owned(&[1; 32]).public, "whoever had them");
-        assert_eq!(a.public, device_id(&[1; 32], &id.keys()));
+        let listed = device_id(&[1; 32], &id.key().ed, &id.keys());
+        assert_eq!(listed, a.public);
         assert_eq!(id_of(a.key()), a.public);
         assert_eq!(id.key().owner, [0; 32]);
         // the owner is not to be read in the key, nor the same on two devices

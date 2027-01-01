@@ -144,7 +144,7 @@ fn known_answers() {
     let first = bob.owned(&id).public;
     assert_eq!(list.keys().next(), Some(first));
     l.push(("devices.first", hex(&first)));
-    l.push(("devices.slot", hex(&record_slot(&id))));
+    l.push(("devices.slot", hex(&record_slot(&id).unwrap())));
 
     l.push(("devices.writer", hex(&root.record(&list).unwrap().writer)));
 

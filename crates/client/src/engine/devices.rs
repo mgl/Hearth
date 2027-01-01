@@ -294,8 +294,10 @@ impl Engine {
     }
 }
 
+/// What the relay keeps for `person`. Nothing for an ID that is the one of
+/// nobody: there is nowhere to ask.
 async fn get_record(net: &Net, person: &IdentityKey) -> Option<Vec<u8>> {
-    let (req, slot) = (transfer::next_req(), record_slot(person));
+    let (req, slot) = (transfer::next_req(), record_slot(person)?);
     let ask = ClientMsg::GetRecord { req, slot };
     match net.request(req, ask, Duration::from_secs(8)).await {
         Some(ServerMsg::Record { data, .. }) => data,
@@ -494,7 +496,7 @@ pub(super) mod tests {
 
         alice.writes(ConvId::Direct(bob), "hello");
         let asked = alice.relay_asked().await;
-        let slot = record_slot(&bob);
+        let slot = record_slot(&bob).unwrap();
         assert!(
             matches!(asked[..], [ClientMsg::GetRecord { slot: s, .. }] if s == slot),
             "{asked:?}"

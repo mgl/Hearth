@@ -206,7 +206,6 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             ClientMsg::PutRecord {
                 req: 25,
                 record: Box::new(Record {
-                    slot: key(0xD1),
                     writer: key(0xD2),
                     version: 300,
                     data: vec![0xD3; 5],
@@ -486,7 +485,6 @@ fn media_and_framing_layouts_as_recorded() {
     assert_eq!(body, &[0xEE; 16]);
     lines.push(("media.packet".into(), hex(&pkt)));
     let record = Record {
-        slot: key(0xD1),
         writer: key(0xD2),
         version: 300,
         data: vec![0xD3; 5],

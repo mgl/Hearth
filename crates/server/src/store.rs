@@ -82,10 +82,10 @@ pub struct Queued {
     pub wake: bool,
 }
 
-/// A [`Record`] whose signature was checked.
+/// A [`Record`] whose signature was checked: it is kept in the slot of its
+/// writer, which has no other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredRecord {
-    pub writer: [u8; 32],
     pub version: u64,
     pub data: Bytes,
     pub last_used: u64,
@@ -94,7 +94,6 @@ pub struct StoredRecord {
 impl StoredRecord {
     pub fn new(r: Record, now: u64) -> Self {
         Self {
-            writer: r.writer,
             version: r.version,
             data: r.data.into(),
             last_used: now,
@@ -619,16 +618,16 @@ impl Share {
         Ok(self.read_record(slot)?.map(|r| r.version))
     }
 
-    /// Keep `r`: in an empty slot, or in place of an older one of the same
-    /// writer. The same one again is fine: each connection of the writer
-    /// sends it, which keeps it from expiring.
+    /// Keep `r`: in an empty slot, or in place of an older one, which is of
+    /// the same writer since the slot is its own. The same one again is
+    /// fine: each connection of the writer sends it, which keeps it from
+    /// expiring.
     pub fn put_record(&mut self, slot: &RecordSlot, r: &StoredRecord) -> Stored<()> {
         let old = self.read_record(slot)?;
         let used = old.as_ref().map_or(0, |old| old.last_used);
         let new = match &old {
             None if !self.has_room_for_records() => return Err(ErrorCode::QuotaExceeded),
             None => true,
-            Some(old) if old.writer != r.writer => return Err(ErrorCode::BadRequest),
             Some(old) if old.version == r.version && old.data == r.data => false,
             Some(old) if old.version >= r.version => return Err(ErrorCode::BadRequest),
             Some(_) => true,
@@ -1066,7 +1065,6 @@ pub(crate) mod tests {
 
     pub fn record(slot: u8, version: u64, data: u8) -> (RecordSlot, StoredRecord) {
         let r = StoredRecord {
-            writer: [7; 32],
             version,
             data: vec![data; 3].into(),
             last_used: 0,
@@ -1494,7 +1492,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_record_is_replaced_by_a_later_one_of_its_writer() {
+    fn a_record_is_replaced_by_a_later_one() {
         let mut s = share();
         assert_eq!(s.record(&[1; 32], 0), Ok(None));
         assert_eq!(s.has_record(&[1; 32]), Ok(false));
@@ -1504,9 +1502,6 @@ pub(crate) mod tests {
         assert_eq!(s.has_record(&[2; 32]), Ok(false));
         assert_eq!(s.version(&[1; 32]), Ok(Some(5)));
         let refused = Err(ErrorCode::BadRequest);
-        let mut other = record(1, 6, 2);
-        other.1.writer = [8; 32];
-        assert_eq!(put(&mut s, other), refused, "not theirs");
         assert_eq!(put(&mut s, record(1, 4, 2)), refused, "older");
         assert_eq!(put(&mut s, record(1, 4, 1)), refused, "older");
         assert_eq!(put(&mut s, record(1, 5, 2)), refused, "not newer");

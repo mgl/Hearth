@@ -132,6 +132,12 @@ some line  (*-name*)   a line that the variant removes
 - **The symbolic model.** Primitives are perfect, keys are not guessed,
   lengths are not modelled (padding hides them in Hearth), nor is nonce
   reuse (each nonce is derived, counted or random), nor timing.
+- **What an ID is made of.** The models take an ID as a hash of the public
+  key. In the code it is a point of the curve of Ed25519, made from that key
+  with a hash: why it stands for the key as a hash does is argued in
+  `identity.rs`, not proved here. The record of a device list on the relay is
+  not modelled either: that only the root writes where its list is kept is
+  left to the tests.
 - **State that grows or rolls back.** ProVerif reasons about any number of
   sessions by forgetting their order. The replay window of calls, that a
   message id or a first message is taken once, and which state of a group

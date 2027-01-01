@@ -5,14 +5,16 @@
 //! SHA-256 uses SHA-NI, X25519/Ed25519 use the formally verified (fiat-crypto)
 //! assembly paths. The browser build uses RustCrypto and dalek instead, with
 //! identical outputs (see `backend`). ML-KEM-768 is RustCrypto's on both
-//! (see `prims::KemSecret`).
+//! (see `prims::KemSecret`), and the points that IDs are come from
+//! curve25519-dalek on both (see `curve`).
 //!
 //! No secret and no proof of who speaks rests on elliptic curves alone, which
 //! a quantum computer would break: each such exchange or signature is also
 //! made with ML-KEM or ML-DSA, and holds as long as one of the two does.
 //!
 //! * Identities (`identity`): Ed25519 and ML-DSA-44 signatures together. An ID
-//!   is the hash of both keys.
+//!   is a point of the curve of Ed25519 that stands for both keys as a hash
+//!   would.
 //! * 1:1 sessions: PQXDH (signed and one-time prekeys, with ML-KEM-768 in the
 //!   signed one; `x3dh`) followed by the Double Ratchet, which takes a new
 //!   ML-KEM secret every few turns (`ratchet`).
@@ -29,6 +31,7 @@
 //!   membership change), distributed E2E; frames are sealed with AES-256-GCM.
 
 mod backend;
+mod curve;
 pub mod devices;
 pub mod file;
 pub mod identity;

@@ -456,10 +456,8 @@ pub async fn put_record(
     record: Record,
     token: Option<Token>,
 ) -> Result<(), ErrorCode> {
-    if verify_record(&record).is_err() {
-        return Err(ErrorCode::BadRequest);
-    }
-    let slot = record.slot;
+    // the slot is that of whoever signed: nobody else writes there
+    let slot = verify_record(&record).map_err(|_| ErrorCode::BadRequest)?;
     let record = StoredRecord::new(record, now_millis());
     let put = |paid| {
         let record = record.clone();
@@ -467,7 +465,7 @@ pub async fn put_record(
     };
     let replies = put(false).await;
     let refused = |code| replies.contains(&Reply::Refused(code));
-    // one of them has a later one, or that of another writer
+    // one of them has a later one
     if refused(ErrorCode::BadRequest) {
         return Err(ErrorCode::BadRequest);
     }
@@ -476,10 +474,7 @@ pub async fn put_record(
     }
     // if one of them has the slot, or had it before the owners changed, it
     // was paid already
-    let known = replies.contains(&Reply::Done)
-        || find_record(shared, slot)
-            .await
-            .is_some_and(|r| r.writer == record.writer);
+    let known = replies.contains(&Reply::Done) || find_record(shared, slot).await.is_some();
     if !known {
         spend(shared, vec![token.ok_or(ErrorCode::BadToken)?]).await?;
     }
@@ -635,7 +630,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_latest_device_list_counts() {
-        use hearth_crypto::devices::{Device, Root};
+        use hearth_crypto::devices::{Device, Root, record_slot};
         use hearth_crypto::identity::Identity;
 
         let relays = relays(3).await;
@@ -648,7 +643,7 @@ mod tests {
             root.record(&list).unwrap()
         };
         let [r1, r2, r3, r4] = [1, 2, 3, 4].map(list);
-        let slot = r1.slot;
+        let slot = record_slot(&root.public()).unwrap();
         let ranking = view.ranking(&slot);
         let [first, second, other] = [0, 1, 2].map(|i| &relays[ranking[i].0].shared);
         let put = async |shared: &Shared, r: StoredRecord| {
@@ -675,14 +670,13 @@ mod tests {
         assert_eq!(get_record(here, slot).await, Some(r1.data.clone()));
         assert_eq!(put_record(here, r2.clone(), None).await, Ok(()));
         assert!(has(first).await && has(second).await);
-        // but not by someone else
-        let mut theirs = StoredRecord::new(r1.clone(), now_millis());
-        theirs.writer = [0; 32];
-        for s in [first, second, other] {
-            forget(s).await;
-        }
-        put(other, theirs).await;
-        assert_eq!(put_record(here, r2.clone(), None).await, unpaid);
+        // what someone else signs goes to a slot of their own, to be paid
+        let theirs = Root::generate();
+        let device = Device::of(&Identity::generate());
+        let list = theirs.sign(9, vec![device]).unwrap();
+        let record = theirs.record(&list).unwrap();
+        assert_eq!(put_record(here, record, None).await, unpaid);
+        assert_eq!(get_record(here, slot).await, Some(r2.data.clone()));
 
         // an owner came back with nothing, or with an old one
         keep(first, &r2).await;
