@@ -61,6 +61,11 @@ impl Pace {
     /// The chunk in `room` was answered after that long.
     pub fn answered(&self, room: Room, took: Duration) {
         let mut now = self.now.lock();
+        if now.fastest == Duration::MAX {
+            // the first answer tells nothing: no other to compare it with
+            now.fastest = took;
+            return;
+        }
         now.fastest = now.fastest.min(took);
         let waited = took - now.fastest;
         if waited <= FAST && now.size < MOST {
@@ -104,6 +109,7 @@ mod tests {
         };
         assert_eq!(pace.size(), FEWEST);
         // far away, but fast
+        assert_eq!(after(600, 1), FEWEST, "nothing to compare it with");
         assert_eq!(after(600, 1), 3);
         assert_eq!(after(850, 1), 4);
         assert_eq!(after(851, 5), 4, "neither fast nor slow");
@@ -115,6 +121,7 @@ mod tests {
         assert_eq!(after(100, 1), 3);
         assert_eq!(after(600, 2), FEWEST);
         pace.reconnected();
+        assert_eq!(after(600, 1), FEWEST);
         assert_eq!(after(600, 1), 3);
     }
 

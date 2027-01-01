@@ -1044,6 +1044,8 @@ mod tests {
             "progress ends at the size"
         );
         assert_eq!(get(&net, &blob).await.unwrap(), content());
+        // one file alone is too short to fill the connection
+        send(&net).await.0.unwrap();
         let r = r.lock().unwrap();
         assert_eq!(r.window, pace::MOST, "it grew, and no further");
         assert_eq!(r.beyond, 0, "no chunk past the end asked for");
