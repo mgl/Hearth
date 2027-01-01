@@ -10,7 +10,9 @@
    publishes any number of signed and one-time prekeys, and answers first
    messages from anyone: from identities that the attacker makes, and from
    Carol, an identity whose keys are public. The envelopes around these
-   messages (seal.pv) are left out: the attacker sees more here.
+   messages (seal.pv) are left out: the attacker sees more here. Bob goes
+   on with whatever ML-KEM gives him for a ciphertext, as the code does
+   (implicit rejection).
 
    Phases:
      0  the sessions run;
@@ -22,14 +24,40 @@
      quantum         the quantum computer is there from the start, and the
                      attacker uses it while the sessions run: what an
                      X25519 exchange gives is known to all;
-     kem-broken      ML-KEM is broken instead, X25519 holds;
+     kem-broken      ML-KEM is broken instead, from the start: the attacker
+                     has Bob's ML-KEM keys, finds what a ciphertext was
+                     made of and makes one of the same secret for another
+                     key (hearth.pvl). X25519 holds;
      kci             Bob's identity key leaks from the start (key compromise
-                     impersonation): his sessions still are with who they say;
+                     impersonation): his sessions still are with who they
+                     say, and what he answers Alice stays secret. What she
+                     sends is lost: the attacker is Bob to her;
+     kci-initiator   Alice's identity key leaks from the start instead: she
+                     still knows that Bob answers, and what she sends him
+                     stays secret;
+     prekeys-leak    no quantum computer, but the secrets of Bob's signed
+                     prekeys leak with the identity keys, while his device
+                     still has them (x3dh.rs keeps three, so three weeks).
+                     Expected: what Alice sent before he answered is read,
+                     unless the session had a one-time prekey, which is
+                     gone; what he answered is not;
+     peers           Alice also starts sessions with Carol, whose keys the
+                     attacker has: nothing of them serves against Bob;
      m-kem-unsigned  the signature of the signed prekey leaves out its
                      ML-KEM key: an active attacker swaps it, and the
                      quantum computer then reads everything;
      m-no-kem        the ML-KEM secret left out of the session key;
-     m-no-sig        Bob does not check Alice's signature of the handshake.
+     m-no-sig        Bob does not check Alice's signature of the handshake;
+     m-no-spk-sig    Alice does not check the signature of the signed
+                     prekey: the attacker is Bob to her;
+     m-no-ids        (with the sessions of peers) the two identities are
+                     left out of what the handshake hashes and of the
+                     associated data: Carol gives Bob's prekeys as hers,
+                     and he takes as meant for him what Alice sent Carol.
+     m-no-opk        (with the leak of prekeys-leak) the exchange with the
+                     one-time prekey is left out of the session key.
+   (*@ m-no-ids: peers *)
+   (*@ m-no-opk: prekeys-leak *)
    Each mutant (m-) drops something that the code has, and must break a
    property: the model sees what it prevents. *)
 
@@ -42,25 +70,49 @@ event ASent(verkey, verkey, bitstring).
 event BRecv(verkey, verkey, bitstring).
 event BSent(verkey, verkey, bitstring).
 event ARecv(verkey, verkey, bitstring).
+(* Alice read the answer of a session, with a one-time prekey or without *)
+event Done(bool).
+(* Bob took a first message whose session has a one-time prekey *)
+event TookOnce(verkey, bitstring).
 
 (* One declaration: ProVerif proves them in one pass.
    1, 2. What Alice and Bob tell each other stays secret.
    3. Bob takes a first message as Alice's only if she sent it to him.
    4. Alice takes the answer as Bob's only if he answered her.
-   5. Sanity: an honest run exists (expected false). *)
+   5, 6, 7. Sanity: an honest run exists, with a one-time prekey and
+      without (expected false).
+   The variant prekeys-leak asks one more, before these: no first message
+   of Alice's that Bob took with a one-time prekey is read. *)
 query m: bitstring;
   attacker(secretAB);
   attacker(secretBA);
   event(BRecv(vk(ikA), vk(ikB), m)) ==> event(ASent(vk(ikA), vk(ikB), m));
   event(ARecv(vk(ikA), vk(ikB), m)) ==> event(BSent(vk(ikA), vk(ikB), m));
-  event(ARecv(vk(ikA), vk(ikB), m)).
+(*+prekeys-leak
+  attacker(m) && event(TookOnce(vk(ikA), m));
+*)
+(*+m-no-opk
+  attacker(m) && event(TookOnce(vk(ikA), m));
+*)
+  event(ARecv(vk(ikA), vk(ikB), m));
+  event(Done(true));
+  event(Done(false)).
 
 const ctx_spk, ctx_hs, ctx_ad, ctx_tr, info_pqxdh, info_root, one, f32, noopk: bitstring.
+const zero, nokem: bitstring.
 
-letfun spkcert(ik: sigkey, spk: G, kem: kempk) = sign(ik, (ctx_spk, spk, kem)).  (*-m-kem-unsigned*)
+(* spk_message: the id, the X25519 key and the ML-KEM key of a signed prekey *)
+letfun spkcert(ik: sigkey, id: bitstring, spk: G, kem: kempk) = sign(ik, (ctx_spk, id, spk, kem)).  (*-m-kem-unsigned*)
 (*+m-kem-unsigned
-letfun spkcert(ik: sigkey, spk: G, kem: kempk) = sign(ik, (ctx_spk, spk)).
-noselect x: G, k: sigkey; attacker(sign(k, (ctx_spk, x))).
+letfun spkcert(ik: sigkey, id: bitstring, spk: G, kem: kempk) = sign(ik, (ctx_spk, id, spk)).
+noselect i: bitstring, x: G, k: sigkey; attacker(sign(k, (ctx_spk, i, x))).
+*)
+
+(* associated_data: who starts the session, and with whom. It goes into
+   the hash of the handshake and into every message. *)
+letfun assoc(a: verkey, b: verkey) = (ctx_ad, a, b).  (*-m-no-ids*)
+(*+m-no-ids
+letfun assoc(a: verkey, b: verkey) = ctx_ad.
 *)
 
 (* An X25519 exchange. *)
@@ -83,43 +135,62 @@ letfun root_key(rk: key, dh: G) = hkdf(k2b(rk), g2b(dh), info_root).
 letfun chain_key(rk: key, dh: G) = hkdf2(k2b(rk), g2b(dh), info_root).
 (* kdf_ck: message key of a chain key. *)
 letfun msg_key(ck: key) = hmac(ck, one).
+(* Header::authenticated: the associated data of the session, then the
+   ratchet key, both counters, the epoch and the half of an ML-KEM exchange
+   (none in the first message of each side). *)
+letfun header(ad: bitstring, R: G) = (ad, R, zero, zero, zero, nokem).
 
-noselect x: G, m: kempk, k: sigkey; attacker(sign(k, (ctx_spk, x, m))).
+noselect i: bitstring, x: G, m: kempk, k: sigkey; attacker(sign(k, (ctx_spk, i, x, m))).
 
 (* Secrets that the attacker never learns before phase 1: ProVerif proves
    them first, then uses them to prune its search. *)
-not attacker(ikA) phase 0.
+not attacker(ikA) phase 0.      (*-kci-initiator*)
 not attacker(ikB) phase 0.      (*-kci*)
 not attacker(new spk) phase 0.  (*-quantum*)
 not attacker(new opk) phase 0.  (*-quantum*)
-not attacker(new kem) phase 0.
+not attacker(new kem) phase 0.  (*-kem-broken*)
 not attacker(new ek) phase 1.  (*-quantum*)
 not attacker(new ra) phase 1.  (*-quantum*)
 not attacker(new rb) phase 1.  (*-quantum*)
-not attacker(new coins) phase 2.
+not attacker(new coins) phase 2.  (*-m-kem-unsigned*) (*-kci*) (*-kem-broken*) (*-peers*) (*-m-no-spk-sig*) (*-m-no-ids*) (*-prekeys-leak*) (*-m-no-opk*)
 
-(* Alice starts sessions with Bob: a session with someone whose keys the
-   attacker holds is left out, and so are sessions that Bob starts, which
-   are the same with the roles swapped (see formal/README.md). Bob answers
-   anyone. *)
-table honest(verkey).
+(* Alice starts sessions with Bob, and in the variant peers with Carol,
+   whose keys the attacker holds. Sessions that Bob starts are left out:
+   they are the same with the roles swapped (see formal/README.md). Bob
+   answers anyone. *)
+table peer(verkey).
 
 (* Any number of sessions that Alice starts. *)
 let Initiator =
-  (* fresh values first: ProVerif terminates better *)
-  new coins: bitstring; new ek: exponent; new ra: exponent; new n: bitstring;
-  in(c, (IKp: verkey, SPK: G, KEMP: kempk, spksig: bitstring, hasopk: bool, OPK: G));
-  get honest(=IKp) in
+  (* Fresh values first: ProVerif terminates better. But for what the
+     ML-KEM ciphertext is made of, drawn once the bundle came: ProVerif
+     would take one value as used with two bundles, which no run does,
+     and not prove what holds. The same goes for what Alice says, in the
+     variant that asks about one message and not about all. *)
+  new ek: exponent; new ra: exponent;
+  new n: bitstring;  (*-prekeys-leak*) (*-m-no-opk*)
+  in(c, (IKp: verkey, spkid: bitstring, SPK: G, KEMP: kempk, spksig: bitstring, hasopk: bool, OPK: G));
+  get peer(=IKp) in
+  new coins: bitstring;
+(*+prekeys-leak
+  new n: bitstring;
+*)
+(*+m-no-opk
+  new n: bitstring;
+*)
   let IK = vk(ikA) in
-  if checksig(IKp, (ctx_spk, SPK, KEMP), spksig) = true then  (*-m-kem-unsigned*)
+  if checksig(IKp, (ctx_spk, spkid, SPK, KEMP), spksig) = true then  (*-m-kem-unsigned*) (*-m-no-spk-sig*)
   (*+m-kem-unsigned
-  if checksig(IKp, (ctx_spk, SPK), spksig) = true then
+  if checksig(IKp, (ctx_spk, spkid, SPK), spksig) = true then
   *)
   let ct = kemct(KEMP, coins) in
   let ss = kemss(coins) in
   let EK = exp(g, ek) in
-  let ad = (ctx_ad, IK, IKp) in
-  let dhs = if hasopk then (dh(SPK, ek), dh(OPK, ek)) else g2b(dh(SPK, ek)) in
+  let ad = assoc(IK, IKp) in
+  let dhs = if hasopk then (dh(SPK, ek), dh(OPK, ek)) else g2b(dh(SPK, ek)) in  (*-m-no-opk*)
+(*+m-no-opk
+  let dhs = g2b(dh(SPK, ek)) in
+*)
   let t = transcript(ad, SPK, KEMP, (if hasopk then g2b(OPK) else noopk), EK, ct) in
   let sk = derive_sk(t, dhs, ss) in
   (* Ratchet::init_initiator: the first sending chain *)
@@ -129,12 +200,13 @@ let Initiator =
   let pt = if IKp = vk(ikB) then (secretAB, n) else (n, n) in
   event ASent(IK, IKp, pt);
   out(c, ((IK, EK, ct, hasopk, sign(ikA, (ctx_hs, t))),
-          RA, aead(msg_key(cks), (ad, RA), pt)));
+          RA, aead(msg_key(cks), header(ad, RA), pt)));
   (* the answer: a DH ratchet step *)
   in(c, (RB: G, ctb: bitstring));
   let ckr = chain_key(rk1, dh(RB, ra)) in
-  let ptb = open(msg_key(ckr), (ad, RB), ctb) in
-  event ARecv(IK, IKp, ptb).
+  let ptb = open(msg_key(ckr), header(ad, RB), ctb) in
+  event ARecv(IK, IKp, ptb);
+  if IKp = vk(ikB) then event Done(hasopk).
 
 (* Any number of first messages to one signed prekey (and possibly one
    one-time prekey), from anyone. *)
@@ -144,44 +216,64 @@ let Responder(spk: exponent, kem: kemsk, hasopk: bool, opk: exponent) =
   in(c, ((IKp: verkey, EK: G, ct: bitstring, withopk: bool, sig: bitstring),
          RA: G, cta: bitstring));
   if withopk = hasopk then
-  let ad = (ctx_ad, IKp, IK) in
+  let ad = assoc(IKp, IK) in
   let SPK = exp(g, spk) in
   let t = transcript(ad, SPK, kempub(kem), (if hasopk then g2b(exp(g, opk)) else noopk), EK, ct) in
   if checksig(IKp, (ctx_hs, t), sig) = true then  (*-m-no-sig*)
-  let dhs = if hasopk then (dh(EK, spk), dh(EK, opk)) else g2b(dh(EK, spk)) in
-  let sk = derive_sk(t, dhs, kemdec(kem, ct)) in
+  let dhs = if hasopk then (dh(EK, spk), dh(EK, opk)) else g2b(dh(EK, spk)) in  (*-m-no-opk*)
+(*+m-no-opk
+  let dhs = g2b(dh(EK, spk)) in
+*)
+  let sk = derive_sk(t, dhs, kemdecaps(kem, ct)) in
   (* Ratchet::init_responder, then the DH ratchet step of the first message *)
   let rk1 = root_key(sk, dh(RA, spk)) in
   let ckr = chain_key(sk, dh(RA, spk)) in
-  let pta = open(msg_key(ckr), (ad, RA), cta) in
+  let pta = open(msg_key(ckr), header(ad, RA), cta) in
   event BRecv(IKp, IK, pta);
-  let RB = exp(g, rb) in
-  let cks = chain_key(rk1, dh(RA, rb)) in
-  let ptb = if IKp = vk(ikA) then (secretBA, n) else (n, n) in
-  event BSent(IKp, IK, ptb);
-  out(c, (RB, aead(msg_key(cks), (ad, RB), ptb))).
+  (  (if hasopk then event TookOnce(IKp, pta))
+   | (let RB = exp(g, rb) in
+      let cks = chain_key(rk1, dh(RA, rb)) in
+      let ptb = if IKp = vk(ikA) then (secretBA, n) else (n, n) in
+      event BSent(IKp, IK, ptb);
+      out(c, (RB, aead(msg_key(cks), header(ad, RB), ptb))))
+  ).
 
 (* Bob's signed prekeys, as PrekeyStore::signed_prekey publishes them, each
    with any number of one-time prekeys. *)
 let Prekeys =
-  ! new spk: exponent; new kem: kemsk;
-    out(c, (vk(ikB), exp(g, spk), kempub(kem), spkcert(ikB, exp(g, spk), kempub(kem))));
+  ! new spk: exponent; new kem: kemsk; new id: bitstring;
+    out(c, (vk(ikB), id, exp(g, spk), kempub(kem), spkcert(ikB, id, exp(g, spk), kempub(kem))));
     (  (! new opk: exponent; out(c, exp(g, opk));
           ! in(c, hasopk: bool); Responder(spk, kem, hasopk, opk))
 (*+kem-broken
-     | (phase 1; out(c, kem))
+     | out(c, kem)
+*)
+(*+prekeys-leak
+     | (phase 1; out(c, (spk, kem)))
+*)
+(*+m-no-opk
+     | (phase 1; out(c, (spk, kem)))
 *)
     ).
 
 process
-  insert honest(vk(ikB));
+  insert peer(vk(ikB));
+(*+peers
+  insert peer(vk(ikC));
+*)
+(*+m-no-ids
+  insert peer(vk(ikC));
+*)
   out(c, (vk(ikA), vk(ikB), vk(ikC)));
   (  (! Initiator) | Prekeys
    (* Carol stands for anyone the attacker controls: her keys are public *)
    | (event Compromised(vk(ikC)); out(c, ikC))
    | (phase 1; out(c, (ikA, ikB)))
-   | (phase 2; QuantumComputer)  (*-kem-broken*) (*-quantum*)
+   | (phase 2; QuantumComputer)  (*-kem-broken*) (*-quantum*) (*-prekeys-leak*) (*-m-no-opk*)
 (*+kci
    | (event Compromised(vk(ikB)); out(c, ikB))
+*)
+(*+kci-initiator
+   | (event Compromised(vk(ikA)); out(c, ikA))
 *)
   )
