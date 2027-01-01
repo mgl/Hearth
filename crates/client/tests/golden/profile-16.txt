@@ -595,6 +595,7 @@ struct State
   graphics_card: bool
   screen_sound: bool
   link_previews: bool
+  file_scan: bool
   appearance: Appearance
   proxy: ProxySettings
   picker: PickerSettings
@@ -732,7 +733,7 @@ enum Command
   31 PlayVoice { conv: ConvId, id: [u8; 16] }
   32 StopVoice
   33 FetchFile { conv: ConvId, id: [u8; 16] }
-  34 SaveFile { conv: ConvId, id: [u8; 16], to: str }
+  34 SaveFile { conv: ConvId, id: [u8; 16], to: str, anyway: bool }
   35 CancelFile { conv: ConvId, id: [u8; 16] }
   36 CreateGroup { name: str, members: [[u8; 32]] }
   37 RenameGroup { group: [u8; 16], name: str }
@@ -802,27 +803,28 @@ enum Command
   101 SetDraft { conv: ConvId, channel: option str, text: str }
   102 Typing { conv: ConvId, channel: option str }
   103 SetTyping bool
-  104 SetLinkPreviews bool
-  105 WakeAt option WakeAddress
-  106 SetVerified { id: [u8; 32], on: bool }
-  107 JoinRoom { group: [u8; 16], room: str }
-  108 AddRoom { group: [u8; 16], name: str }
-  109 RemoveRoom { group: [u8; 16], name: str }
-  110 SetRoomAccess { group: [u8; 16], name: str, enter: Access }
-  111 SetChannelAccess { group: [u8; 16], name: str, read: Access, write: Access }
-  112 SetRole { group: [u8; 16], id: option u32, name: str, color: u8, moderates: bool, by_bots: bool }
-  113 RemoveRole { group: [u8; 16], id: u32 }
-  114 GiveRole { group: [u8; 16], id: u32, member: [u8; 32], on: bool }
-  115 BanGroupMember { group: [u8; 16], member: [u8; 32], messages: bool }
-  116 UnbanGroupMember { group: [u8; 16], member: [u8; 32] }
-  117 RemoveMessage { group: [u8; 16], id: [u8; 16] }
-  118 GivePast { group: [u8; 16], on: bool }
-  119 ActAsBot [BotCommand]
-  120 SetBotAccess { group: [u8; 16], bot: [u8; 32], reads_all: bool }
-  121 SendParts { conv: ConvId, channel: option str, body: str, reply: option Reply, parts: Parts }
-  122 SetParts { conv: ConvId, id: [u8; 16], body: str, parts: option Parts }
-  123 Act { conv: ConvId, on: ActOn, act: Act }
-  124 Answer { to: [u8; 32], on: ActOn, answer: Answer }
+  104 SetFileScan bool
+  105 SetLinkPreviews bool
+  106 WakeAt option WakeAddress
+  107 SetVerified { id: [u8; 32], on: bool }
+  108 JoinRoom { group: [u8; 16], room: str }
+  109 AddRoom { group: [u8; 16], name: str }
+  110 RemoveRoom { group: [u8; 16], name: str }
+  111 SetRoomAccess { group: [u8; 16], name: str, enter: Access }
+  112 SetChannelAccess { group: [u8; 16], name: str, read: Access, write: Access }
+  113 SetRole { group: [u8; 16], id: option u32, name: str, color: u8, moderates: bool, by_bots: bool }
+  114 RemoveRole { group: [u8; 16], id: u32 }
+  115 GiveRole { group: [u8; 16], id: u32, member: [u8; 32], on: bool }
+  116 BanGroupMember { group: [u8; 16], member: [u8; 32], messages: bool }
+  117 UnbanGroupMember { group: [u8; 16], member: [u8; 32] }
+  118 RemoveMessage { group: [u8; 16], id: [u8; 16] }
+  119 GivePast { group: [u8; 16], on: bool }
+  120 ActAsBot [BotCommand]
+  121 SetBotAccess { group: [u8; 16], bot: [u8; 32], reads_all: bool }
+  122 SendParts { conv: ConvId, channel: option str, body: str, reply: option Reply, parts: Parts }
+  123 SetParts { conv: ConvId, id: [u8; 16], body: str, parts: option Parts }
+  124 Act { conv: ConvId, on: ActOn, act: Act }
+  125 Answer { to: [u8; 32], on: ActOn, answer: Answer }
 
 enum ConvId
   0 Direct [u8; 32]
