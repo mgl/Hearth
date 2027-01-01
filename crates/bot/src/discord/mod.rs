@@ -54,6 +54,7 @@ struct Folder(PathBuf);
 impl Folder {
     fn new() -> Result<Self> {
         let path = std::env::temp_dir().join(format!("hearth-bot-{}", hex(&random::<8>())));
+        #[cfg_attr(not(unix), expect(unused_mut))]
         let mut made = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);

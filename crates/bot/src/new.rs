@@ -256,8 +256,10 @@ mod tests {
         let own = ["bot.py", "bot.ts", "main.go", "src/main.rs"];
         let starts = [PYTHON_RUNS, "node", "go", "cargo"];
         let langs = Lang::value_variants().iter();
+        // Windows allows no such quotes in the name of a folder
+        let quoted = if cfg!(windows) { "'bot'" } else { "\"bot\"" };
         for ((lang, own), start) in langs.zip(own).zip(starts) {
-            let folder = dir.join(format!("{lang:?} \"bot\""));
+            let folder = dir.join(format!("{lang:?} {quoted}"));
             let next = new(&folder, *lang, Some(&link)).unwrap();
             assert!(
                 next.contains(&format!("\n  {start} "))
@@ -265,7 +267,7 @@ mod tests {
                     && !next.contains("First")
             );
             let config = Config::load(&folder.join("bot.toml")).unwrap();
-            assert_eq!(config.name, format!("{lang:?} \"bot\""));
+            assert_eq!(config.name, format!("{lang:?} {quoted}"));
             assert_eq!(config.owners, [[7; 32]]);
             assert_eq!(config.run, lang.run());
             assert_eq!(config.run[0], start);
@@ -285,7 +287,8 @@ mod tests {
             }
             assert!(new(&folder, *lang, None).is_err(), "it is there");
         }
-        let kit = std::fs::read_to_string(dir.join("Rust \"bot\"/kit/Cargo.toml")).unwrap();
+        let kit =
+            std::fs::read_to_string(dir.join(format!("Rust {quoted}/kit/Cargo.toml"))).unwrap();
         assert!(kit.contains("edition = \"2024\""));
         let next = new(&dir.join("later"), Lang::Python, None).unwrap();
         assert!(next.contains("First"));
