@@ -8,9 +8,10 @@
    Alice talks in a call with Bob and Carol, then Carol leaves: Alice draws
    the key of the next epoch and gives it to Bob alone. Carol is
    malicious. Keys travel end to end (private channels here). A packet is
-   voice, video or control (what is said about videos); voice has a key of
-   its own, video and control share another, both derived from the
-   participant's key, and each counts its packets from zero. The header
+   voice, video, control (what is said about videos) or the sound of a
+   shared screen; voice has a key of its own, so has that sound, video and
+   control share another, all derived from the participant's key, and each
+   key counts its packets from zero. The header
    (kind, epoch, counter) is the associated data; the nonce holds the
    epoch and the counter. The replay windows (128 packets of voice, 1024
    of video) are checked in the code (media.rs tests), not here.
@@ -30,13 +31,14 @@
    video, and the kind out of the associated data): the relay passes a
    video packet off as voice, at the same position. m-no-proof (Bob does
    not check his proof) and m-shared-proof (one proof key for all): Carol
-   speaks in Alice's name. *)
+   speaks in Alice's name. m-same-key (Alice keeps her key when Carol
+   leaves, engine/call.rs: change_media_key): Carol hears the next epoch. *)
 
 free toBob, toCarol: channel [private].
 free alice: verkey.
 free v3: bitstring [private].
-const e1, e2, k1, k2, info_voice, info_video: bitstring.
-const voice, video, control: bitstring.
+const e1, e2, k1, k2, info_voice, info_video, info_sound: bitstring.
+const voice, video, control, sound: bitstring.
 
 event Spoke(bitstring, bitstring, bitstring, bitstring).
 event Heard(bitstring, bitstring, bitstring, bitstring).
@@ -49,11 +51,11 @@ query t: bitstring, e: bitstring, n: bitstring, v: bitstring;
   attacker(v3);
   event(Heard(t, e, n, v)).
 
-(* derive: the key for voice, or for video and control, from the
-   identity, the epoch and the participant's key; the nonce, epoch and
-   counter, folded in. *)
+(* derive: the key for voice, for the sound of a screen, or for video and
+   control, from the identity, the epoch and the participant's key; the
+   nonce, epoch and counter, folded in. *)
 letfun info(t: bitstring) =
-  if t = voice then info_voice else info_video.  (*-m-one-key*)
+  if t = voice then info_voice else if t = sound then info_sound else info_video.  (*-m-one-key*)
 (*+m-one-key
   info_voice.
 *)
@@ -81,15 +83,22 @@ letfun packet(key0: key, pb: key, pc: key, t: bitstring, n: bitstring, v: bitstr
   (t, e1, n, sealed, prove(pb, t, e1, n, sealed), prove(pc, t, e1, n, sealed)).
 
 let Alice =
-  new key1: key; new key2: key;
+  new key1: key;
+  new key2: key;  (*-m-same-key*)
+(*+m-same-key
+  let key2 = key1 in
+*)
   new pb: key;
   new pc: key;       (*-m-shared-proof*)
 (*+m-shared-proof
   let pc = pb in
 *)
-  new v1: bitstring; new v2: bitstring; new w1: bitstring;
+  new v1: bitstring; new v2: bitstring; new w1: bitstring; new s1: bitstring;
   out(toBob, (e1, key1, pb)); out(toCarol, (key1, pc));
-  (* the first epoch: two voice packets, one of video *)
+  (* the first epoch: two voice packets, one of video, one of the sound
+     of a screen *)
+  event Spoke(sound, e1, k1, s1);
+  out(c, packet(key1, pb, pc, sound, k1, s1));
   event Spoke(voice, e1, k1, v1);
   out(c, packet(key1, pb, pc, voice, k1, v1));
   event Spoke(voice, e1, k2, v2);
