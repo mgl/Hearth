@@ -78,7 +78,7 @@ pub(super) fn times(file: &[u8]) -> Times {
     match table(file, b"ctts") {
         None => Times::Said,
         Some(shifts) => table(file, b"stts")
-            .and_then(|lengths| listed(lengths, shifts))
+            .and_then(|lengths| listed(lengths, shifts, MAX_FRAMES))
             .map_or(Times::Unknown, Times::Listed),
     }
 }
@@ -90,16 +90,16 @@ fn runs(list: &[u8]) -> Option<impl Iterator<Item = Option<(usize, u32)>>> {
 }
 
 /// From how long each frame lasts, and how much later than that it shows; both
-/// for as many frames at once as they say.
-fn listed(lengths: &[u8], shifts: &[u8]) -> Option<Vec<(i64, i64)>> {
+/// for as many frames at once as they say. `None` for more than `most`.
+fn listed(lengths: &[u8], shifts: &[u8], most: usize) -> Option<Vec<(i64, i64)>> {
     let mut out = Vec::new();
     let mut at = 0i64;
     for run in runs(lengths)? {
         let (count, length) = run?;
-        if count > MAX_FRAMES - out.len() {
-            return None;
-        }
         for _ in 0..count {
+            if out.len() == most {
+                return None;
+            }
             out.push((at, at));
             at += i64::from(length);
         }
@@ -275,6 +275,15 @@ mod tests {
         for n in 0..whole.len() {
             assert!(!matches!(times(&whole[..n]), Times::Listed(_)), "{n}");
         }
+        let all = |lines: &[u32]| {
+            lines
+                .iter()
+                .flat_map(|n| n.to_be_bytes())
+                .collect::<Vec<_>>()
+        };
+        let (lengths, shifts) = (all(&[0, 2, 4, 10, 2, 20]), all(&[0, 1, 6, 0]));
+        let frames = |most| listed(&lengths, &shifts, most).map(|l| l.len());
+        assert_eq!([frames(5), frames(6), frames(7)], [None, Some(6), Some(6)]);
         assert_eq!(times(&film(&[6, 10], None)), Times::Said);
         assert_eq!(times(b"no MP4"), Times::Said);
         assert_eq!(times(&film(&[u32::MAX, 1], Some(&[1, 1]))), Times::Unknown);

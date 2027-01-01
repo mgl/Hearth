@@ -61,7 +61,7 @@ impl Drawing {
     pub fn keep(&mut self, p: Planes, at_ms: u64) -> Drawn {
         let to = fit((p.width, p.height), self.room);
         let mut image = I420::default();
-        match to == (p.width & !1, p.height & !1) {
+        match is_same((p.width, p.height), to) {
             true => copy(p, &mut image),
             false => self.scaler.shrink(p, to, &mut image),
         }
@@ -86,6 +86,11 @@ impl Drawing {
             turned: self.turned,
         }
     }
+}
+
+/// Whether nothing is to shrink: a last column or line alone is left out.
+fn is_same((w, h): (u32, u32), to: (u32, u32)) -> bool {
+    to == (w & !1, h & !1)
 }
 
 /// Without the padding, nor the last column or line if it is alone.
@@ -193,11 +198,81 @@ mod tests {
         assert_eq!(gray(1281, 1001), ((1001, 1281), (1000, 1280)));
     }
 
+    /// 65 by 49, one column of two and one line of two light, with more lines
+    /// of colors than it needs.
+    fn stripes(lines: bool, colors: Colors, keep: impl FnOnce(Planes) -> Drawn) -> Drawn {
+        let y: Vec<u8> = (0..65 * 49)
+            .map(|i| if lines { i / 65 } else { i % 65 })
+            .map(|n| if n % 2 == 0 { 40 } else { 200 })
+            .collect();
+        keep(Planes {
+            width: 65,
+            height: 49,
+            y: &y,
+            u: &[128; 33 * 60],
+            v: &[128; 33 * 60],
+            y_stride: 65,
+            uv_stride: 33,
+            colors,
+        })
+    }
+
+    #[test]
+    fn a_picture_that_fits_is_copied_as_it_is() {
+        for lines in [false, true] {
+            let mut d = Drawing::new((65, 49), 0);
+            let drawn = stripes(lines, Colors::OURS, |p| d.keep(p, 0));
+            let p = &drawn.image;
+            assert_eq!((p.width, p.height), (64, 48));
+            assert_eq!([p.y.len(), p.u.len(), p.v.len()], [3072, 768, 768]);
+            assert!(p.y.iter().all(|y| [40, 200].contains(y)), "not mixed");
+        }
+    }
+
+    #[test]
+    fn only_a_side_alone_is_left_out() {
+        for (size, to, same) in [
+            ((64, 48), (64, 48), true),
+            ((65, 49), (64, 48), true),
+            ((65, 48), (64, 48), true),
+            ((66, 48), (64, 48), false),
+            ((64, 50), (64, 48), false),
+        ] {
+            assert_eq!(is_same(size, to), same, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_keeps_its_colors() {
+        let full = Colors {
+            full: true,
+            ..Colors::OURS
+        };
+        let mut lights = Vec::new();
+        for colors in [Colors::OURS, full] {
+            let mut p = I420 {
+                width: 96,
+                height: 64,
+                y: vec![40; 96 * 64],
+                u: vec![128; 48 * 32],
+                v: vec![128; 48 * 32],
+            };
+            let mut d = Drawing::new((96, 64), 0);
+            d.within((32, 32));
+            lights.push(d.take(&mut p, colors, 0).picture().bgra[0]);
+            d.within((96, 96));
+            lights.push(d.take(&mut p, colors, 0).picture().bgra[0]);
+        }
+        assert_eq!(lights[..2], [28, 28]);
+        assert_eq!(lights[2..], [40, 40]);
+    }
+
     #[test]
     fn a_picture_is_as_large_as_its_room() {
         let made = |turned, room| {
             let mut d = Drawing::new((1920, 1080), turned);
             let larger = d.within(room);
+            assert!(!d.within(room), "the same");
             let mut p = I420 {
                 width: 1920,
                 height: 1080,

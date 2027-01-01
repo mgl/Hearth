@@ -573,6 +573,35 @@ mod tests {
     }
 
     #[test]
+    fn who_waits_for_a_card_waits_for_its_trial_but_not_too_long() {
+        // on its own thread: it might never come back
+        let wait = |all: fn(Codec) -> Vec<(String, Open)>, most| {
+            let card: &'static Card<Open> = Box::leak(Box::new(Card::new(Trial {
+                does: "encodes",
+                codec: Codec::Av1,
+                all,
+                check: |_, _| Ok(()),
+            })));
+            let (say, said) = std::sync::mpsc::channel();
+            std::thread::spawn(move || say.send(card.wait(most).is_some()));
+            said.recv_timeout(Duration::from_secs(20)).ok()
+        };
+        let soon = Duration::from_millis(100);
+        let long = Duration::from_secs(3600);
+        let slow = |_| {
+            std::thread::sleep(Duration::from_millis(1500));
+            vec![(String::new(), fake(Flaw::None))]
+        };
+        assert_eq!(wait(slow, long), Some(true));
+        assert_eq!(wait(slow, soon), Some(false));
+        let none = |_| {
+            std::thread::sleep(Duration::from_millis(300));
+            Vec::new()
+        };
+        assert_eq!(wait(none, long), Some(false));
+    }
+
+    #[test]
     fn a_card_that_failed_on_a_video_is_tried_again_later() {
         static CARD: Card<Open> = Card::new(Trial {
             does: "encodes",

@@ -77,8 +77,7 @@ impl Film {
             && self.decoder.as_ref().is_none_or(|(_, before)| *before != s)
         {
             self.finish(wanted, show)?;
-            let pixels = u64::from(s.width) * u64::from(s.height);
-            if s.width % 2 + s.height % 2 > 0 || pixels > u64::from(MAX_PIXELS) {
+            if !fits(s.width, s.height) {
                 return Err(format!("{}x{} is not for a card", s.width, s.height));
             }
             // the one before first: a card has room for so many
@@ -126,27 +125,34 @@ impl Film {
     }
 }
 
-/// Whether the card makes each picture once, the right one at its time, from
-/// the first key frame and, after a search, from another.
-pub fn check_film(codec: Codec, open: &OpenFilm) -> Result<(), String> {
-    let frames: Vec<(u32, Vec<u8>)> = match codec {
+/// Whether a card takes pictures of this size: even sides, and not too many
+/// points.
+fn fits(w: u32, h: u32) -> bool {
+    let points = u64::from(w) * u64::from(h);
+    w.is_multiple_of(2) && h.is_multiple_of(2) && points <= u64::from(MAX_PIXELS)
+}
+
+/// The frames of the samples, and which picture each makes.
+fn frames(codec: Codec) -> Result<Vec<(u32, Vec<u8>)>, String> {
+    let file = match codec {
         Codec::Av1 => {
             let mut encoder = Encoder::new(super::CHECKED)?;
-            let mut frame = |n| {
+            let frame = |n| {
                 let made = encoder.encode(&scene(n), n == KEY_AT)?;
                 Ok((n, made.ok_or("our encoder skipped a frame")?.0))
             };
-            (0..FRAMES).map(&mut frame).collect::<Result<_, String>>()?
+            return (0..FRAMES).map(frame).collect();
         }
-        Codec::Hevc => ORDER
-            .into_iter()
-            .zip(nal::frames(codec, FILM_HEVC))
-            .collect(),
-        Codec::H264 => ORDER
-            .into_iter()
-            .zip(nal::frames(codec, FILM_H264))
-            .collect(),
+        Codec::Hevc => FILM_HEVC,
+        Codec::H264 => FILM_H264,
     };
+    Ok(ORDER.into_iter().zip(nal::frames(codec, file)).collect())
+}
+
+/// Whether the card makes each picture once, the right one at its time, from
+/// the first key frame and, after a search, from another.
+pub fn check_film(codec: Codec, open: &OpenFilm) -> Result<(), String> {
+    let frames = frames(codec)?;
     let mut film = Film::new(codec, open.clone());
     for from in [0, KEY_AT] {
         film.clear();
@@ -154,12 +160,8 @@ pub fn check_film(codec: Codec, open: &OpenFilm) -> Result<(), String> {
         let mut show = |p: &mut I420, _, at: u64| {
             let n = (at / EVERY) as u32;
             // a wrong time may be any
-            let db = if n < FRAMES {
-                likeness(&scene(n), p.planes())
-            } else {
-                0.
-            };
-            seen.push((n, db));
+            let is = scene(n.min(FRAMES));
+            seen.push((n, likeness(&is, p.planes())));
         };
         for (n, frame) in &frames[from as usize..] {
             film.decode(frame, u64::from(*n) * EVERY, &mut |_| true, &mut show)?;
@@ -295,10 +297,27 @@ mod tests {
 
     #[test]
     fn the_samples_start_twice() {
-        for (codec, file) in [(Codec::Hevc, FILM_HEVC), (Codec::H264, FILM_H264)] {
-            let starts = nal::frames(codec, file).map(|f| start(codec, &f).is_some());
+        for codec in Codec::ALL {
+            let frames = frames(codec).unwrap();
+            let starts = frames.iter().map(|(_, f)| start(codec, f).is_some());
             let expected = (0..FRAMES).map(|n| n == 0 || n == KEY_AT);
             assert!(starts.eq(expected), "{codec}");
+        }
+    }
+
+    #[test]
+    fn a_card_takes_even_sides_and_not_too_many_points() {
+        let row = MAX_PIXELS / 2;
+        for (w, h, takes) in [
+            (1920, 1080, true),
+            (2, row, true),
+            (4, row, false),
+            (1919, 1080, false),
+            (1920, 1079, false),
+            (1919, 1079, false),
+            (u32::MAX - 1, u32::MAX - 1, false),
+        ] {
+            assert_eq!(fits(w, h), takes, "{w} {h}");
         }
     }
 

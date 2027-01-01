@@ -134,7 +134,7 @@ exclude_re = [
     # the picture that stands for a camera or a screen in the tests
     " in Pattern::start",
     # graphics cards, which CI has none of
-    "replace (encoders|decoders) -> ",
+    "replace (encoders|decoders|film_decoders) -> ",
     # cameras and screens, neither
     "replace list_(cameras|screens) with",
     "replace match guard !real with true in Job::run",
@@ -260,6 +260,17 @@ exclude_re = [
     "replace < with <= in Engine::peer_types",
     # asks the internet; what it reads and shows is tested apart
     "replace of -> Option<Preview> with None",
+    # graphics cards, which CI has none of: whether and how long to wait for
+    # them is tested (patience, Card::wait)
+    "native/mod\\.rs:.* replace film -> ",
+    "player/native/mod\\.rs:.* replace prepare with",
+    # equivalent: no two clock readings are exactly that far apart
+    "replace < with <= in Card<T>::wait",
+    # samples are made without end: the memory of the machine runs out before a
+    # test can fail
+    "replace \\+= with [*-]= in Waiting::put",
+    # a file then has no end: every reader of it goes on for ever
+    "replace Reader::(next|rest) -> .* with Some\\(vec!\\[\\]\\)",
     # sends one command, which the engine's tests cover: only the relay sees it
     "replace Client::never_wake with",
 ]

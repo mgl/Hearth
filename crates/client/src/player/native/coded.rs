@@ -9,7 +9,7 @@ pub(super) struct Coded {
     pub codec: Codec,
     /// What a decoder must read first, which the file says once.
     start: Vec<u8>,
-    /// Bytes of the length before each unit.
+    /// Bytes of the length before each unit; AV1 has none.
     length: usize,
     started: bool,
 }
@@ -120,13 +120,14 @@ impl Coded {
 
     /// The units of a packet; `None` for one that is cut, the last.
     fn units<'a>(&self, mut packet: &'a [u8]) -> impl Iterator<Item = Option<&'a [u8]>> + use<'a> {
-        let length = self.length;
+        // never none, which would give the same packet without end
+        let length = self.length.max(1);
         std::iter::from_fn(move || {
-            if packet.is_empty() || length == 0 {
+            if packet.is_empty() {
                 return None;
             }
             let unit = packet.split_at_checked(length).and_then(|(n, rest)| {
-                let n = n.iter().fold(0, |n, b| n << 8 | usize::from(*b));
+                let n = n.iter().fold(0, |n, b| n * 256 + usize::from(*b));
                 rest.split_at_checked(n)
             });
             packet = unit.map_or(&[], |(_, rest)| rest);
@@ -206,6 +207,25 @@ mod tests {
         let av1 = Coded::new(codecs::CODEC_ID_AV1, &[]).unwrap();
         assert!(!av1.is_spare(&[1, 1]) && av1.is_whole(&[0x12, 0, 0x0A, 1]));
         assert!(av1.is_whole(&[0x0A, 1]) && !av1.is_whole(&[0x32, 1]));
+        let hevc = Coded {
+            codec: Codec::Hevc,
+            ..h264()
+        };
+        // of which kind, in the middle of the first byte
+        for (kind, whole) in [(1, false), (15, false), (16, true), (21, true), (22, false)] {
+            for around in [0, 0x80, 1, 0x81] {
+                let p = packet(&[&[kind << 1 | around, 1]]);
+                assert_eq!(hevc.is_whole(&p), whole, "{kind} {around}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_unit_is_whole() {
+        let unit = [0x65; 0x0203];
+        let p = [&[2, 3], &unit[..], &[0, 1, 9]].concat();
+        let units: Vec<_> = h264().units(&p).collect();
+        assert_eq!(units, [Some(&unit[..]), Some(&[9])]);
     }
 
     #[test]
@@ -242,7 +262,14 @@ mod tests {
             assert_eq!(avc(&config[..n]), None, "{n}");
         }
         assert!(!h264().is_plain(), "it has no set");
-        let other = Coded::new(codecs::CODEC_ID_VP8, &[]).err();
-        assert_eq!(other, Some(Unplayable::Codec("VP8".into())));
+        for (other, name) in [
+            (codecs::CODEC_ID_VP8, "VP8"),
+            (codecs::CODEC_ID_VP9, "VP9"),
+            (codecs::CODEC_ID_MPEG4, "MPEG-4"),
+            (codecs::CODEC_ID_THEORA, "?"),
+        ] {
+            let other = Coded::new(other, &[]).err();
+            assert_eq!(other, Some(Unplayable::Codec(name.into())));
+        }
     }
 }

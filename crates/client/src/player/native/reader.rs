@@ -12,6 +12,7 @@ use openh264::OpenH264API;
 use openh264::decoder::{DecodedYUV, Decoder as H264, DecoderConfig, Flush};
 use openh264::formats::YUVSource;
 use std::cmp::Reverse;
+use std::collections::vec_deque::Drain;
 use std::collections::{BinaryHeap, VecDeque};
 use std::io::Cursor;
 use std::sync::Arc;
@@ -28,8 +29,6 @@ use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 /// Sides of a video, at most: more takes too long.
 const MAX_SIDE: u32 = 4096;
-/// Settings that the format refuses, or a little less.
-const LONG: usize = 1000;
 /// How a file of Matroska or WebM starts.
 const MATROSKA: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 /// What is read of a sound before the moment searched.
@@ -90,7 +89,7 @@ pub(super) struct Reader {
     sound: Option<Sound>,
     video: Option<Video>,
     pub info: Info,
-    bad: u32,
+    pub bad: u32,
     /// It made a picture.
     seen: bool,
     /// Before that, all is decoded and left out: the last search.
@@ -193,8 +192,8 @@ impl Reader {
     pub fn open(data: Arc<Vec<u8>>, cards: &Cards) -> Result<Self, Unplayable> {
         let turned = super::boxes::rotation(&data);
         let mut read = data.clone();
+        // its settings, which we read, are refused when they are long
         if let Some(video) = super::boxes::hevc(&data)
-            && video.config.len() > LONG
             && let Some(kind) = super::boxes::kind_of(video.config, &data)
         {
             Arc::make_mut(&mut read)[kind..kind + 4].copy_from_slice(b"free");
@@ -281,22 +280,19 @@ impl Reader {
         let wanted = self.wanted();
         // a video goes on without its sound, not without its pictures
         let matters = (self.video.as_ref()).is_none_or(|v| v.track == packet.track_id);
-        let read = match (&mut self.sound, &mut self.video) {
-            (Some(s), _) if s.track == packet.track_id => match s.read(&packet) {
-                Ok(s) => {
-                    items.push(Item::Sound(s));
-                    Ok(())
-                }
-                Err(e) => Err(Fault::Packet(e)),
-            },
-            (_, Some(v)) if v.track == packet.track_id => {
-                v.read(&packet, wanted, &mut |p| items.push(p))
-            }
-            _ => Ok(()),
+        let of = |track| track == packet.track_id;
+        let sound = self.sound.as_mut().filter(|s| of(s.track));
+        let video = self.video.as_mut().filter(|v| of(v.track));
+        let read = if let Some(v) = video {
+            v.read(&packet, wanted, &mut |p| items.push(p))
+        } else if let Some(s) = sound {
+            let read = s.read(&packet).map(|s| items.push(Item::Sound(s)));
+            read.map_err(Fault::Packet)
+        } else {
+            Ok(())
         };
         match read {
-            Ok(()) if matters => self.bad = 0,
-            Ok(()) => {}
+            Ok(()) => self.bad = if matters { 0 } else { self.bad },
             Err(Fault::Packet(e)) => {
                 tracing::debug!("player: {e}");
                 if matters && !self.fails() {
@@ -367,12 +363,14 @@ impl Reader {
         video.is_some_and(|v| matches!(v.decoder, VideoDecoder::Card(_)))
     }
 
-    /// The next packet as it is, and whether it is of the video.
+    /// The next packet as it is, its time, and whether it is of the video.
     #[cfg(test)]
-    pub fn packet(&mut self) -> Option<(bool, Box<[u8]>)> {
+    pub fn packet(&mut self) -> Option<(bool, u64, Box<[u8]>)> {
         let p = self.format.next_packet().ok()??;
-        let video = self.video.as_ref();
-        Some((video.is_some_and(|v| v.track == p.track_id), p.data))
+        let video = self.video.as_ref().filter(|v| v.track == p.track_id);
+        let base = self.sound.as_ref().and_then(|s| s.base);
+        let at = video.map_or_else(|| millis(base, p.pts), |v| v.shown(&p));
+        Some((video.is_some(), at, p.data))
     }
 
     /// Whether to go on after one more error.
@@ -435,23 +433,17 @@ impl Reader {
             self.jump(at(ms, None));
             return;
         };
-        let mut back = 0;
-        loop {
-            let from = ms.saturating_sub(back);
-            let whole = match self.jump(at(from, Some(track))) {
-                true => self.last_whole(ms),
-                false => None,
-            };
-            if whole.is_some() || from == 0 {
-                let ts = whole.map(|ts| SeekTo::Timestamp {
-                    ts,
-                    track_id: track,
-                });
-                self.jump(ts.unwrap_or(at(0, Some(track))));
-                return;
-            }
-            back = (back * 2).max(1000);
-        }
+        let whole = [0, 1000, 4000, 16_000, u64::MAX]
+            .into_iter()
+            .find_map(|back| {
+                let from = at(ms.saturating_sub(back), Some(track));
+                self.jump(from).then(|| self.last_whole(ms)).flatten()
+            });
+        let whole = whole.map(|ts| SeekTo::Timestamp {
+            ts,
+            track_id: track,
+        });
+        self.jump(whole.unwrap_or(at(0, Some(track))));
     }
 
     /// The same from the start, one packet after another. All is in memory and
@@ -459,33 +451,39 @@ impl Reader {
     /// times of what follows a jump.
     fn walk_to(&mut self, ms: u64) {
         let mut before = 0;
-        for searched in [true, false] {
-            match probe(&self.data) {
-                Ok(new) => (self.format, self.ended) = (new, false),
-                Err(e) => tracing::debug!("player: no search: {e}"),
-            }
-            let mut n = 0;
-            while searched || n < before {
-                let Ok(Some(p)) = self.format.next_packet() else {
-                    break;
-                };
-                let (at, starts) = match &self.video {
-                    Some(v) if v.track == p.track_id => (v.shown(&p), v.coded.is_whole(&p.data)),
-                    Some(_) => (0, false),
-                    // a decoder of sounds is right only after a few packets
-                    None => {
-                        let base = self.sound.as_ref().and_then(|s| s.base);
-                        (millis(base, p.pts) + BEFORE_MS, true)
-                    }
-                };
-                if searched && at > ms {
-                    break;
+        self.start_over();
+        for n in 0.. {
+            let Ok(Some(p)) = self.format.next_packet() else {
+                break;
+            };
+            let (at, starts) = match &self.video {
+                Some(v) => match v.track == p.track_id {
+                    true => (v.shown(&p), v.coded.is_whole(&p.data)),
+                    false => (0, false),
+                },
+                // a decoder of sounds is right only after a few packets
+                None => {
+                    let base = self.sound.as_ref().and_then(|s| s.base);
+                    (millis(base, p.pts) + BEFORE_MS, true)
                 }
-                if searched && starts {
-                    before = n;
-                }
-                n += 1;
+            };
+            if at > ms {
+                break;
             }
+            if starts {
+                before = n;
+            }
+        }
+        self.start_over();
+        for _ in 0..before {
+            let _ = self.format.next_packet();
+        }
+    }
+
+    fn start_over(&mut self) {
+        match probe(&self.data) {
+            Ok(new) => (self.format, self.ended) = (new, false),
+            Err(e) => tracing::debug!("player: no search: {e}"),
         }
     }
 
@@ -512,10 +510,8 @@ impl Reader {
 
     fn jump(&mut self, to: SeekTo) -> bool {
         // an MP4 read to its end gives nothing more, whatever is asked
-        if self.ended
-            && let Ok(new) = probe(&self.data)
-        {
-            (self.format, self.ended) = (new, false);
+        if self.ended {
+            self.start_over();
         }
         let done = self.format.seek(SeekMode::Accurate, to);
         if let Err(e) = &done {
@@ -603,7 +599,7 @@ impl Sound {
 
 /// Two channels from any number: with more, the front ones and a part of the
 /// center, where voices are.
-fn two(frame: &[f32]) -> [f32; 2] {
+pub(super) fn two(frame: &[f32]) -> [f32; 2] {
     match *frame {
         [] => [0.; 2],
         [one] => [one, one],
@@ -723,9 +719,8 @@ impl Video {
                 };
                 let wanted = &mut |at| at >= from || early(at);
                 film.decode(&frame, at, wanted, hold).map_err(Fault::Card)?;
-                while held.len() > HELD {
-                    give(held, last, show);
-                }
+                let ready = held.len().saturating_sub(HELD);
+                give(held.drain(..ready), last, show);
                 Ok(())
             }
             VideoDecoder::Ours(ours) => {
@@ -755,9 +750,7 @@ impl Video {
                 film.finish(&mut |at| at >= from, &mut |p, colors, at| {
                     hold(held, drawing.take(p, colors, at));
                 })?;
-                while !held.is_empty() {
-                    give(held, last, show);
-                }
+                give(held.drain(..), last, show);
             }
             VideoDecoder::Ours(ours) => ours.finish(&mut |p, at| {
                 if at >= from {
@@ -793,14 +786,20 @@ fn hold(held: &mut VecDeque<Drawn>, p: Drawn) {
     held.insert(n, p);
 }
 
-/// The first of those that wait, unless its time has passed.
-fn give(held: &mut VecDeque<Drawn>, last: &mut Option<u64>, show: &mut dyn FnMut(Item)) {
-    if let Some(p) = held.pop_front()
-        && last.is_none_or(|last| last < p.at_ms)
-    {
-        *last = Some(p.at_ms);
-        show(Item::Picture(p));
+/// Show those whose time has not passed.
+fn give(ready: Drain<Drawn>, last: &mut Option<u64>, show: &mut dyn FnMut(Item)) {
+    ready
+        .filter(|p| is_next(last, p.at_ms))
+        .for_each(|p| show(Item::Picture(p)));
+}
+
+/// Whether this time comes after the last one, which it then becomes.
+pub(super) fn is_next(last: &mut Option<u64>, at: u64) -> bool {
+    let next = last.is_none_or(|last| last < at);
+    if next {
+        *last = Some(at);
     }
+    next
 }
 
 impl Ours {
@@ -875,9 +874,14 @@ fn planes<'a>(p: &'a DecodedYUV<'_>) -> Planes<'a> {
         v: p.v(),
         y_stride,
         uv_stride,
-        colors: Colors {
-            bt601: h < 720,
-            full: false,
-        },
+        colors: colors(h),
+    }
+}
+
+/// Those that a video this high most likely has.
+pub(super) fn colors(h: usize) -> Colors {
+    Colors {
+        bt601: h < 720,
+        full: false,
     }
 }

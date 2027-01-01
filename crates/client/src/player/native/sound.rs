@@ -185,6 +185,24 @@ mod tests {
     }
 
     #[test]
+    fn a_point_is_made_once() {
+        let mut q = Waiting::default();
+        q.put(&samples(24_000, vec![[0.5; 2]; 4]), 48_000);
+        assert_eq!(q.samples.len(), 8);
+    }
+
+    #[test]
+    fn the_volume_makes_it_softer() {
+        let mut q = Waiting {
+            playing: true,
+            gain: 0.5,
+            ..Waiting::default()
+        };
+        q.samples.push_back([0.5, -1.]);
+        assert_eq!(q.take(), [0.25, -0.5]);
+    }
+
+    #[test]
     fn a_curve_goes_through_its_points() {
         assert_eq!(curve([0., 0.2, 0.6, 0.1], 0.), 0.2);
         assert!((curve([0., 0.2, 0.6, 0.1], 1.) - 0.6).abs() < 1e-6);

@@ -47,14 +47,17 @@ const TRIED: Duration = Duration::from_millis(700);
 /// Longer for those that only a card decodes.
 const TRIED_ALONE: Duration = Duration::from_secs(4);
 
-/// The card's decoder, if it is worth it for this size.
-fn film(codec: Codec, (w, h): (u32, u32)) -> Option<hardware::OpenFilm> {
-    let wait = match codec {
-        Codec::Hevc => TRIED_ALONE,
-        _ if w * h < hardware::WORTH_IT => return None,
-        _ => TRIED,
-    };
-    hardware::films(codec).wait(wait)
+/// How long to wait for the card, if it is worth it for this size.
+fn patience(codec: Codec, (w, h): (u32, u32)) -> Option<Duration> {
+    match codec {
+        Codec::Hevc => Some(TRIED_ALONE),
+        _ => (w * h >= hardware::WORTH_IT).then_some(TRIED),
+    }
+}
+
+/// The card's decoder, if there is one.
+fn film(codec: Codec, size: (u32, u32)) -> Option<hardware::OpenFilm> {
+    hardware::films(codec).wait(patience(codec, size)?)
 }
 
 /// A video may be played soon: see what the card can do, once.
@@ -127,27 +130,7 @@ impl Player {
                 let open = || output(queue.clone()).inspect_err(|e| tracing::warn!("player: {e}"));
                 // held, to be heard
                 let output = info.sound.then(open).and_then(Result::ok);
-                Playing {
-                    reader,
-                    rate: output.as_ref().map(|o| o.rate),
-                    output,
-                    queue,
-                    pictures: VecDeque::new(),
-                    shown: 0,
-                    read_all: false,
-                    base: 0,
-                    at: At {
-                        playing: true,
-                        ..At::default()
-                    },
-                    left: Duration::ZERO,
-                    searches: false,
-                    asked,
-                    next: None,
-                    shared,
-                    tell,
-                }
-                .run();
+                Playing::new(reader, output, queue, asked, shared, tell).run();
             }
         };
         let thread = std::thread::Builder::new().name("hearth-player".into());
@@ -218,6 +201,8 @@ struct Playing {
     at: At,
     /// Less than a millisecond, not counted yet.
     left: Duration,
+    /// The clock was read then, or began to count.
+    last: Instant,
     /// Until there is enough to play from there, nothing moves.
     searches: bool,
     asked: Receiver<Ask>,
@@ -227,51 +212,102 @@ struct Playing {
     tell: async_channel::Sender<()>,
 }
 
+/// What was read and not played yet.
+#[derive(Clone, Copy)]
+struct Ahead {
+    /// The file has pictures.
+    film: bool,
+    playing: bool,
+    searches: bool,
+    pictures: usize,
+    /// Of sound, in ms; `None` if none is played.
+    sound: Option<u64>,
+    /// Time got to the last sound that was read.
+    due: bool,
+}
+
+impl Ahead {
+    /// Whether to read more.
+    fn wants(self) -> bool {
+        let hears = self.sound.is_none_or(|ms| ms >= AHEAD_MS);
+        if !self.film {
+            // without a device, as time passes
+            return self.sound.map_or(self.due, |_| !hears);
+        }
+        if self.searches && !self.playing {
+            return self.pictures == 0;
+        }
+        let sees = self.pictures >= PICTURES || self.sound.is_some_and(|ms| ms >= 4 * AHEAD_MS);
+        self.pictures < MOST_PICTURES && !(hears && sees)
+    }
+}
+
+/// How long so many samples last, in ms.
+fn lasts(samples: u64, rate: u32) -> u64 {
+    samples * 1000 / u64::from(rate)
+}
+
+/// See [`Reader::late`], with so many pictures ready at this time.
+fn late(ready: usize, now: u64) -> (u64, u64) {
+    // what nothing needs is left out before all is late
+    let lead = if ready < FEW { LEAD_MS } else { 0 };
+    (now, now + lead)
+}
+
 impl Playing {
+    /// It plays once there is enough to start.
+    fn new(
+        reader: Reader,
+        output: Option<Output>,
+        queue: sound::Queue,
+        asked: Receiver<Ask>,
+        shared: Arc<Mutex<Shared>>,
+        tell: async_channel::Sender<()>,
+    ) -> Self {
+        let mut new = Self {
+            searches: reader.info.size.is_some(),
+            reader,
+            rate: output.as_ref().map(|o| o.rate),
+            output,
+            queue,
+            pictures: VecDeque::new(),
+            shown: 0,
+            read_all: false,
+            base: 0,
+            at: At::default(),
+            left: Duration::ZERO,
+            last: Instant::now(),
+            asked,
+            next: None,
+            shared,
+            tell,
+        };
+        new.play(true);
+        new
+    }
+
     fn run(mut self) {
-        self.searches = self.reader.info.size.is_some();
-        self.play(true);
-        let mut last = Instant::now();
         loop {
             let ask = match self.next.take() {
                 Some(ask) => Ok(ask),
-                None if self.searches => self.asked.recv_timeout(Duration::ZERO),
                 // nothing moves while it is stopped
                 None if !self.at.playing => self
                     .asked
                     .recv()
                     .map_err(|_| RecvTimeoutError::Disconnected),
-                None if self.wants() => self.asked.recv_timeout(Duration::ZERO),
-                None => self.asked.recv_timeout(TICK),
+                None => {
+                    let wait = if self.wants() { Duration::ZERO } else { TICK };
+                    self.asked.recv_timeout(wait)
+                }
             };
             match ask {
-                Ok(Ask::Play(on)) => {
-                    if on && self.at.over {
-                        self.seek(0);
-                    }
-                    self.play(on);
-                }
-                Ok(Ask::Seek(ms)) => self.seek(ms),
-                Ok(Ask::Volume(percent)) => self.queue.lock().gain = f32::from(percent) / 100.,
-                Ok(Ask::Within(room)) => {
-                    // the one that shows is made again if it was too small
-                    if self.reader.within(room) && !self.at.playing {
-                        let at = self.at;
-                        self.seek(if at.over { self.shown } else { at.ms });
-                        self.at = at;
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) if self.searches => {}
+                Ok(ask) => self.obey(ask),
                 Err(RecvTimeoutError::Timeout) => {
                     let now = Instant::now();
-                    self.advance(now - last);
-                    last = now;
+                    self.advance(now - self.last);
+                    self.last = now;
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
-            }
-            if ask.is_ok() || self.searches {
-                // the time it was stopped, or searched, does not count
-                last = Instant::now();
             }
             if self.at.playing || self.searches {
                 self.fill();
@@ -282,6 +318,27 @@ impl Playing {
                 return;
             }
             self.show();
+        }
+    }
+
+    fn obey(&mut self, ask: Ask) {
+        match ask {
+            Ask::Play(on) => {
+                if on && self.at.over {
+                    self.seek(0);
+                }
+                self.play(on);
+            }
+            Ask::Seek(ms) => self.seek(ms),
+            Ask::Volume(percent) => self.queue.lock().gain = f32::from(percent) / 100.,
+            Ask::Within(room) => {
+                // the one that shows is made again if it was too small
+                if self.reader.within(room) && !self.at.playing {
+                    let at = self.at;
+                    self.seek(if at.over { self.shown } else { at.ms });
+                    self.at = at;
+                }
+            }
         }
     }
 
@@ -300,6 +357,8 @@ impl Playing {
 
     fn play(&mut self, on: bool) {
         self.at.playing = on;
+        // the time it was stopped, or searched, does not count
+        self.last = Instant::now();
         self.queue.lock().playing = on && !self.searches;
     }
 
@@ -321,7 +380,7 @@ impl Playing {
     fn advance(&mut self, passed: Duration) {
         let mut q = self.queue.lock();
         let heard = match self.rate {
-            Some(rate) => q.played * 1000 / u64::from(rate),
+            Some(rate) => lasts(q.played, rate),
             None => 0,
         };
         let sound = self.rate.is_some() && !(self.read_all && q.samples.is_empty());
@@ -343,24 +402,17 @@ impl Playing {
 
     /// Whether to read more, ahead.
     fn wants(&self) -> bool {
-        if self.read_all {
-            return false;
-        }
-        let sound = self.reader.info.sound && self.rate.is_some();
-        let ready = match self.rate {
-            Some(rate) => self.queue.lock().samples.len() as u64 * 1000 / u64::from(rate),
-            None => 0,
+        let q = self.queue.lock();
+        let ready = |rate| lasts(q.samples.len() as u64, rate);
+        let ahead = Ahead {
+            film: self.reader.info.size.is_some(),
+            playing: self.at.playing,
+            searches: self.searches,
+            pictures: self.pictures.len(),
+            sound: self.rate.filter(|_| self.reader.info.sound).map(ready),
+            due: q.read_to <= self.at.ms,
         };
-        let hears = !sound || ready >= AHEAD_MS;
-        if self.reader.info.size.is_none() {
-            // only a clock, and nothing to see: read as time passes
-            return !hears || !sound && self.read_to() <= self.at.ms;
-        }
-        if self.searches && !self.at.playing {
-            return self.pictures.is_empty();
-        }
-        let sees = self.pictures.len() >= PICTURES || ready >= 4 * AHEAD_MS;
-        self.pictures.len() < MOST_PICTURES && !(hears && sees)
+        !self.read_all && ahead.wants()
     }
 
     /// Read ahead: until there is enough to start, then one packet, so that
@@ -374,17 +426,10 @@ impl Playing {
         }
     }
 
-    /// Until when the sound was read, when no device plays it.
-    fn read_to(&self) -> u64 {
-        self.queue.lock().read_to
-    }
-
     fn read(&mut self) {
         self.reader.late = match self.searches {
             true => (0, 0),
-            // what nothing needs is left out before all is late
-            false if self.pictures.len() < FEW => (self.at.ms, self.at.ms + LEAD_MS),
-            false => (self.at.ms, self.at.ms),
+            false => late(self.pictures.len(), self.at.ms),
         };
         let Some(items) = self.reader.next() else {
             self.read_all = true;

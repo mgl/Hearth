@@ -18,10 +18,19 @@ fn open(data: Arc<Vec<u8>>) -> Result<Reader, Unplayable> {
     Reader::open(data, &none())
 }
 
+/// What is left of a file, which has an end.
+fn items(r: &mut Reader) -> impl Iterator<Item = Item> {
+    let mut turns = 0..10_000;
+    let next = std::iter::from_fn(move || {
+        assert!(turns.next().is_some(), "it never ends");
+        r.next()
+    });
+    next.flatten()
+}
+
 /// The pictures of a sample get lighter: when they show, and their light.
 fn pictures(r: &mut Reader) -> Vec<(u64, u8)> {
-    let items = std::iter::from_fn(|| r.next()).flatten();
-    let pictures = items.filter_map(|i| match i {
+    let pictures = items(r).filter_map(|i| match i {
         Item::Picture(p) => Some((p.at_ms, p.picture().bgra[0])),
         Item::Sound(_) | Item::Early(_) => None,
     });
@@ -31,7 +40,7 @@ fn pictures(r: &mut Reader) -> Vec<(u64, u8)> {
 /// Until when there is sound, and how loud it gets.
 fn sound(r: &mut Reader) -> (u64, u64, f32) {
     let (mut from, mut to, mut loud) = (u64::MAX, 0, 0f32);
-    for i in std::iter::from_fn(|| r.next()).flatten() {
+    for i in items(r) {
         if let Item::Sound(s) = i {
             from = from.min(s.at_ms);
             to = to.max(s.at_ms + s.data.len() as u64 * 1000 / u64::from(s.rate));
@@ -114,7 +123,7 @@ fn sounds_are_read_from_anywhere_to_their_end() {
 fn a_video_held_upright_shows_so() {
     let mut r = open(sample("held.mp4")).unwrap();
     assert_eq!(r.info.size, Some((64, 96)));
-    let Some(Item::Picture(p)) = std::iter::from_fn(|| r.next()).flatten().next() else {
+    let Some(Item::Picture(p)) = items(&mut r).next() else {
         panic!("no picture");
     };
     let p = p.picture();
@@ -252,14 +261,17 @@ fn a_slow_search_shows_where_it_is() {
             (at_once, 1850, true),
             (never, 1850, false),
             (at_once, 300, false),
+            (at_once, 500, false),
             (at_once, 1100, false),
         ] {
             r.slow = slow;
             r.seek(to);
-            let items = std::iter::from_fn(|| r.next()).flatten();
+            let items = items(&mut r);
             let early = items.take_while(|i| !matches!(i, Item::Picture(_)));
             let early = early.filter(|i| matches!(i, Item::Early(_))).count();
             assert_eq!(early > 0, shows, "{name} to {to}");
+            // four could
+            assert!(early < 4, "{name} to {to}: now and then");
         }
     }
 }
@@ -269,8 +281,7 @@ fn the_first_picture_does_not_wait_for_the_card() {
     for name in ["h264.mp4", "av1.webm"] {
         let (cards, opened) = card(0);
         let mut r = Reader::open(sample(name), &cards).unwrap();
-        let mut first = std::iter::from_fn(|| r.next()).flatten();
-        let first = first.find(|i| !matches!(i, Item::Sound(_)));
+        let first = items(&mut r).find(|i| !matches!(i, Item::Sound(_)));
         assert_eq!(opened.load(Ordering::Relaxed), 0, "{name}");
         let Some(Item::Early(p)) = first else {
             panic!("{name}: no picture");
@@ -300,7 +311,7 @@ fn a_card_that_fails_repeats_no_sound() {
     let sounds = |cards: &Cards| {
         let mut r = Reader::open(sample("h264.mp4"), cards).unwrap();
         r.seek(500);
-        let items = std::iter::from_fn(|| r.next()).flatten();
+        let items = items(&mut r);
         let sounds = items.filter_map(|i| match i {
             Item::Sound(s) => Some(s.data.len()),
             Item::Picture(_) | Item::Early(_) => None,
@@ -382,7 +393,7 @@ fn a_file_that_is_cut_or_changed_stops_nothing() {
             let cards = if i % 3 == 0 { card(0).0 } else { none() };
             if let Ok(mut r) = Reader::open(Arc::new(data), &cards) {
                 r.seek(700);
-                assert!(std::iter::from_fn(|| r.next()).count() < 10_000);
+                assert!(items(&mut r).count() < 10_000);
             }
         }
     }
@@ -396,10 +407,10 @@ fn a_video_without_pictures_does_not_go_on_with_its_sound() {
     while let Some(p) = r.packet() {
         packets.push(p);
     }
-    let (video, sound): (Vec<_>, Vec<_>) = packets.into_iter().partition(|(is_video, _)| *is_video);
-    let spoil = |packets: &[(bool, Box<[u8]>)]| {
+    let (video, sound): (Vec<_>, Vec<_>) = packets.into_iter().partition(|p| p.0);
+    let spoil = |packets: &[(bool, u64, Box<[u8]>)]| {
         let mut data = whole.to_vec();
-        for (_, p) in packets {
+        for (_, _, p) in packets {
             let at = data.windows(p.len()).position(|w| w == &p[..]).unwrap();
             data[at..at + p.len()].fill(0xFF);
         }
@@ -490,4 +501,522 @@ fn a_player_plays_stops_searches_and_ends() {
         }
         assert!(changes.is_closed(), "{name}: its thread goes on");
     }
+}
+
+/// A card that makes gray pictures of anything, all at the end, where it may
+/// fail once `gives` of them were taken.
+struct Gray {
+    held: VecDeque<u64>,
+    ended: bool,
+    gives: Option<usize>,
+}
+
+impl DecodeFilm for Gray {
+    fn give(&mut self, _: &[u8], at: u64) -> Result<(), String> {
+        self.held.push_back(at);
+        Ok(())
+    }
+
+    fn next(&mut self) -> Result<Option<u64>, String> {
+        if !self.ended && self.gives.is_none_or(|n| n == 0) {
+            return Ok(None);
+        }
+        let next = self.held.pop_front();
+        self.gives = self.gives.map(|n| n - usize::from(next.is_some()));
+        Ok(next)
+    }
+
+    fn copy(&mut self, to: &mut I420) -> Result<(), String> {
+        *to = I420 {
+            width: 96,
+            height: 64,
+            y: vec![126; 96 * 64],
+            u: vec![128; 48 * 32],
+            v: vec![128; 48 * 32],
+        };
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        self.ended = true;
+        match self.gives {
+            Some(_) => Err("lost".into()),
+            None => Ok(()),
+        }
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        self.held.clear();
+        self.ended = false;
+        Ok(())
+    }
+}
+
+fn gray(gives: Option<usize>) -> Cards {
+    Box::new(move |_, _| {
+        let open = move |_: &hardware::Sequence| {
+            let (held, ended) = (VecDeque::new(), false);
+            Ok(Box::new(Gray { held, ended, gives }) as Box<dyn DecodeFilm>)
+        };
+        Some(Arc::new(open) as hardware::OpenFilm)
+    })
+}
+
+#[test]
+fn a_card_that_fails_at_the_end_only_loses_what_it_held() {
+    let end = |gives| {
+        let mut r = Reader::open(sample("hevc.mp4"), &gray(gives)).unwrap();
+        (pictures(&mut r).len(), r.failed)
+    };
+    let (all, failed) = end(None);
+    assert!(all > 8 && failed.is_none(), "{all} {failed:?}");
+    // six are given, of which some still waited for their turn
+    let (some, failed) = end(Some(6));
+    assert!((1..all).contains(&some) && failed.is_none(), "{some}");
+    assert_eq!(end(Some(0)), (0, Some(Unplayable::Codec("HEVC".into()))));
+}
+
+/// The sample, with the packets that `spoils` says made of nothing: it gets
+/// the number of each among those of its kind.
+fn spoiled(name: &str, spoils: impl Fn(bool, usize) -> bool) -> Reader {
+    let whole = sample(name);
+    let mut r = open(whole.clone()).unwrap();
+    let (mut data, mut counts) = (whole.to_vec(), [0; 2]);
+    while let Some((video, _, p)) = r.packet() {
+        let n = &mut counts[usize::from(video)];
+        if spoils(video, *n) {
+            let at = data.windows(p.len()).position(|w| w == &p[..]).unwrap();
+            data[at..at + p.len()].fill(0xFF);
+        }
+        *n += 1;
+    }
+    open(Arc::new(data)).unwrap()
+}
+
+#[test]
+fn errors_count_only_in_a_row() {
+    let mut r = spoiled("h264.mp4", |video, n| video && n == 19);
+    r.bad = 50;
+    let mut seen = 0;
+    while seen == 0 {
+        let items = r.next().unwrap();
+        seen = items
+            .iter()
+            .filter(|i| !matches!(i, Item::Sound(_)))
+            .count();
+    }
+    assert_eq!(r.bad, 0, "a good one");
+    assert!(pictures(&mut r).len() > 10);
+    assert_eq!((r.bad, &r.failed), (1, &None), "it was seen");
+    // the sound of a video counts for nothing
+    let mut r = spoiled("h264.mp4", |video, _| !video);
+    r.bad = 50;
+    r.next();
+    r.next();
+    assert_eq!(r.bad, 0);
+    r.bad = 7;
+    r.next();
+    assert_eq!(r.bad, 7);
+}
+
+#[test]
+fn nothing_to_see_there_is_no_failure() {
+    let mut r = open(sample("h264.mp4")).unwrap();
+    r.seek(60_000);
+    assert_eq!((pictures(&mut r), r.failed), (vec![], None));
+}
+
+#[test]
+fn a_format_that_is_damaged_goes_on_after_that() {
+    let mut data = sample("av1.webm").to_vec();
+    // the head of a group of packets
+    data[840..844].iter_mut().for_each(|b| *b ^= 0x55);
+    let mut r = open(Arc::new(data)).unwrap();
+    assert_eq!(pictures(&mut r).len(), 20);
+}
+
+#[test]
+fn a_sound_that_is_not_known_stops_no_video() {
+    let other = |name| {
+        let mut data = sample(name).to_vec();
+        let at = data.windows(4).position(|w| w == b"esds").unwrap();
+        // AAC, to AC-3
+        assert_eq!(data[at + 21], 0x40);
+        data[at + 21] = 0xA5;
+        open(Arc::new(data))
+    };
+    assert!(matches!(
+        other("sound.m4a").err(),
+        Some(Unplayable::Codec(_))
+    ));
+    let mut r = other("h264.mp4").unwrap();
+    assert!(!r.info.sound);
+    let expected = pictures(&mut open(sample("h264.mp4")).unwrap());
+    assert_eq!(pictures(&mut r), expected);
+}
+
+#[test]
+fn a_search_reads_from_the_right_packet() {
+    // (video, its time), the first one read
+    let first = |name, ms| {
+        let mut r = open(sample(name)).unwrap();
+        r.seek(ms);
+        loop {
+            let (video, at, _) = r.packet().unwrap();
+            if video || r.info.size.is_none() {
+                return at;
+            }
+        }
+    };
+    let key = |name, n: usize| {
+        let mut r = open(sample(name)).unwrap();
+        let mut packets = std::iter::from_fn(|| r.packet()).filter(|p| p.0);
+        packets.nth(n).unwrap().1
+    };
+    for name in ["h264.mp4", "av1.webm", "av1.mp4"] {
+        let (start, next) = (key(name, 0), key(name, 10));
+        assert!(start < 10 && (1000..1010).contains(&next), "{name}: {next}");
+        for (ms, from) in [(next - 1, start), (next, next), (1850, next), (300, start)] {
+            assert_eq!(first(name, ms), from, "{name} to {ms}");
+        }
+    }
+    // a little before
+    let at = first("sound.webm", 1000);
+    assert!((870..=900).contains(&at), "{at}");
+    for name in ["sound.wav", "sound.m4a"] {
+        let at = first(name, 1000);
+        assert!((800..=1000).contains(&at), "{name}: {at}");
+    }
+}
+
+#[test]
+fn what_is_ready_says_whether_to_read_more() {
+    let film = Ahead {
+        film: true,
+        playing: true,
+        searches: false,
+        pictures: 0,
+        sound: Some(0),
+        due: false,
+    };
+    for (pictures, sound, wants) in [
+        (0, None, true),
+        (PICTURES - 1, None, true),
+        (PICTURES, None, false),
+        (PICTURES, Some(AHEAD_MS), false),
+        (PICTURES, Some(AHEAD_MS - 1), true),
+        (PICTURES - 1, Some(AHEAD_MS), true),
+        // its pictures come much later
+        (0, Some(4 * AHEAD_MS - 1), true),
+        (0, Some(4 * AHEAD_MS), false),
+        // or its sound does
+        (MOST_PICTURES - 1, Some(0), true),
+        (MOST_PICTURES, Some(0), false),
+    ] {
+        for searches in [false, true] {
+            let ahead = Ahead {
+                pictures,
+                sound,
+                searches,
+                ..film
+            };
+            assert_eq!(ahead.wants(), wants, "{pictures} {sound:?}");
+        }
+        // stopped, a search is for one picture
+        let stopped = Ahead {
+            pictures,
+            sound,
+            searches: true,
+            playing: false,
+            ..film
+        };
+        assert_eq!(stopped.wants(), pictures == 0);
+        let stopped = Ahead {
+            searches: false,
+            ..stopped
+        };
+        assert_eq!(stopped.wants(), wants);
+    }
+    let song = Ahead {
+        film: false,
+        ..film
+    };
+    for (sound, due, wants) in [
+        (Some(AHEAD_MS - 1), false, true),
+        (Some(AHEAD_MS), true, false),
+        (None, true, true),
+        (None, false, false),
+    ] {
+        assert_eq!(Ahead { sound, due, ..song }.wants(), wants, "{sound:?}");
+    }
+}
+
+#[test]
+fn a_decoder_gets_late_before_all_is() {
+    assert_eq!(late(FEW - 1, 1000), (1000, 1000 + LEAD_MS));
+    assert_eq!(late(FEW, 1000), (1000, 1000));
+    assert_eq!(late(FEW + 1, 1000), (1000, 1000));
+}
+
+#[test]
+fn a_card_is_for_large_videos_and_those_nothing_else_decodes() {
+    for codec in [Codec::Av1, Codec::H264] {
+        assert_eq!(patience(codec, (960, 540)), Some(TRIED));
+        assert_eq!(patience(codec, (1920, 1080)), Some(TRIED));
+        assert_eq!(patience(codec, (958, 540)), None);
+    }
+    assert_eq!(patience(Codec::Hevc, (96, 64)), Some(TRIED_ALONE));
+}
+
+/// On its own thread: who reads for ever must fail too.
+fn in_time(test: impl FnOnce() + Send + 'static) {
+    let (say, said) = channel();
+    std::thread::spawn(move || {
+        test();
+        say.send(()).unwrap();
+    });
+    said.recv_timeout(Duration::from_secs(20)).unwrap();
+}
+
+/// A player whose turns the test takes, at a rate if there is a device, and
+/// what it tells.
+fn playing(name: &str, rate: Option<u32>) -> (Playing, Sender<Ask>, async_channel::Receiver<()>) {
+    let (ask, asked) = channel();
+    let (tell, told) = async_channel::bounded(1);
+    let p = Playing::new(
+        open(sample(name)).unwrap(),
+        rate.map(Output::fake),
+        sound::Queue::default(),
+        asked,
+        Arc::default(),
+        tell,
+    );
+    (p, ask, told)
+}
+
+const TENTH: Duration = Duration::from_millis(100);
+
+#[test]
+fn a_video_starts_once_enough_is_ready() {
+    in_time(|| {
+        let (mut p, _ask, _) = playing("h264.mp4", Some(48_000));
+        let state = |p: &Playing| (p.searches, p.at.playing, p.queue.lock().playing);
+        p.show();
+        assert_eq!(state(&p), (true, true, false), "nothing was read");
+        p.fill();
+        assert!(p.pictures.len() >= PICTURES);
+        assert_eq!(p.shown, 0, "the first one shows, not those ready after it");
+        p.show();
+        assert_eq!(state(&p), (false, true, true));
+        p.obey(Ask::Play(false));
+        assert_eq!(state(&p), (false, false, false));
+        p.obey(Ask::Volume(50));
+        assert_eq!(p.queue.lock().gain, 0.5);
+    });
+}
+
+#[test]
+fn a_picture_shows_when_its_time_has_come() {
+    in_time(|| {
+        let (mut p, _ask, told) = playing("h264.mp4", None);
+        p.fill();
+        p.show();
+        let ready = p.pictures.len();
+        p.advance(Duration::from_millis(99));
+        p.show();
+        assert_eq!((p.shown, p.pictures.len()), (0, ready));
+        p.advance(Duration::from_millis(1));
+        p.show();
+        assert_eq!((p.shown, p.pictures.len()), (100, ready - 1));
+        // one read while it plays waits for its time, even if it is the only one
+        p.pictures.clear();
+        for _ in 0..100 {
+            if p.pictures.is_empty() {
+                p.read();
+            }
+        }
+        p.show();
+        assert_eq!((p.shown, p.pictures.len()), (100, 1));
+        // told each quarter of a second, or when something shows
+        p.pictures.clear();
+        let _ = told.try_recv();
+        p.advance(Duration::from_millis(149));
+        p.show();
+        assert!(told.try_recv().is_err(), "at {}", p.at.ms);
+        p.advance(Duration::from_millis(1));
+        p.show();
+        assert!(told.try_recv().is_ok(), "at {}", p.at.ms);
+    });
+}
+
+#[test]
+fn what_is_asked_comes_before_what_is_read() {
+    in_time(|| {
+        let (mut p, ask, _) = playing("h264.mp4", None);
+        ask.send(Ask::Seek(1200)).unwrap();
+        p.fill();
+        assert!(matches!(p.next, Some(Ask::Seek(1200))) && p.pictures.is_empty());
+    });
+}
+
+#[test]
+fn to_play_starts_over_only_at_the_end() {
+    in_time(|| {
+        let (mut p, _ask, _) = playing("h264.mp4", None);
+        p.fill();
+        p.show();
+        p.advance(5 * TENTH);
+        p.obey(Ask::Play(false));
+        p.obey(Ask::Play(true));
+        assert_eq!((p.at.ms, p.searches), (500, false));
+        p.at.over = true;
+        p.obey(Ask::Play(false));
+        assert_eq!(p.at.ms, 500);
+        p.obey(Ask::Play(true));
+        assert_eq!((p.at.ms, p.searches, p.at.over), (0, true, false));
+    });
+}
+
+#[test]
+fn a_picture_is_made_again_only_if_stopped_and_too_small() {
+    in_time(|| {
+        let (mut p, _ask, _) = playing("h264.mp4", None);
+        p.reader.within((32, 32));
+        p.fill();
+        p.show();
+        p.obey(Ask::Within((64, 64)));
+        assert!(!p.searches, "the next ones are larger");
+        p.obey(Ask::Play(false));
+        p.obey(Ask::Within((32, 32)));
+        assert!(!p.searches, "it is large enough");
+        p.obey(Ask::Within((96, 96)));
+        assert!(p.searches);
+    });
+}
+
+#[test]
+fn time_follows_the_sound_then_the_clock() {
+    let (mut p, _ask, _) = playing("sound.wav", Some(1000));
+    let sound = |p: &Playing, played, waits| {
+        let mut q = p.queue.lock();
+        q.played = played;
+        q.samples = vec![[0.; 2]; waits].into();
+    };
+    for (played, waits, read_all, at) in [
+        (300, 5, false, 300),
+        // late, not over
+        (300, 0, false, 300),
+        (350, 5, true, 350),
+        // no more of it
+        (400, 0, true, 450),
+    ] {
+        sound(&p, played, waits);
+        p.read_all = read_all;
+        p.advance(TENTH);
+        assert_eq!(p.at.ms, at);
+    }
+    // and from there if it comes again
+    p.read_all = false;
+    sound(&p, 420, 5);
+    p.advance(TENTH);
+    assert_eq!(p.at.ms, 470);
+}
+
+#[test]
+fn a_file_is_over_when_all_was_played() {
+    let end = |rate, ms, says| {
+        let (mut p, _ask, _) = playing("sound.wav", rate);
+        p.reader.info.duration_ms = says;
+        (p.read_all, p.at.ms) = (true, ms);
+        p.show();
+        (p.at.over, p.at.playing, p.at.ms)
+    };
+    // the clock goes to the end; a device has played it all
+    assert_eq!(end(None, 1999, 2000), (false, true, 1999));
+    assert_eq!(end(None, 2000, 2000), (true, false, 2000));
+    assert_eq!(end(None, 2001, 2000), (true, false, 2000));
+    assert_eq!(end(Some(1000), 1950, 2000), (true, false, 2000));
+    // it did not say its length
+    assert_eq!(end(Some(1000), 1950, 0), (true, false, 1950));
+    // not before
+    let (mut p, _ask, _) = playing("sound.wav", None);
+    p.at.ms = 5000;
+    p.show();
+    assert_eq!((p.at.over, p.at.ms), (false, 2000));
+}
+
+#[test]
+fn the_volume_gets_to_the_sound() {
+    let (say, said) = channel();
+    let output = move |queue: sound::Queue| {
+        say.send(queue).unwrap();
+        Ok(Output::fake(48_000))
+    };
+    let p = Player::start(sample("sound.wav"), none(), output).unwrap();
+    let queue = said.recv().unwrap();
+    p.set_volume(20);
+    let since = Instant::now();
+    while queue.lock().gain != 0.2 {
+        assert!(since.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_picture_is_not_spare_when_its_time_is_searched() {
+    let mut r = open(sample("h264.mp4")).unwrap();
+    for n in 0..20 {
+        r.seek(n * 100);
+        assert_eq!(pictures(&mut r)[0].0, n * 100);
+    }
+}
+
+#[test]
+fn the_time_of_a_packet_is_not_its_turn() {
+    let mut r = open(sample("h264.mp4")).unwrap();
+    let packets = std::iter::from_fn(|| r.packet()).filter(|p| p.0);
+    let mut times: Vec<_> = packets.map(|p| p.1).collect();
+    assert_eq!(times[..2], [0, 400], "the ones between come after");
+    times.sort_unstable();
+    assert!(times.into_iter().eq((0..20).map(|n| n * 100)));
+}
+
+#[test]
+fn what_a_card_makes_waits_for_what_shows_before() {
+    let mut r = Reader::open(sample("hevc.mp4"), &gray(Some(usize::MAX))).unwrap();
+    let mut read = || r.next().unwrap().len();
+    let shown: Vec<_> = (0..6).map(|_| read()).collect();
+    assert_eq!(shown, [0, 0, 0, 0, 1, 1]);
+}
+
+#[test]
+fn any_number_of_channels_makes_two() {
+    for (from, to) in [
+        (&[][..], [0., 0.]),
+        (&[0.5], [0.5, 0.5]),
+        (&[0.5, -0.5], [0.5, -0.5]),
+        (&[0.5, -0.5, 0.25], [0.405, -0.195]),
+        (&[0.5, -0.5, 0.25, 1., 1., 1.], [0.405, -0.195]),
+        (&[1., -1., 1.], [1., -0.18]),
+        (&[1., -1., -1.], [0.18, -1.]),
+    ] {
+        let made = reader::two(from);
+        let near = (0..2).all(|i| (made[i] - to[i]).abs() < 1e-6);
+        assert!(near, "{from:?}: {made:?}");
+    }
+}
+
+#[test]
+fn a_picture_never_shows_after_a_later_one() {
+    let mut last = None;
+    let shown = [5, 5, 4, 6, 0, 7].map(|at| reader::is_next(&mut last, at));
+    assert_eq!(shown, [true, false, false, true, false, true]);
+}
+
+#[test]
+fn small_videos_have_the_colors_of_television() {
+    assert_eq!(
+        [480, 719, 720, 1080].map(|h| reader::colors(h).bt601),
+        [true, true, false, false]
+    );
 }
