@@ -116,8 +116,9 @@ pub type BlobId = [u8; 16];
 /// their own [`Tag`], and a group is told what changed in it. Version 26: cards,
 /// buttons, menus and forms of bots, and roles that they give. Version 27:
 /// relays say how they do ([`Health`]). Version 28: private relays
-/// ([`Outside`]).
-pub const PROTOCOL_VERSION: u16 = 28;
+/// ([`Outside`]). Version 29: voices and videos in two versions
+/// ([`media::Version`]).
+pub const PROTOCOL_VERSION: u16 = 29;
 /// The longest name, and note, of someone who asks to join a private relay, in
 /// characters.
 pub const MAX_ASKER_NAME: usize = 48;
