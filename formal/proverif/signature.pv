@@ -1,71 +1,117 @@
-(* The signatures of Hearth: Ed25519 and ML-DSA-44 together.
+(* The signatures of Hearth: Ed25519 and ML-DSA-44 together, and the ID that
+   they are checked against.
 
    Code: crates/crypto/src/identity.rs (Identity::sign, signed_message,
-   verify, id_of).
+   verify, id_of, tweak, id_owned), crates/crypto/src/curve.rs (moved).
 
-   The ID of someone is the hash of a public key of each algorithm (and of
-   who they belong to: devices.pv). Both sign the message, with the ID in
-   front of it, and both signatures must hold. Alice signs anything; Bob
-   checks signatures against her ID, given a public key by the attacker.
+   The ID of someone is a point of the curve of Ed25519: their Ed25519 key,
+   moved by a number that is a hash of that key, of the ML-DSA key and of who
+   the keys belong to (devices.pv). Both algorithms sign the message, with
+   the ID in front of it, and both signatures must hold. Alice signs
+   anything; Bob checks signatures against an ID, given a public key by the
+   attacker.
 
-   A quantum computer finds any Ed25519 secret key from the public one, from
-   the start. Property 1: Bob takes a message as Alice's only if she signed
-   it. The other models rely on it: their one signature is this pair.
+   A quantum computer finds the number behind any point of the curve, so any
+   Ed25519 secret key and the number behind any ID, from the start.
+     1. Bob takes a message as Alice's only if she signed it. The other
+        models rely on it: their one signature is this pair.
+     3. Bob takes a message as signed by Alice's ID only if she signed it,
+        whatever public key he is shown with it.
+     4. No two public keys have the same ID, whoever made them. The attacker
+        may try the key that the ID minus a number of its choice gives
+        (unmoved): that number would have to be the hash of that very key.
 
    Variants:
-     dsa-broken  ML-DSA is broken instead, Ed25519 holds. Property 2: what
-                 Alice signs does not count as said by another ID that has
-                 one of her keys;
-     m-ed-only   Bob does not check the ML-DSA signature;
-     m-dsa-only  nor, in turn, the Ed25519 one;
-     m-no-id     the ID is not in what they sign.
+     dsa-broken        ML-DSA is broken instead, Ed25519 holds. Property 2:
+                       what Alice signs does not count as said by another ID
+                       that has one of her keys;
+     m-ed-only         Bob does not check the ML-DSA signature;
+     m-dsa-only        nor, in turn, the Ed25519 one;
+     m-no-id           the ID is not in what they sign;
+     m-tweak-no-keys   the number that moves the Ed25519 key is a hash of
+                       that key alone: the ID says nothing of the ML-DSA key
+                       nor of the owner;
+     m-tweak-no-point  it is a hash of the ML-DSA key and of the owner, and
+                       the Ed25519 key is hashed nowhere: the attacker moves
+                       the ID back by the number of a key of its own.
+   That the number is a hash of the Ed25519 key itself, and not only of the
+   hash of both keys, is needed where that hash travels alone: devices.pv,
+   m-tweak-no-point.
    (*@ m-dsa-only: dsa-broken *)
    (*@ m-no-id: dsa-broken *) *)
+
+(* two points added, or one taken from the other, by whoever has them *)
+reduc forall x: scalar, y: scalar; plus(pk(x), pk(y)) = pk(add(x, y)).
+reduc forall x: scalar, y: scalar; minus(pk(x), pk(y)) = pk(sub(x, y)).
 
 type dsakey.
 type dsapub.
 fun dsapk(dsakey): dsapub.
 fun dsasign(dsakey, bitstring): bitstring.
 reduc forall k: dsakey, m: bitstring; dsacheck(dsapk(k), m, dsasign(k, m)) = true.
-(* hearth.pvl's sigkey is Ed25519 alone here *)
-reduc forall k: sigkey; edbreak(vk(k)) = k [private].
 reduc forall k: dsakey; dsabreak(dsapk(k)) = k [private].
 
-free edA: sigkey [private].
+free edA: scalar [private].
 free dsaA: dsakey [private].
-const ctx_keys, ctx_id, ctx_sig, nobody: bitstring.
+const ctx_keys, ctx_id, ctx_point, ctx_sig, nobody: bitstring.
 
-event Signs(bitstring, bitstring).
-event Takes(verkey, dsapub, bitstring, bitstring).
+event Signs(point, bitstring).
+event Mine(point).
+event Takes(point, dsapub, point, bitstring).
+event TwoKeys(point).
 
-letfun id_of(e: verkey, d: dsapub, owner: bitstring) = hash((ctx_id, hash((ctx_keys, e, d)), owner)).
-letfun signed(id: bitstring, m: bitstring) = (ctx_sig, id, m).  (*-m-no-id*)
+(* id_of: hash_keys, tweak, id_owned *)
+letfun keys_of(e: point, d: dsapub) = hash((ctx_keys, e, d)).
+letfun tweak(e: point, keys: bitstring, owner: bitstring) =  (*-m-tweak-no-keys*)
+  number((ctx_point, e, hash((ctx_id, keys, owner)))).       (*-m-tweak-no-keys*)
+(*+m-tweak-no-keys
+letfun tweak(e: point, keys: bitstring, owner: bitstring) = number((ctx_point, e)).
+*)
+letfun id_of(e: point, d: dsapub, owner: bitstring) =              (*-m-tweak-no-point*)
+  let keys = keys_of(e, d) in moved(e, tweak(e, keys, owner)).     (*-m-tweak-no-point*)
+(*+m-tweak-no-point
+letfun id_of(e: point, d: dsapub, owner: bitstring) =
+  moved(e, number((ctx_point, hash((ctx_id, hash((ctx_keys, d)), owner))))).
+*)
+letfun signed(id: point, m: bitstring) = (ctx_sig, id, m).  (*-m-no-id*)
 (*+m-no-id
-letfun signed(id: bitstring, m: bitstring) = (ctx_sig, m).
+letfun signed(id: point, m: bitstring) = (ctx_sig, m).
 *)
 
-query e: verkey, d: dsapub, id: bitstring, m: bitstring;
-  event(Takes(vk(edA), dsapk(dsaA), id, m)) ==> event(Signs(id, m));
-  event(Takes(vk(edA), d, id, m)) ==> event(Signs(id, m));
-  event(Takes(vk(edA), dsapk(dsaA), id, m)).
+query e: point, d: dsapub, id: point, m: bitstring;
+  event(Takes(pk(edA), dsapk(dsaA), id, m)) ==> event(Signs(id, m));
+  event(Takes(pk(edA), d, id, m)) ==> event(Signs(id, m));
+  event(Takes(pk(edA), dsapk(dsaA), id, m));
+  event(Takes(e, d, id, m)) && event(Mine(id)) ==> event(Signs(id, m));
+  event(TwoKeys(id)).
 
 let Alice =
-  let id = id_of(vk(edA), dsapk(dsaA), nobody) in
+  let id = id_of(pk(edA), dsapk(dsaA), nobody) in
+  event Mine(id);
+  out(c, id);
   ! in(c, m: bitstring);
     event Signs(id, m);
-    out(c, (sign(edA, signed(id, m)), dsasign(dsaA, signed(id, m)))).
+    out(c, (edsign(edA, signed(id, m)), dsasign(dsaA, signed(id, m)))).
 
 let Bob =
-  ! in(c, (e: verkey, d: dsapub, owner: bitstring, m: bitstring, s1: bitstring, s2: bitstring));
+  ! in(c, (e: point, d: dsapub, owner: bitstring, m: bitstring, s1: bitstring, s2: bitstring));
     let id = id_of(e, d, owner) in
-    if checksig(e, signed(id, m), s1) = true then  (*-m-dsa-only*)
+    if edcheck(e, signed(id, m), s1) = true then  (*-m-dsa-only*)
     if dsacheck(d, signed(id, m), s2) = true then  (*-m-ed-only*)
     event Takes(e, d, id, m).
 
+(* Anyone who shows two public keys with one ID *)
+let Binding =
+  ! in(c, (e1: point, d1: dsapub, o1: bitstring, e2: point, d2: dsapub, o2: bitstring));
+    if (e1, d1, o1) <> (e2, d2, o2) then
+    let id = id_of(e1, d1, o1) in
+    if id = id_of(e2, d2, o2) then
+    event TwoKeys(id).
+
 process
-  out(c, (vk(edA), dsapk(dsaA)));
-  (  Alice | Bob
-   | (! in(c, e: verkey); out(c, edbreak(e)))  (*-dsa-broken*) (*-m-dsa-only*) (*-m-no-id*)
+  out(c, (pk(edA), dsapk(dsaA)));
+  (  Alice | Bob | Binding
+   | EdQuantumComputer  (*-dsa-broken*) (*-m-dsa-only*) (*-m-no-id*)
 (*+dsa-broken
    | (! in(c, d: dsapub); out(c, dsabreak(d)))
 *)

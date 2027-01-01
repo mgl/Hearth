@@ -35,6 +35,49 @@ fun vk(sigkey): verkey.
 fun sign(sigkey, bitstring): bitstring.
 reduc forall k: sigkey, m: bitstring; checksig(vk(k), m, sign(k, m)) = true.
 
+(* ------------------------------------------------ The curve of Ed25519 *)
+(* crates/crypto/src/curve.rs: moved, times, SigningKey. Every point is x·G
+   for a number x, that one may know or not: pk(x). Whoever has a point and a
+   number can move the point by it (P + t·G), move it back, multiply it and
+   divide it, as on the curve, where every number but zero has an inverse.
+   Whoever has the numbers can do the same to them. Adding two points of
+   which one knows neither number is left to the models (plus, minus): with
+   it, ProVerif does not finish the equivalence of record-privacy.pv.
+
+   What the curve has and this does not: sums and products of numbers in
+   another order are other numbers here (add(x, y) is not add(y, x), nor is
+   mul(add(x, y), z) a sum), there is no zero, and no point of small order.
+   The attacker loses the attacks that need one of these. *)
+type point.
+type scalar.
+fun pk(scalar): point.
+fun add(scalar, scalar): scalar.
+fun sub(scalar, scalar): scalar.
+fun mul(scalar, scalar): scalar.
+fun div(scalar, scalar): scalar.
+equation forall x: scalar, y: scalar; sub(add(x, y), y) = x.
+equation forall x: scalar, y: scalar; add(sub(x, y), y) = x.
+equation forall x: scalar, y: scalar; div(mul(x, y), y) = x.
+equation forall x: scalar, y: scalar; mul(div(x, y), y) = x.
+reduc forall x: scalar, t: scalar; moved(pk(x), t) = pk(add(x, t)).
+reduc forall x: scalar, t: scalar; unmoved(pk(x), t) = pk(sub(x, t)).
+reduc forall x: scalar, h: scalar; times(pk(x), h) = pk(mul(x, h)).
+reduc forall x: scalar, h: scalar; untimes(pk(x), h) = pk(div(x, h)).
+fun point2b(point): bitstring [data, typeConverter].
+(* SHA-512 as a number below the order of the curve (curve::scalar) *)
+fun number(bitstring): scalar.
+
+(* Ed25519 alone, with a number as its secret key (RFC 8032 makes that number
+   of a seed). A signature holds for one key and one message: the public key
+   is hashed with the message, so that a signature tells nothing under a key
+   moved or multiplied. *)
+fun edsign(scalar, bitstring): bitstring.
+reduc forall x: scalar, m: bitstring; edcheck(pk(x), m, edsign(x, m)) = true.
+
+(* The quantum computer, for this curve: the number behind any point. *)
+reduc forall x: scalar; edlog(pk(x)) = x [private].
+let EdQuantumComputer = ! in(c, p: point); out(c, edlog(p)).
+
 (* -------------------------------------------------------------- ML-KEM-768 *)
 (* crates/crypto/src/prims.rs: KemSecret, encapsulate. Decapsulating a
    ciphertext made for another key gives an unrelated secret (implicit
