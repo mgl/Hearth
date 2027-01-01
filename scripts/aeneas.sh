@@ -41,7 +41,10 @@ translate proto Proto \
 translate crypto Crypto \
   --start-from crate::replay,crate::file,crate::prims::pad,crate::prims::unpad \
   --start-from crate::taken::contains,crate::taken::add,crate::taken::forget \
+  --start-from crate::devices::replace,crate::media::nonce \
+  --start-from crate::sender_key::step,crate::sender_key::aad,crate::ratchet::skip \
   --opaque crate::prims --include crate::prims::pad --include crate::prims::unpad \
+  --opaque crate::sender_key::kept \
   -- --lib
 translate client Client \
   --start-from crate::admins::rank,crate::admins::changes_of,crate::admins::count \

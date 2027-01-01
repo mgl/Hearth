@@ -83,6 +83,42 @@ def alloc.vec.Vec.pop
   ok (v.val.getLast?, .from v.val.dropLast (by
     have := v.property; simp only [List.length_dropLast]; scalar_tac))
 
+/-! ## Slices -/
+
+@[rust_fun "core::array::{core::borrow::Borrow<[@T; @N], [@T]>}::borrow"]
+def Array.Insts.CoreBorrowBorrowSlice.borrow
+  {T : Type _} {N : Std.Usize} (a : Array T N) : Result (Slice T) :=
+  ok a.to_slice
+
+@[rust_fun "core::borrow::{core::borrow::Borrow<&'0 @T, @T>}::borrow"]
+def Shared0T.Insts.CoreBorrowBorrow.borrow {T : Type _} (x : T) : Result T := ok x
+
+/-- The first `N` elements, if there are as many. -/
+@[rust_fun "core::slice::{[@T]}::first_chunk"]
+def core.slice.Slice.first_chunk
+  {T : Type _} (N : Std.Usize) (s : Slice T) : Result (Option (Array T N)) :=
+  if h : N.val ≤ s.val.length then
+    ok (some (Array.make N (s.val.take N.val) (by simp only [List.length_take]; omega)))
+  else ok none
+
+/-- One after the other. Panics when that is more than memory can hold. -/
+@[rust_fun
+  "alloc::slice::{alloc::slice::Concat<[@V], @T, alloc::vec::Vec<@T>>}::concat"]
+def Slice.Insts.AllocSliceConcatTVec.concat
+  {T : Type _} {V : Type _} (_ : core.clone.Clone T)
+  (borrow : core.borrow.Borrow V (Slice T)) (s : Slice V) :
+  Result (alloc.vec.Vec T) := do
+  let parts ← s.val.mapM borrow.borrow
+  let all := (parts.map (·.val)).flatten
+  if h : all.length ≤ Usize.max then ok (alloc.vec.Vec.from all h) else fail .panic
+
+@[rust_fun "alloc::slice::{[@T]}::concat"]
+def alloc.slice.Slice.concat
+  {T : Type _} {Item : Type _} {Clause0_Output : Type _}
+  (inst : alloc.slice.Concat (Slice T) Item Clause0_Output) (s : Slice T) :
+  Result Clause0_Output :=
+  inst.concat s
+
 /-! ## Ordered maps
 
 That two keys are the same is their equality: `BTreeMap` wants `Ord` to agree
@@ -137,6 +173,24 @@ noncomputable def alloc.collections.btree.map.BTreeMap.remove
   | none => ok (none, m)
   | some k => ok (m.elems k, m.update k none)
 
+/-! ## Of this crate -/
+
+/-- `kept` of `sender_key.rs`, which finds with `position` and a closure: the
+key of the first entry with that number, which is taken out. -/
+def sender_key.kept
+  (q : alloc.collections.vec_deque.VecDeque (Std.U32 × (Array Std.U8 32#usize))
+    alloc.alloc.Global) (n : Std.U32) :
+  Result ((Option (Array Std.U8 32#usize)) ×
+    (alloc.collections.vec_deque.VecDeque (Std.U32 × (Array Std.U8 32#usize))
+      alloc.alloc.Global)) :=
+  match q.elems.val.find? (fun e => e.1 = n) with
+  | none => ok (none, q)
+  | some e => ok (some e.2,
+      { elems := alloc.vec.Vec.from (q.elems.val.eraseP (fun e => e.1 = n)) (by
+          have := List.length_eraseP_le (p := fun e : Std.U32 × (Array Std.U8 32#usize) => e.1 = n)
+            (l := q.elems.val)
+          scalar_tac) })
+
 /-! ## Cryptography -/
 
 @[rust_fun "zeroize::{zeroize::Zeroize<@Z>}::zeroize"]
@@ -150,6 +204,37 @@ def Array.Insts.ZeroizeZeroize.zeroize
   Result (Array Z N) := do
   let l ← List.mapM_with_length inst.zeroize a.val
   ok (.from l.val (by have := l.property; have := a.property; simp_all))
+
+set_option linter.style.nameCheck false in
+@[rust_fun
+  "zeroize::__internal::{zeroize::__internal::AssertZeroize<@T>}::zeroize_or_on_drop"]
+def zeroize.__internal.AssertZeroize.Blanket.zeroize_or_on_drop
+  {T : Type _} (inst : zeroize.Zeroize T) (x : T) : Result T :=
+  inst.zeroize x
+
+/-- SHA-256 and HMAC-SHA-256: functions of their bytes, of which nothing
+else is said. -/
+opaque prims.sha256Of : List (List Std.U8) → Array Std.U8 32#usize
+
+def prims.sha256 (parts : Slice (Slice Std.U8)) : Result (Array Std.U8 32#usize) :=
+  ok (prims.sha256Of (parts.val.map (·.val)))
+
+opaque prims.hmac256Of : List Std.U8 → List Std.U8 → Array Std.U8 32#usize
+
+def prims.hmac256 (key data : Slice Std.U8) : Result (Array Std.U8 32#usize) :=
+  ok (prims.hmac256Of key.val data.val)
+
+/-- What a message key opens, or that it does not: a function of the key,
+the associated data and the bytes, of which nothing else is said. -/
+instance : Inhabited (core.result.Result (alloc.vec.Vec Std.U8) CryptoError) :=
+  ⟨.Err .Decrypt⟩
+
+opaque prims.opened : List Std.U8 → List Std.U8 → List Std.U8 →
+  core.result.Result (alloc.vec.Vec Std.U8) CryptoError
+
+def prims.open_with_message_key (key : Array Std.U8 32#usize) (aad sealed : Slice Std.U8) :
+  Result (core.result.Result (alloc.vec.Vec Std.U8) CryptoError) :=
+  ok (prims.opened key.val aad.val sealed.val)
 
 /-- Which function a key stands for is not said: proofs hold for any. -/
 opaque prims.Aead.ofKey : List Std.U8 → prims.Aead
