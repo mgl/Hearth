@@ -20,7 +20,19 @@
           ones are secret again.
      m-no-dh-step (with the leak of pcs)
           a mutant whose Alice keeps her first ratchet key: no message
-          recovers. *)
+          recovers.
+     m-root-fixed (with the leak of fs)
+          the root key stays the session key: what leaks at the end opens
+          the last chains.
+     m-no-chain-step (with the leak of fs)
+          a chain key is not replaced once it made a message key: the last
+          message is read.
+     m-one-chain
+          one chain key for every turn and both ways: a message is taken
+          again later, or by who sent it.
+   (*@ m-no-dh-step: pcs *)
+   (*@ m-root-fixed: fs *)
+   (*@ m-no-chain-step: fs *) *)
 
 free sk: key [private].
 free spkb: exponent [private].
@@ -32,23 +44,43 @@ free toBob, toAlice: channel [private].
 event Sent(bitstring, bitstring).
 event Received(bitstring, bitstring).
 
-query attacker(m1).
-query attacker(m2).
-query attacker(m3).
-query attacker(m4).
-(* each message is taken only as the one that was sent with that number *)
-query i: bitstring, m: bitstring; event(Received(i, m)) ==> event(Sent(i, m)).
+(* One declaration. The last asks that the four messages can be read to
+   the end (expected false): a model that stops somewhere proves anything. *)
+query i: bitstring, m: bitstring;
+  attacker(m1);
+  attacker(m2);
+  attacker(m3);
+  attacker(m4);
+  (* each message is taken only as the one that was sent with that number *)
+  event(Received(i, m)) ==> event(Sent(i, m));
+  event(Received(n4, m)).
 
-const info_root, one, two, ad, n1, n2, n3, n4: bitstring.
+const info_root, one, two, ad, n1, n2, n3, n4, zero, nokem: bitstring.
 
-letfun root_key(rk: key, dh: G) = hkdf(k2b(rk), g2b(dh), info_root).
-letfun chain_key(rk: key, dh: G) = hkdf2(k2b(rk), g2b(dh), info_root).
+(* kdf_rk: the next root key and a chain key; kdf_ck: the message key of a
+   chain key, and the chain key that replaces it. *)
+letfun root_key(rk: key, dh: G) = hkdf(k2b(rk), g2b(dh), info_root).  (*-m-root-fixed*)
+(*+m-root-fixed
+letfun root_key(rk: key, dh: G) = rk.
+*)
+letfun chain_key(rk: key, dh: G) = hkdf2(k2b(rk), g2b(dh), info_root).  (*-m-one-chain*)
+(*+m-one-chain
+letfun chain_key(rk: key, dh: G) = hkdf2(k2b(sk), ad, info_root).
+*)
 letfun msg_key(ck: key) = hmac(ck, one).
+letfun next_key(ck: key) = hmac(ck, two).  (*-m-no-chain-step*)
+(*+m-no-chain-step
+letfun next_key(ck: key) = ck.
+*)
 
 (* A message and its ratchet key: the key goes out with it, in the header,
    and in [pcs] the receiver takes it from the channel the attacker only
-   hears. *)
-letfun header(R: G) = (ad, R).
+   hears. Header::authenticated: the associated data of the session, the
+   ratchet key, how many messages the chain before had (pn), the place in
+   this chain (always the first here), the epoch and the half of an ML-KEM
+   exchange (ratchet-pq.pv: none here, though the third message has one in
+   the code). *)
+letfun header(R: G, pn: bitstring) = (ad, R, pn, zero, zero, nokem).
 
 let Alice =
   new ra1: exponent; new ra2: exponent;
@@ -60,14 +92,14 @@ let Alice =
   let rk1 = root_key(sk, exp(SPK, ra1)) in
   let cks1 = chain_key(sk, exp(SPK, ra1)) in
   event Sent(n1, m1);
-  out(c, (exp(g, ra1), aead(msg_key(cks1), header(exp(g, ra1)), m1)));
+  out(c, (exp(g, ra1), aead(msg_key(cks1), header(exp(g, ra1), zero), m1)));
   (*+pcs
   out(toBob, (n1, exp(g, ra1)));
-  out(c, (rk1, hmac(cks1, two), ra1));
+  out(c, (rk1, next_key(cks1), ra1));
   *)
   (*+m-no-dh-step
   out(toBob, (n1, exp(g, ra1)));
-  out(c, (rk1, hmac(cks1, two), ra1));
+  out(c, (rk1, next_key(cks1), ra1));
   *)
   (* Bob's answer: a DH ratchet step, then Alice's own *)
   in(c, (RB1: G, ct2: bitstring));
@@ -79,12 +111,12 @@ let Alice =
   *)
   let rk2 = root_key(rk1, exp(RB1, ra1)) in
   let ckr2 = chain_key(rk1, exp(RB1, ra1)) in
-  let x2 = open(msg_key(ckr2), header(RB1), ct2) in
+  let x2 = open(msg_key(ckr2), header(RB1, zero), ct2) in
   event Received(n2, x2);
   let rk3 = root_key(rk2, exp(RB1, ra2)) in
   let cks3 = chain_key(rk2, exp(RB1, ra2)) in
   event Sent(n3, m3);
-  out(c, (exp(g, ra2), aead(msg_key(cks3), header(exp(g, ra2)), m3)));
+  out(c, (exp(g, ra2), aead(msg_key(cks3), header(exp(g, ra2), one), m3)));
   (*+pcs
   out(toBob, (n3, exp(g, ra2)));
   *)
@@ -100,10 +132,16 @@ let Alice =
   *)
   let rk4 = root_key(rk3, exp(RB2, ra2)) in
   let ckr4 = chain_key(rk3, exp(RB2, ra2)) in
-  let x4 = open(msg_key(ckr4), header(RB2), ct4) in
+  let x4 = open(msg_key(ckr4), header(RB2, one), ct4) in
   event Received(n4, x4)
   (*+fs
-  ; phase 1; out(c, (rk4, hmac(ckr4, two), ra2))
+  ; phase 1; out(c, (rk4, next_key(ckr4), ra2))
+  *)
+  (*+m-root-fixed
+  ; phase 1; out(c, (rk4, next_key(ckr4), ra2))
+  *)
+  (*+m-no-chain-step
+  ; phase 1; out(c, (rk4, next_key(ckr4), ra2))
   *)
   .
 
@@ -119,12 +157,12 @@ let Bob =
   (* init_responder, then the DH ratchet step of the first message *)
   let rk1 = root_key(sk, exp(RA1, spkb)) in
   let ckr1 = chain_key(sk, exp(RA1, spkb)) in
-  let x1 = open(msg_key(ckr1), header(RA1), ct1) in
+  let x1 = open(msg_key(ckr1), header(RA1, zero), ct1) in
   event Received(n1, x1);
   let rk2 = root_key(rk1, exp(RA1, rb1)) in
   let cks2 = chain_key(rk1, exp(RA1, rb1)) in
   event Sent(n2, m2);
-  out(c, (exp(g, rb1), aead(msg_key(cks2), header(exp(g, rb1)), m2)));
+  out(c, (exp(g, rb1), aead(msg_key(cks2), header(exp(g, rb1), zero), m2)));
   (*+pcs
   out(toAlice, (n2, exp(g, rb1)));
   *)
@@ -140,12 +178,12 @@ let Bob =
   *)
   let rk3 = root_key(rk2, exp(RA2, rb1)) in
   let ckr3 = chain_key(rk2, exp(RA2, rb1)) in
-  let x3 = open(msg_key(ckr3), header(RA2), ct3) in
+  let x3 = open(msg_key(ckr3), header(RA2, one), ct3) in
   event Received(n3, x3);
   let rk4 = root_key(rk3, exp(RA2, rb2)) in
   let cks4 = chain_key(rk3, exp(RA2, rb2)) in
   event Sent(n4, m4);
-  out(c, (exp(g, rb2), aead(msg_key(cks4), header(exp(g, rb2)), m4)))
+  out(c, (exp(g, rb2), aead(msg_key(cks4), header(exp(g, rb2), one), m4)))
   (*+pcs
   ; out(toAlice, (n4, exp(g, rb2)))
   *)
@@ -153,7 +191,13 @@ let Bob =
   ; out(toAlice, (n4, exp(g, rb2)))
   *)
   (*+fs
-  ; phase 1; out(c, (rk4, hmac(cks4, two), rb2))
+  ; phase 1; out(c, (rk4, next_key(cks4), next_key(ckr3), rb2))
+  *)
+  (*+m-root-fixed
+  ; phase 1; out(c, (rk4, next_key(cks4), next_key(ckr3), rb2))
+  *)
+  (*+m-no-chain-step
+  ; phase 1; out(c, (rk4, next_key(cks4), next_key(ckr3), rb2))
   *)
   .
 
