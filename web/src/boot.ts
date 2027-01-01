@@ -1,7 +1,7 @@
 // Starts the app (a file of its own, not inline: the page's
 // Content-Security-Policy allows scripts from this origin only).
 import init from './pkg/hearth_app.js';
-import { missing, tell } from './unsupported.js';
+import { advise, missing, tell } from './unsupported.js';
 
 // notifications on a phone, and the page without a network
 navigator.serviceWorker?.register('sw.js', { type: 'module' }).catch(console.warn);
@@ -35,6 +35,7 @@ if (window.top !== window) {
   tell(boot);
 } else {
   try {
+    await advise(boot);
     await init();
     // once the interface is up, not competing with its download; the voice
     // module (4 MB) is then in the HTTP cache too, for the first call

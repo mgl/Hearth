@@ -151,11 +151,9 @@ fn ended(s: Source, run: u32, why: JsValue) {
     to_client(&msg("ended", &fields), &Array::new());
 }
 
-/// The picture as the interface draws it: BGRA, mirrored if asked.
-async fn to_page(of: (Option<&str>, Source), p: Picture, mirrored: bool) -> Result<(), JsValue> {
-    let shown = p.visible_rect();
-    let (width, height) = (number(&shown, "width"), number(&shown, "height"));
-    let mut data = Uint8Array::new_with_length(width * height * 4);
+/// The pixels of the picture, in BGRA.
+async fn copy(p: &Picture, (width, height): (u32, u32)) -> Result<Uint8Array, JsValue> {
+    let data = Uint8Array::new_with_length(width * height * 4);
     let layout = obj(&[("offset", 0.into()), ("stride", (width * 4).into())]);
     let how = obj(&[
         ("format", "BGRA".into()),
@@ -163,6 +161,29 @@ async fn to_page(of: (Option<&str>, Source), p: Picture, mirrored: bool) -> Resu
         ("layout", Array::of1(&layout).into()),
     ]);
     JsFuture::from(p.copy_to(&data, &how)?).await?;
+    Ok(data)
+}
+
+/// The same, through a canvas.
+fn draw(p: &Picture, (width, height): (u32, u32)) -> Result<Uint8Array, JsValue> {
+    let context = canvas_2d(&OffscreenCanvas::new(width, height)?)?;
+    context.draw(p, 0, 0, width, height)?;
+    let mut pixels = context.pixels(0, 0, width, height)?.data().0;
+    for p in pixels.as_chunks_mut::<4>().0 {
+        p.swap(0, 2);
+    }
+    Ok(Uint8Array::from(&pixels[..]))
+}
+
+/// The picture as the interface draws it: BGRA, mirrored if asked.
+async fn to_page(of: (Option<&str>, Source), p: Picture, mirrored: bool) -> Result<(), JsValue> {
+    let shown = p.visible_rect();
+    let (width, height) = (number(&shown, "width"), number(&shown, "height"));
+    let mut data = match copy(&p, (width, height)).await {
+        Ok(data) => data,
+        // Safari only copies a picture in the format that it has
+        Err(_) => draw(&p, (width, height))?,
+    };
     drop(p);
     if mirrored {
         let mut pixels = data.to_vec();

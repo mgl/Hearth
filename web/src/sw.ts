@@ -76,7 +76,9 @@ self.addEventListener('notificationclick', (e) => {
 self.addEventListener('push', (e) => {
   const show = async () => {
     const pages = await worker.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (pages.some((page) => page.visibilityState === 'visible')) return;
+    // (Safari no longer wakes a page that was woken without showing anything)
+    const mayBeSilent = 'userAgentData' in navigator;
+    if (mayBeSilent && pages.some((page) => page.visibilityState === 'visible')) return;
     const says = new URL(self.location.href).searchParams.get('says') ?? '';
     const options = { body: says, tag: 'wake', renotify: true, icon: 'icon-192.png' };
     await worker.registration.showNotification('Hearth', options);

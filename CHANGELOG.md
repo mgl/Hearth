@@ -93,7 +93,8 @@ The first release. Hearth has:
   Spanish. A light and a dark theme, sounds for calls and messages, a title
   bar in the app's colors, and one pane at a time in a narrow window.
   The page also fits a phone: its keyboard, its long press and its back button.
-  It can be installed like an app, and opens without a network.
+  It can be installed like an app, and opens without a network. It also runs in
+  Safari 26.4, and on the home screen of an iPhone.
   An Android prototype, in the same languages and to build from source, reads
   and writes messages, with their formatting, makes voice calls, and notifies of
   messages and calls.

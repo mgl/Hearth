@@ -3,7 +3,8 @@ title: Host the browser client
 description: "Serve Hearth to browsers: hosting, URL parameters and certificates."
 ---
 
-The browser client runs in recent Chromium browsers. It needs HTTPS, since
+The browser client runs in recent Chromium browsers, and in Safari from
+version 26.4. It needs HTTPS, since
 browsers only allow the microphone in a secure context.
 
 ## Hosted for you
@@ -40,6 +41,12 @@ the notification only says that something came, for muted conversations too
 
 A phone cannot share its screen from a browser. A long press does what a right
 click does on a computer.
+
+On an iPhone or iPad, it needs iOS 26.4. Add it to the home screen before
+anything else, as the page proposes: what is on the home screen has a profile of
+its own, apart from that of Safari, and only there can Hearth notify you. Expect a call to
+stop when you leave the app. Hearth was tried in
+Safari's engine on a computer, not yet on a real iPhone.
 
 ## Hosting
 

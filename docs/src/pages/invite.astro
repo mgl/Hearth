@@ -57,6 +57,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 			};
 			const { base } = document.querySelector('main')!.dataset;
 			const agent = (navigator as { userAgentData?: { mobile: boolean } }).userAgentData;
+			// as in web/src/unsupported.ts
+			const runs = 'WebTransport' in window && (!!agent || navigator.vendor.startsWith('Apple'));
 			// an iPad says that it is a Mac
 			const phone =
 				agent?.mobile ?? (/Android|iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
@@ -85,20 +87,20 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 					return say('told', t.broken);
 				}
 				if (relay) say('relay', t.relay.replace('{relay}', () => relay));
-				// on a phone, only the browser version, in Chromium
-				if (phone && !agent) say('told', t.phone);
-				get('ways').hidden = phone && !agent;
+				// on a phone, only the browser version
+				if (phone && !runs) say('told', t.phone);
+				get('ways').hidden = phone && !runs;
 				for (const id of ['open', 'install']) get(id).parentElement!.hidden = phone;
 				say('open', t.open);
 				say('openHelp', t.openHelp);
 				say('browser', t.browser);
-				say('browserHelp', agent ? t.browserHelp : t.browserNot);
+				say('browserHelp', runs ? t.browserHelp : t.browserNot);
 				say('install', t.install);
 				say('installHelp', t.installHelp);
 				say('copy', t.copy);
 				const app = `hearth://${invite.said}`;
 				get<HTMLAnchorElement>('open').href = app;
-				if (agent) get<HTMLAnchorElement>('browser').href = `${base}/app/#${invite.said}`;
+				if (runs) get<HTMLAnchorElement>('browser').href = `${base}/app/#${invite.said}`;
 				else get('browser').removeAttribute('href');
 				// Chromium asks before it opens an app, and does nothing without
 				// one. Other browsers show an error in place of the page.

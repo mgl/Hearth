@@ -3,7 +3,8 @@ title: Browser client
 description: How Hearth runs in Chromium, and how it differs from the desktop app.
 ---
 
-Hearth runs in recent Chromium browsers (Chrome, Edge, Brave), from the same Rust
+Hearth runs in recent Chromium browsers (Chrome, Edge, Brave) and in Safari
+26.4, from the same Rust
 code as the desktop app, compiled to WebAssembly. GPUI draws through WebGPU, or
 WebGL2 without it.
 
@@ -27,7 +28,7 @@ To check them alone, after a first build: `pnpm exec tsc -p web/src --noEmit`.
 
 ## Voice
 
-Voice is supported in Chromium only. The browser runs the same `hearth-voice`
+The browser runs the same `hearth-voice`
 crate as the desktop: libopus 1.6 compiled to wasm with SIMD, with DRED, LBRR
 and OSCE (LACE and NoLACE).
 
@@ -86,7 +87,9 @@ See [Video](../video/) for the rest.
 
 ## Known limits
 
-- Only recent Chromium browsers are supported.
+- Only recent Chromium browsers and Safari 26.4 are supported. Safari does not
+  convert the pictures of a video: they go through a canvas, which costs more.
+- The tests in the CI only run Chromium.
 - Without a passphrase, anyone with access to the browser profile can open the
   Hearth profile it stores.
 - When UDP is blocked, the browser needs a relay with a CA certificate.

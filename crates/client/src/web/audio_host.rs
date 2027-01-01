@@ -43,7 +43,7 @@ impl Drop for Live {
         }
         stop_tracks(self.stream.as_ref());
         if let Some(w) = web_sys::window() {
-            for ev in ["pointerdown", "keydown"] {
+            for ev in ["pointerdown", "pointerup", "keydown"] {
                 let _ =
                     w.remove_event_listener_with_callback(ev, self.resume.as_ref().unchecked_ref());
             }
@@ -268,7 +268,7 @@ pub(super) async fn start(
         }
     };
     // Allowed once the user has interacted with the page; otherwise resume on
-    // the next click or key press.
+    // the next click or key press (on a touch screen, when the finger leaves).
     let _ = ctx.resume();
     let resume = {
         let ctx = ctx.clone();
@@ -276,7 +276,7 @@ pub(super) async fn start(
             let _ = ctx.resume();
         })
     };
-    for ev in ["pointerdown", "keydown"] {
+    for ev in ["pointerdown", "pointerup", "keydown"] {
         let _ = window.add_event_listener_with_callback(ev, resume.as_ref().unchecked_ref());
     }
     // from here on, dropping `live` releases everything

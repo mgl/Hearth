@@ -60,6 +60,16 @@ mod imp {
         ServiceWorkerRegistration,
     };
 
+    /// What the user lets this page show. An iPhone has no notifications at all
+    /// outside of its home screen.
+    fn permission() -> NotificationPermission {
+        let has = js_sys::Reflect::has(&js_sys::global(), &"Notification".into());
+        match has {
+            Ok(true) => Notification::permission(),
+            _ => NotificationPermission::Denied,
+        }
+    }
+
     type Shown = (Notification, Closure<dyn FnMut()>);
 
     thread_local! {
@@ -106,7 +116,7 @@ mod imp {
     }
 
     pub fn show(n: SystemNotification, _: &App) {
-        if Notification::permission() != NotificationPermission::Granted {
+        if permission() != NotificationPermission::Granted {
             return;
         }
         let opts = NotificationOptions::new();
@@ -189,7 +199,7 @@ mod imp {
     /// Ask to show notifications, unless the user already answered: call it
     /// when they do something, which browsers require.
     pub fn ask() {
-        if Notification::permission() == NotificationPermission::Default {
+        if permission() == NotificationPermission::Default {
             let _ = Notification::request_permission();
         }
     }
