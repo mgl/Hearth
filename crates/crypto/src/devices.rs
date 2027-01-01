@@ -266,12 +266,18 @@ impl Devices {
     /// Take `newer` in place of this list, only if it is a later one of the
     /// same identity. Whether it was.
     pub fn update(&mut self, newer: Self) -> bool {
-        let later = newer.root == self.root && newer.version > self.version;
-        if later {
-            *self = newer;
-        }
-        later
+        replace(self, newer)
     }
+}
+
+/// [`Devices::update`]. Proved in Lean, from this code: see
+/// `formal/README.md`.
+fn replace(list: &mut Devices, newer: Devices) -> bool {
+    let later = newer.root == list.root && newer.version > list.version;
+    if later {
+        *list = newer;
+    }
+    later
 }
 
 /// Where the relay keeps the list of `root`: where it keeps what the key
