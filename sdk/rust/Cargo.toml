@@ -1,11 +1,15 @@
 [package]
 name = "hearth-bot-sdk"
 version.workspace = true
-publish = false
 edition.workspace = true
 license.workspace = true
 description = "Write bots for Hearth."
 readme = "README.md"
+repository = "https://github.com/mgl/Hearth"
+homepage = "https://mgl.github.io/Hearth/bots/create/"
+keywords = ["bot", "chat", "hearth"]
+categories = ["api-bindings"]
+exclude = ["assistant.md", "template", "tests"]
 
 [dependencies]
 serde.workspace = true

@@ -130,7 +130,9 @@ jobs:
         run: |
           python3 -m venv target/kits
           target/kits/bin/pip install -q -r sdk/python/requirements-test.txt
-          PATH=$PWD/target/kits/bin:$PATH scripts/ci-run.sh scripts/kits.sh
+          export PATH=$PWD/target/kits/bin:$PATH
+          scripts/ci-run.sh scripts/kits.sh
+          scripts/ci-run.sh scripts/package-kits.sh target/kit-packages
       # the release's packages, installed then removed as a user would
       - name: Packages
         if: runner.os != 'Linux'

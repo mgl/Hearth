@@ -163,7 +163,8 @@ request and before a release.
 ## Releases
 
 1. Set the new version in `Cargo.toml` (`workspace.package.version`) and in
-   `deploy/helm/hearth/Chart.yaml` (both `version` and `appVersion`).
+   `deploy/helm/hearth/Chart.yaml` (both `version` and `appVersion`), and in
+   `sdk/python/pyproject.toml` and `sdk/typescript/package.json`.
 2. Run `cargo check` to update `Cargo.lock`.
 3. In `CHANGELOG.md`, move what is under **Unreleased** to a new section,
    `## [0.2.0] - 2027-01-31`, and update the links at the end of the file:
@@ -188,7 +189,7 @@ request and before a release.
    ```
 
 The [release workflow](.github/workflows/release.yml) first checks that the
-tag matches both versions, that the changelog has a section for it, that the
+tag matches all these versions, that the changelog has a section for it, that the
 number follows from the changes and that the update key is there. It runs the
 full CI, then publishes, all of it compiled without the build caches of earlier
 runs:
@@ -197,7 +198,8 @@ runs:
 - the relay binaries and the browser client archive;
 - the multi-architecture `hearth-relay` and `hearth-web` images on GHCR;
 - the Helm chart as an OCI artifact;
-- a GitHub release with the changelog section, `SHA256SUMS` and its signature.
+- a GitHub release with the changelog section, `SHA256SUMS` and its signature;
+- the [kits for bots](#the-kits-for-bots), once they are turned on.
 
 A tag with a suffix such as `v0.2.0-rc.1` is published as a pre-release and
 does not move the `latest` image tag.
@@ -210,6 +212,52 @@ After the first release only, make the three packages public (`hearth-relay`,
 [list of packages](https://github.com/mgl?tab=packages), open each one, then
 *Package settings*, *Change visibility*. Then remove the *No release yet*
 notes from the README and the documentation.
+
+### The kits for bots
+
+The kits are packages on PyPI (`hearth-bot`), npm (`hearth-bot`) and crates.io
+(`hearth-bot-sdk`), and a Go module. They are **not published yet**: a name taken
+there is hard to give back, so the final name of the project comes first. Each
+name is in one place, `sdk/python/pyproject.toml`, `sdk/typescript/package.json`
+or `sdk/rust/Cargo.toml`, but that of the crate is also in the release workflow
+and in `scripts/`. What programs import (`hearth_bot`, `hearth_bot_sdk`,
+`hearthbot`, and the path of the Go module) is in the code and the documentation:
+change it at the same time.
+
+`scripts/package-kits.sh dist` makes the packages and tries them. It needs the
+programs of `scripts/kits.sh`. A dry run of the release has them in its artifact
+`kits`.
+
+To turn them on, once:
+
+1. In the settings of the repository, create the environment `packages`, for the
+   tags `v*` alone.
+2. **PyPI**: in *Your projects*, *Publishing*, add a pending publisher: project
+   `hearth-bot`, owner `mgl`, repository `Hearth`, workflow `release.yml`,
+   environment `packages`. It does not reserve the name.
+3. **npm** only trusts a workflow for a package that exists. Set the versions to
+   `0.1.0-rc.1` in your copy, without committing it, as a version cannot be
+   published twice. Make the packages, publish this one by hand, then trust the
+   workflow:
+
+   ```bash
+   npm login
+   npm publish ./dist/npm/*.tgz --access public --tag next
+   npm trust github hearth-bot --file release.yml --repo mgl/Hearth --env packages --allow-publish
+   ```
+
+4. **crates.io** too. Publish this version by hand with a token that you then revoke, and add
+   the workflow in *Settings*, *Trusted Publishing* of the crate, with the same
+   values:
+
+   ```bash
+   cargo login
+   cargo publish --allow-dirty -p hearth-bot-sdk
+   ```
+
+5. **Go** needs nothing: the workflow adds the tag `sdk/go/v0.2.0`.
+6. Set the variable `PUBLISH_KITS` of the repository to `true`. The next release
+   publishes them all.
 
 ### The update key
 

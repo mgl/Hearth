@@ -19,6 +19,8 @@ from pathlib import Path
 
 KINDS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
 CHART = "deploy/helm/hearth/Chart.yaml"
+# the packages of the kits for bots: that of Rust takes the version of Cargo.toml
+KITS = ["sdk/python/pyproject.toml", "sdk/typescript/package.json"]
 PROTOCOL = "crates/proto/src/lib.rs"
 
 NUMBER = r"(?:0|[1-9]\d*)"
@@ -135,8 +137,10 @@ def check_steps(released: list[Section]) -> list[str]:
     return errors
 
 
-def check_versions(released: list[Section], cargo: str, chart: str) -> list[str]:
-    """Cargo.toml, the Helm chart and the changelog name the same version."""
+def check_versions(
+    released: list[Section], cargo: str, chart: str, kits: dict[str, str]
+) -> list[str]:
+    """Cargo.toml, the Helm chart, the kits and the changelog name the same version."""
     version = re.search(r'^version = "(.*)"', cargo, re.MULTILINE)[1]
     errors = []
     if not SEMVER.fullmatch(version):
@@ -145,6 +149,10 @@ def check_versions(released: list[Section], cargo: str, chart: str) -> list[str]
         found = re.search(rf'^{key}: "?([^"\s]+)', chart, re.MULTILINE)[1]
         if found != version:
             errors.append(f"{CHART}: {key} is {found}, Cargo.toml has {version}")
+    for path, text in kits.items():
+        found = re.search(r'^(?:version = |  "version": )"(.*)"', text, re.MULTILINE)[1]
+        if found != version:
+            errors.append(f"{path} has {found}, Cargo.toml has {version}")
     if released and released[0].version != version:
         errors.append(f"Cargo.toml has {version}, the changelog's last is {released[0].version}")
     return errors
@@ -186,7 +194,9 @@ def main(args: list[str]) -> int:
 
     sections, errors = parse(read("CHANGELOG.md"))
     released = [s for s in sections if s.version != "Unreleased"]
-    errors += check_steps(released) + check_versions(released, read("Cargo.toml"), read(CHART))
+    kits = {path: read(path) for path in KITS}
+    errors += check_steps(released)
+    errors += check_versions(released, read("Cargo.toml"), read(CHART), kits)
 
     match args:
         case []:

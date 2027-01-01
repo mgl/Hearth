@@ -101,10 +101,14 @@ class Steps(unittest.TestCase):
 
 
 class Versions(unittest.TestCase):
-    def check(self, cargo: str, chart: str, app: str, *released: str) -> int:
+    def check(self, cargo: str, chart: str, app: str, *released: str, kit: str = "") -> int:
         sections = parse(changelog(*((v, ADDED) for v in released)))[0][1:]
         chart = f'version: {chart}\nappVersion: "{app}"\n'
-        return len(check_versions(sections, f'[package]\nversion = "{cargo}"\n', chart))
+        kits = {
+            "python": f'[project]\nversion = "{kit or cargo}"\n',
+            "typescript": f'{{\n  "version": "{kit or cargo}",\n}}\n',
+        }
+        return len(check_versions(sections, f'[package]\nversion = "{cargo}"\n', chart, kits))
 
     def test_are_the_same_everywhere(self):
         self.assertEqual(self.check("0.1.0", "0.1.0", "0.1.0"), 0)
@@ -113,6 +117,7 @@ class Versions(unittest.TestCase):
         self.assertEqual(self.check("0.2.0", "0.2.0", "0.1.0"), 1)
         self.assertEqual(self.check("0.2.0", "0.2.0", "0.2.0", "0.1.0"), 1)
         self.assertEqual(self.check("0.2", "0.2", "0.2"), 1)
+        self.assertEqual(self.check("0.2.0", "0.2.0", "0.2.0", kit="0.1.0"), 2)
 
 
 class PullRequests(unittest.TestCase):

@@ -1,10 +1,24 @@
 # Bots for Hearth, in Python
 
-`hearth_bot` has no dependency, and comes with its types. `hearth-bot new my-bot --lang python` copies this kit in a new bot, with
-`template/`.
+No dependency, and typed. Python 3.10 or later.
+
+```python
+from hearth_bot import Bot, Message
+
+bot = Bot()
+
+
+@bot.command()
+async def hello(message: Message, word: str = "Hello") -> None:
+    """Say hello"""
+    await message.reply(f"{word} {message.author.name}!")
+
+
+bot.run()
+```
+
+`hearth-bot` starts the program and connects it to Hearth: `hearth-bot new my-bot
+--lang python` makes a folder that is ready to run, with this kit in it.
 
 - [Create a bot](https://mgl.github.io/Hearth/bots/create/)
 - [What a bot can do](https://mgl.github.io/Hearth/bots/features/)
-
-`../protocol/` has the lines that every kit must understand and write. Test all
-the kits with `scripts/kits.sh`, or this one with `scripts/kits.sh python`.
