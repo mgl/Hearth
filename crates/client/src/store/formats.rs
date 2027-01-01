@@ -27,7 +27,7 @@ use std::collections::VecDeque;
 
 /// The version of the format written, to raise with every change of what
 /// [`State`] or its pages hold.
-pub const VERSION: u8 = 14;
+pub const VERSION: u8 = 16;
 
 /// A state as one version saved it.
 pub trait Format: DeserializeOwned + Into<State> {

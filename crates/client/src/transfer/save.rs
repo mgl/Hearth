@@ -3,14 +3,16 @@
 
 use super::source::Source;
 use super::{Backoff, Net, PART, Progress, disk, download, hex};
+use crate::antivirus::{Answer, Scan, Scanner};
 use crate::api::MsgId;
 use crate::content::FileRef;
-use crate::rt;
+use crate::rt::{self, Instant};
 use crate::text::{Text, text};
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Where the file of message `id` is until it is whole.
 pub fn partial(to: &Path, id: &MsgId) -> PathBuf {
@@ -72,10 +74,23 @@ pub async fn save(
     origin: Origin,
     to: PathBuf,
     id: MsgId,
+    scanner: Option<Scanner>,
     progress: &mut Progress,
-) -> Result<(), Text> {
+) -> Result<Option<Scan>, Text> {
     let part = partial(&to, &id);
     let filled = fill(net, cache, origin, part.clone(), progress).await;
+    let scan = match scanner.filter(|_| filled.is_ok()) {
+        Some(scanner) => {
+            progress.scans();
+            Some(look(scanner, part.clone(), to.clone()).await)
+        }
+        None => None,
+    };
+    if matches!(scan, Some(Scan::Virus(_))) {
+        // or the antivirus took it away
+        let _ = rt::blocking(move || std::fs::remove_file(part)).await;
+        return Ok(scan);
+    }
     let done = rt::blocking(move || {
         filled?;
         #[cfg(windows)]
@@ -84,7 +99,25 @@ pub async fn save(
             .inspect_err(|_| drop(std::fs::remove_file(&part)))
             .map_err(|e| text!("The file cannot be saved: %{error}.", error = e))
     });
-    done.await
+    done.await.map(|()| scan)
+}
+
+/// For how long the user sees at least that a file is looked at: less would
+/// only blink.
+const LOOK: Duration = Duration::from_millis(700);
+
+/// What the antivirus says of the file at `part`, which will be `to`.
+async fn look(scanner: Scanner, part: PathBuf, to: PathBuf) -> Scan {
+    let start = Instant::now();
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.into_owned();
+    let answer = rt::blocking(move || scanner(&part, &name)).await;
+    rt::sleep(LOOK.saturating_sub(start.elapsed())).await;
+    match answer {
+        Answer::Clean => Scan::Clean,
+        Answer::Missed(why) => Scan::Missed(why),
+        Answer::Virus => Scan::Virus(to),
+    }
 }
 
 /// Say that a file comes from the internet, as browsers do: Windows then warns

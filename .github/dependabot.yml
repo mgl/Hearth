@@ -56,13 +56,25 @@ updates:
         update-types: [minor, patch]
 
   # TypeScript, for the browser build, Playwright, for its tests and
-  # benchmarks, and the documentation site (pnpm-lock.yaml: the npm ecosystem covers pnpm)
+  # benchmarks, the documentation site and the kits for bots (pnpm-lock.yaml:
+  # the npm ecosystem covers pnpm)
   - package-ecosystem: npm
-    directories: [/, /docs]
+    directories: [/, /docs, /sdk/typescript, /sdk/discord]
     schedule:
       interval: weekly
     cooldown:
       default-days: 3
+
+  # what the Python kit for bots is checked with, and discord.py
+  - package-ecosystem: pip
+    directories: [/sdk/python, /sdk/discord]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      python:
+        update-types: [minor, patch]
 
   # hooks of .pre-commit-config.yaml (run by prek), pinned by commit SHA;
   # Dependabot updates the SHA and the `# frozen:` version comment

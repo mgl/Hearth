@@ -1,0 +1,29 @@
+{
+  "name": "hearth-bot",
+  "version": "0.1.0",
+  "description": "Write bots for Hearth.",
+  "license": "Apache-2.0",
+  "keywords": ["bot", "chat", "hearth", "end-to-end-encryption"],
+  "homepage": "https://mgl.github.io/Hearth/bots/create/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mgl/Hearth.git",
+    "directory": "sdk/typescript"
+  },
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "exports": {
+    ".": "./dist/index.js",
+    "./testing": "./dist/testing.js"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.0"
+  }
+}

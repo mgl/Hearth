@@ -62,6 +62,17 @@ export default defineConfig({
 					],
 				},
 				{
+					label: 'Bots',
+					items: [
+						'bots/create',
+						'bots/assistant',
+						'bots/features',
+						'bots/discord',
+						'bots/run',
+						'bots/protocol',
+					],
+				},
+				{
 					label: 'Run a relay',
 					items: [
 						'relay/deploy',

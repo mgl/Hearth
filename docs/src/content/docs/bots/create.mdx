@@ -1,0 +1,200 @@
+---
+title: Create a bot
+description: A bot that works in five minutes, in Python, TypeScript, Go or Rust.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+`hearth-bot` connects the bot to Hearth, encrypts and keeps its identity. What
+the bot says is up to a program of yours, that `hearth-bot` starts.
+
+`hearth-bot` is in the archive of the same name on the
+[releases page](https://github.com/mgl/hearth/releases). Until the first release,
+build it with `cargo build --release -p hearth-bot`.
+
+## 1. Make it
+
+Copy your own link in the app (**Copy my link**), then:
+
+<Tabs syncKey="lang">
+<TabItem label="Python">
+
+```bash
+hearth-bot new dice --lang python --owner "hearth://add/…"
+cd dice
+python3 -m unittest   # it has a test already
+```
+
+Needs Python 3.10, and nothing else.
+
+</TabItem>
+<TabItem label="TypeScript">
+
+```bash
+hearth-bot new dice --lang typescript --owner "hearth://add/…"
+cd dice
+node --test           # it has a test already
+```
+
+Needs Node.js 22.18, which runs TypeScript as it is, and nothing else.
+
+</TabItem>
+<TabItem label="Go">
+
+```bash
+hearth-bot new dice --lang go --owner "hearth://add/…"
+cd dice
+go test               # it has a test already
+```
+
+Needs Go 1.24, and nothing else.
+
+</TabItem>
+<TabItem label="Rust">
+
+```bash
+hearth-bot new dice --lang rust --owner "hearth://add/…"
+cd dice
+cargo test            # it has a test already
+```
+
+Needs a recent [Rust](https://rustup.rs).
+
+</TabItem>
+</Tabs>
+
+The folder holds the bot, its settings in `bot.toml`, and the kit it is written
+with: there is nothing to install.
+
+## 2. Start it
+
+```bash
+hearth-bot
+```
+
+It prints the link of the bot. Add it to your contacts, write `/roll 2d6` to it,
+then add it to a group.
+
+## 3. Change it
+
+This is all of a bot that greets, and says hello again at the press of a button:
+
+<Tabs syncKey="lang">
+<TabItem label="Python">
+
+```python
+from typing import Annotated
+from hearth_bot import Bot, Button, Message, Press
+
+bot = Bot()
+
+@bot.command()
+async def hello(message: Message, word: Annotated[str, "Another word"] = "Hello") -> None:
+    """Say hello"""
+    await message.reply(
+        f"{word} {message.author.name}!",
+        rows=[[Button("Again", f"again:{word}")]],
+    )
+
+@bot.button("again")
+async def again(press: Press) -> None:
+    await press.aside(f"{press.data} {press.author.name}!")
+
+bot.run()
+```
+
+</TabItem>
+<TabItem label="TypeScript">
+
+```ts
+import { Bot, text } from "#hearth-bot";
+
+const bot = new Bot();
+
+const hello = { about: "Say hello", options: { word: text("Another word").optional() } };
+bot.command("hello", hello, (message, { word = "Hello" }) =>
+  message.reply({
+    text: `${word} ${message.author.name}!`,
+    rows: [[{ label: "Again", name: `again:${word}` }]],
+  }),
+);
+
+bot.button("again", (press) => press.aside(`${press.data} ${press.author.name}!`));
+
+await bot.run();
+```
+
+</TabItem>
+<TabItem label="Go">
+
+```go
+package main
+
+import (
+	"log"
+
+	hearthbot "github.com/mgl/hearth/sdk/go"
+)
+
+type hello struct {
+	Word *string `about:"Another word"`
+}
+
+func main() {
+	bot := hearthbot.New()
+	hearthbot.Command(bot, "hello", "Say hello", func(m *hearthbot.Message, o hello) error {
+		word := "Hello"
+		if o.Word != nil {
+			word = *o.Word
+		}
+		_, err := m.Reply(word+" "+m.Author.Name+"!",
+			hearthbot.Row{{Label: "Again", Name: "again:" + word}})
+		return err
+	})
+	bot.Button("again", func(p *hearthbot.Press) error {
+		return p.Aside(p.Data + " " + p.Author.Name + "!")
+	})
+	if err := bot.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+</TabItem>
+<TabItem label="Rust">
+
+```rust
+use hearth_bot_sdk::{Bot, Button, Command, Content, Message, Result};
+
+#[derive(serde::Deserialize)]
+struct Hello {
+    word: Option<String>,
+}
+
+#[tokio::main]
+async fn main() -> Result {
+    let mut bot = Bot::new();
+    let hello = Command::new("hello", "Say hello").text("word", "Another word").optional();
+    bot.command(hello, |m: Message, o: Hello| async move {
+        let word = o.word.unwrap_or("Hello".into());
+        let text = format!("{word} {}!", m.author.name);
+        let again = Button::new("Again", format!("again:{word}"));
+        m.reply(Content::new(text).buttons([again])).await?;
+        Ok(())
+    });
+    bot.button("again", |p| async move {
+        p.aside(format!("{} {}!", p.data, p.author.name)).await?;
+        Ok(())
+    });
+    bot.run().await
+}
+```
+
+</TabItem>
+</Tabs>
+
+Next: [have an AI write it](../assistant/), [all that a bot can
+do](../features/), or [keep it running](../run/).
+
+Another language? The program only reads and writes
+[lines of JSON](../protocol/).

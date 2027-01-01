@@ -86,6 +86,7 @@ impl Engine {
             body: String::new(),
             attachment: None,
             reply: None,
+            parts: None,
             edited: false,
             reactions: Vec::new(),
             pin: None,

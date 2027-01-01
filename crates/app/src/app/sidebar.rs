@@ -5,15 +5,22 @@ use super::*;
 use gpui::{KeyDownEvent, ScrollStrategy};
 use gpui_component::menu::ContextMenuExt;
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
+use std::cell::Cell;
 use std::rc::Rc;
 
 pub(super) const SIDEBAR_W: f32 = 288.;
 /// Height of a row with a face, for one line of text or two.
-const FACE_ROW: f32 = 44.;
+const FACE_ROW: f32 = 48.;
+const TITLE_ROW: f32 = 52.;
+const MORE_ROW: f32 = 36.;
 /// Requests and contacts shown until all are asked for: what comes after them
 /// stays within reach, however many they are.
 const FEW_REQUESTS: usize = 3;
-const FEW_PEOPLE: usize = 12;
+const FEW_PEOPLE: std::ops::RangeInclusive<usize> = 3..=12;
+/// What the sidebar always has above and below the list.
+const AROUND: f32 = 180.;
+/// The title of the groups, kept in sight below the list.
+const BELOW: f32 = 44.;
 /// With more groups than that, they start folded.
 const OPEN_GROUPS: usize = 8;
 
@@ -61,10 +68,11 @@ pub(super) enum Row {
 impl Row {
     fn height(&self) -> f32 {
         match self {
-            Self::Title { .. } => 48.,
+            Self::Title { .. } => TITLE_ROW,
             Self::Request(_) | Self::Person(_) => FACE_ROW,
-            Self::Group(_) => 36.,
-            Self::More { .. } | Self::Nothing(_) | Self::Channel(..) | Self::Voice(..) => 34.,
+            Self::Group(_) => 40.,
+            Self::More { .. } => MORE_ROW,
+            Self::Nothing(_) | Self::Channel(..) | Self::Voice(..) => 34.,
             Self::InVoice(..) => 30.,
             Self::Named(..) => 38.,
             Self::Found(_) => 54.,
@@ -79,7 +87,11 @@ pub(super) struct Nav {
     scroll: VirtualListScrollHandle,
     whole: HashSet<Section>,
     /// The open conversation is to be scrolled to.
-    reveal: std::cell::Cell<bool>,
+    reveal: Cell<bool>,
+    /// The height of the window.
+    window: Cell<Pixels>,
+    /// The title of the groups was drawn below the list.
+    below: Cell<bool>,
 }
 
 impl Default for Nav {
@@ -88,6 +100,8 @@ impl Default for Nav {
             scroll: VirtualListScrollHandle::new(),
             whole: HashSet::new(),
             reveal: false.into(),
+            window: px(0.).into(),
+            below: false.into(),
         }
     }
 }
@@ -95,6 +109,11 @@ impl Default for Nav {
 impl Nav {
     pub(super) fn reveal(&self) {
         self.reveal.set(true);
+    }
+
+    /// Learn how much the window can show.
+    pub(super) fn fit(&self, window: &Window) {
+        self.window.set(window.viewport_size().height);
     }
 
     pub(super) fn to_top(&self) {
@@ -111,6 +130,14 @@ fn few<T: Copy + PartialEq>(all: &[T], count: usize, open: Option<T>) -> (Vec<T>
     let (first, rest) = all.split_at(count);
     let (kept, left): (Vec<T>, Vec<T>) = rest.iter().partition(|c| Some(**c) == open);
     ([first, &kept].concat(), left)
+}
+
+/// How many contacts to show in a list that high, for the groups after them,
+/// `groups` high with all their channels, to have what they need of it, or half.
+fn people_beside(groups: f32, list: f32) -> usize {
+    let room = (list - groups).max(list / 2.) - TITLE_ROW - MORE_ROW;
+    // what is below zero becomes zero
+    ((room / FACE_ROW) as usize).clamp(*FEW_PEOPLE.start(), *FEW_PEOPLE.end())
 }
 
 /// The one after `open` among `count`, or before it, round the ends.
@@ -215,7 +242,8 @@ impl HearthApp {
                 (std::cmp::Reverse((c.pinned, last)), c.name.to_lowercase())
             });
             let people: Vec<_> = people.iter().map(|c| ConvId::Direct(c.id)).collect();
-            self.fold(Section::People, &people, FEW_PEOPLE, &mut rows);
+            let count = self.people_shown(requests.len(), cx);
+            self.fold(Section::People, &people, count, &mut rows);
             if people.is_empty() {
                 rows.push(Row::Nothing(t!("No contacts yet.").into()));
             }
@@ -224,6 +252,23 @@ impl HearthApp {
         });
         rows.push(Row::End);
         rows
+    }
+
+    /// How many contacts leave the groups in sight. Neither what is folded nor
+    /// a call changes it: nothing moves under the pointer.
+    fn people_shown(&self, requests: usize, cx: &App) -> usize {
+        let window = self.nav.window.get() / scaled_px(1., cx);
+        let requests = match requests {
+            0 => 0.,
+            n => TITLE_ROW + n.min(FEW_REQUESTS + 1) as f32 * FACE_ROW,
+        };
+        let groups = self.groups.values().filter(|g| g.accepted);
+        let group = |g: &GroupView| {
+            let lines = g.channels.len() + g.rooms.len();
+            Row::Group(g.id).height() + lines as f32 * Row::Voice(g.id, 0).height()
+        };
+        let groups = TITLE_ROW + groups.map(group).sum::<f32>();
+        people_beside(groups, window - AROUND - requests)
     }
 
     /// The title of `of` and the first `count` of `all`, or all of them once
@@ -282,13 +327,15 @@ impl HearthApp {
         }
     }
 
-    fn render_nav(&self, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_nav(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let rows = Rc::new(self.rows(cx));
         if self.nav.reveal.take()
             && let Some(ix) = rows.iter().position(|r| self.is_open(r))
         {
             self.nav.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         }
+        let below = self.groups_below(&rows, cx);
+        self.nav.below.set(below.is_some());
         let sizes = rows
             .iter()
             .map(|r| gpui::size(px(0.), scaled_px(r.height(), cx)));
@@ -309,7 +356,7 @@ impl HearthApp {
             };
             rows.map(draw).collect()
         });
-        div()
+        let list = div()
             .id("conversations")
             .role(Role::ListBox)
             .aria_label(t!("Conversations"))
@@ -317,7 +364,54 @@ impl HearthApp {
             .flex_1()
             .min_h_0()
             .child(list.track_scroll(&self.nav.scroll))
-            .vertical_scrollbar(&self.nav.scroll)
+            .vertical_scrollbar(&self.nav.scroll);
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(list)
+            .children(below.map(|top| self.render_groups_below(top, p, cx)))
+    }
+
+    /// Where the title of the groups is in the list, when it is further down than
+    /// what is on screen.
+    fn groups_below(&self, rows: &[Row], cx: &App) -> Option<Pixels> {
+        let groups = |r: &Row| matches!(r, Row::Title { of, .. } if *of == Section::Groups);
+        let ix = rows.iter().position(groups)?;
+        let top = rows[..ix].iter().map(|r| scaled_px(r.height(), cx)).sum();
+        let seen = self.nav.scroll.bounds().size.height;
+        let taken = match self.nav.below.get() {
+            true => scaled_px(BELOW, cx),
+            false => px(0.),
+        };
+        let end = top + scaled_px(TITLE_ROW, cx) + self.nav.scroll.offset().y;
+        // nothing is known of the list before it is drawn
+        (seen > px(0.) && end > seen + taken).then_some(top)
+    }
+
+    /// The groups are one click away, however long what comes before them is.
+    fn render_groups_below(&self, top: Pixels, p: Pal, cx: &mut Context<Self>) -> Div {
+        let groups = self.groups.values().filter(|g| g.accepted);
+        let unread = groups.map(|g| g.unread).sum();
+        let label = t!("Groups");
+        let row = nav_row("groups-below", with_unread(&label, unread), false, p)
+            .role(Role::Button)
+            .h_full()
+            .font_weight(FontWeight::MEDIUM)
+            .child(div().flex_1().child(label))
+            .when(unread > 0, |d| d.child(count_pill(unread, p)))
+            .child(icon(I::ChevronDown, 14., p.muted_fg))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.nav.scroll.set_offset(gpui::point(px(0.), -top));
+                cx.notify();
+            }));
+        div()
+            .h(scaled(BELOW))
+            .flex_none()
+            .p_1()
+            .px_2()
+            .border_t_1()
+            .border_color(p.side_border)
+            .child(row)
     }
 
     /// The arrows go from a row to the next, also to one out of sight.
@@ -521,6 +615,7 @@ impl HearthApp {
         nav_row(("more", of as usize), name, false, p)
             .role(Role::Button)
             .h_full()
+            .gap_3()
             .text_color(p.muted_fg)
             .child(h_flex().w(px(32.)).justify_center().child(icon(
                 I::ChevronDown,
@@ -928,7 +1023,7 @@ impl HearthApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{beside, few};
+    use super::{beside, few, people_beside};
 
     #[test]
     fn after_the_last_conversation_comes_the_first() {
@@ -950,5 +1045,18 @@ mod tests {
         // not one row to say that there is one more
         assert_eq!(few(&all[..4], 3, None), (vec![0, 1, 2, 3], vec![]));
         assert_eq!(few(&all[..5], 3, None), (vec![0, 1, 2], vec![3, 4]));
+    }
+
+    #[test]
+    fn contacts_leave_half_of_the_list_to_the_groups_that_need_it() {
+        // a small window, the usual one, a large one
+        assert_eq!(people_beside(2_000., 300.), 3);
+        assert_eq!(people_beside(2_000., 580.), 4);
+        assert_eq!(people_beside(2_000., 870.), 7);
+        assert_eq!(people_beside(2_000., 2_000.), 12);
+        // what the groups leave is theirs
+        assert_eq!(people_beside(150., 580.), 7);
+        // before the window is known
+        assert_eq!(people_beside(0., -180.), 3);
     }
 }

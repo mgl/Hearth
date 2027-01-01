@@ -10,6 +10,7 @@ use hearth_client::caution::{Doubt, Program, Target};
 use std::cell::Cell;
 
 mod devices;
+mod form;
 mod forward;
 mod groups;
 mod invite;
@@ -22,6 +23,7 @@ mod setup;
 mod status;
 mod warnings;
 
+pub(super) use form::FormDialog;
 use forward::ForwardDialog;
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
@@ -33,6 +35,7 @@ pub(super) use people::verified_mark;
 pub(super) use picker::Picker;
 pub(super) use profile::Sealed;
 use profile::{CheckDialog, PassphraseDialog};
+pub(super) use rights::color_of_role;
 use rights::{AccessDialog, PutOutDialog, RoleDialog};
 use setup::SetupDialog;
 pub(super) use setup::{relay_example, relay_help};
@@ -109,6 +112,10 @@ pub(super) enum Modal {
     Link(Target),
     /// Save a file that is a program.
     Program(Box<MessageView>, Program),
+    /// The questions of a bot.
+    Form(FormDialog),
+    /// Save a file that the antivirus refused, as this.
+    Virus(Box<MessageView>, std::path::PathBuf),
 }
 
 impl Modal {
@@ -128,6 +135,7 @@ impl Modal {
             Self::Status(d) => Some(&d.text),
             Self::Join([code, _]) => Some(code),
             Self::Forward(d) => Some(&d.search),
+            Self::Form(d) => d.first_field(),
             Self::AddMembers { .. }
             | Self::RemoveChannel(..)
             | Self::LeaveCall(_)
@@ -148,7 +156,8 @@ impl Modal {
             | Self::KeepFewer(_)
             | Self::Send(_)
             | Self::Link(_)
-            | Self::Program(..) => None,
+            | Self::Program(..)
+            | Self::Virus(..) => None,
         }
     }
 
@@ -459,6 +468,8 @@ impl HearthApp {
             Modal::Forward(d) => return self.apply_forward(d, window, cx),
             Modal::Link(to) => cx.open_url(&to.url),
             Modal::Program(m, _) => self.save_now(m, window, cx),
+            Modal::Form(d) => return self.apply_form(d, window, cx),
+            Modal::Virus(m, to) => self.save_anyway(m, to, cx),
             Modal::RefuseAll(all) => {
                 // but those answered since
                 for conv in all.iter().filter(|c| self.is_request(**c)) {
@@ -500,6 +511,7 @@ impl HearthApp {
             }
             Modal::Access(d) => self.access_dialog(dialog, d, p, cx),
             Modal::Role(d) => self.role_dialog(dialog, d, p, cx),
+            Modal::Form(d) => self.form_dialog(dialog, d, p, cx),
             Modal::MemberRoles(g, who) => self.member_roles_dialog(dialog, *g, *who, p, cx),
             Modal::PutOut(d) => self.put_out_dialog(dialog, d, p, cx),
             Modal::RemoveMessage(m) => dialog
@@ -610,6 +622,7 @@ impl HearthApp {
             Modal::Forward(d) => self.forward_dialog(dialog, d, p, cx),
             Modal::Link(to) => self.link_dialog(dialog, to, p, cx),
             Modal::Program(m, program) => self.program_dialog(dialog, m, program, p, cx),
+            Modal::Virus(m, _) => self.virus_dialog(dialog, m, p, cx),
         };
         self.modal = Some(modal);
         dialog

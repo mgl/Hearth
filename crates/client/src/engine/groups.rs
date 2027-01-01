@@ -114,6 +114,7 @@ impl Engine {
                 self.st.own_keys.remove(&key);
             }
         }
+        self.forget_wishes(g);
         self.sort_out_call(g);
         self.bots_changed(g, before);
         if rekeyed {
@@ -221,6 +222,7 @@ impl Engine {
             id: id.unwrap_or_else(free),
             name: clean(&role.name, MAX_ROLE_NAME, false),
             color: role.color % ROLE_COLORS,
+            by_bots: role.by_bots && !role.moderates,
             ..role
         };
         self.edit_group(g, GroupEdit::SetRole(role));
@@ -640,6 +642,7 @@ fn sensible(s: &mut GroupState) -> bool {
     for r in &mut s.roles {
         r.name = clean(&r.name, MAX_ROLE_NAME, false);
         r.color %= ROLE_COLORS;
+        r.by_bots &= !r.moderates;
     }
     let mut once = HashSet::new();
     s.roles.retain(|r| !r.name.is_empty() && once.insert(r.id));
@@ -1095,6 +1098,7 @@ mod tests {
             name: name.into(),
             color: ROLE_COLORS + 1,
             moderates: false,
+            by_bots: false,
         };
         let (gone, held) = ([8; 32], |roles: &[RoleId]| roles.iter().copied().collect());
         let mut s = GroupState::new("team".into(), [1; 32], vec![[1; 32], [2; 32], [3; 32]]);
@@ -1145,6 +1149,7 @@ mod tests {
             name,
             color: ROLE_COLORS + 2,
             moderates: false,
+            by_bots: false,
         };
         for n in 0..MAX_ROLES {
             b.e.command(set(None, format!(" {n}{}", "x".repeat(MAX_ROLE_NAME))));

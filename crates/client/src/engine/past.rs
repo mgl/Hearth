@@ -56,6 +56,7 @@ impl Engine {
                     reply: m.reply.clone(),
                     file,
                     lifetime,
+                    parts: m.parts.as_deref().cloned(),
                 },
                 edited: m.edited,
                 reactions: m.reactions.clone(),
@@ -143,6 +144,7 @@ impl Engine {
                 forwarded: s.forwarded,
                 removed: None,
                 given: Some(from),
+                parts: state.bot(&s.from).and(m.parts).and_then(parts::clean),
             });
         }
         if views.is_empty() {

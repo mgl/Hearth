@@ -68,6 +68,7 @@ impl Engine {
             || self.statuses.has_due()
             || self.receipts.has_more()
             || self.typing.is_busy()
+            || self.wishes.has_more()
     }
 
     /// What is looked at a few times a second.
@@ -85,6 +86,7 @@ impl Engine {
         self.tell_some();
         self.tell_read(RECEIPTS_WAIT);
         self.typing_goes_on(Instant::now());
+        self.grant_wishes(Instant::now());
         self.flush();
     }
 }

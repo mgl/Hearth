@@ -161,10 +161,7 @@ async fn a_new_name_reaches_a_crowd_through_who_runs_it() {
 #[tokio::test]
 async fn a_bot_that_joins_a_crowd_is_called_by_all() {
     let mut c = crowd("bot").await;
-    let roll = |name: &str| crate::commands::BotCommand {
-        name: name.into(),
-        about: "a throw".into(),
-    };
+    let roll = |name: &str| crate::commands::BotCommand::new(name, "a throw");
     c.does(TOM, Command::ActAsBot(vec![roll("roll")])).await;
     c.tom_joins().await;
     let tom = c.id(TOM);
@@ -485,6 +482,7 @@ async fn only_who_runs_a_crowd_says_who_is_in_it() {
     let roll = vec![crate::commands::BotCommand {
         name: "roll".into(),
         about: "a throw".into(),
+        options: Vec::new(),
     }];
     c.does(TOM, Command::ActAsBot(roll.clone())).await;
     c.tom_joins().await;

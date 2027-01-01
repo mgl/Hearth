@@ -69,7 +69,13 @@ The first release. Hearth has:
 - **Bots and webhooks**: a bot is a member that a program of yours runs, in any
   language, on your own machine. The app gives it only its commands, its mentions
   and the answers to it, unless an administrator lets it read everything, which
-  the group is told.
+  the group is told. Bots have commands with options, buttons, menus, forms and
+  cards, answer one person alone, welcome newcomers, give the roles left to them
+  and moderate. Kits in Python, TypeScript, Go and Rust, and one command,
+  `hearth-bot new`, for a bot that works, with instructions for the AI that you
+  have write it. Bots written for Discord with discord.py or discord.js run
+  without a change, as far as Hearth has what they use, and nothing goes to
+  Discord.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
   you choose, and Hearth reminds you when you have none or an old one. Each
@@ -84,6 +90,10 @@ The first release. Hearth has:
   to crash it stops. Whoever sends or misses a message that a limit stopped is
   told. Hearth warns before it opens a link that passes for another site, or saves
   a file that can run a program.
+- **Antivirus check of files**, off by default: on Windows, the antivirus of the
+  computer looks at each file received before it is saved, and the file shows
+  it. One with a virus is saved only after a warning. Everywhere, a button
+  opens the page of a program on VirusTotal by its fingerprint.
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
   names a whole group, and each member decides whether it counts. Browsers and
@@ -109,6 +119,8 @@ The first release. Hearth has:
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
   Spanish. A light and a dark theme, sounds for calls and messages, a title
   bar in the app's colors, and one pane at a time in a narrow window.
+  However many contacts there are, the groups and their channels stay in sight
+  below the last ones you wrote to.
   The page also fits a phone: its keyboard, its long press and its back button.
   It can be installed like an app, and opens without a network. It also runs in
   Firefox, in Safari 26.4, and on the home screen of an iPhone.

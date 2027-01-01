@@ -137,6 +137,14 @@ impl HearthApp {
             Event::Blocked(ids) => self.blocked = ids.into_iter().collect(),
 
             Event::Message(m) => self.on_message(m, window, cx),
+            Event::Answered {
+                conv,
+                bot,
+                on,
+                answer,
+                ..
+            } => self.on_answered((conv, bot), on, answer, window, cx),
+            Event::Acted { .. } => {} // for bots
             Event::MessageStatus { conv, id, status } => {
                 self.update_message(conv, id, |m| m.status = status);
                 // its picture can show now, if it could not while it left
@@ -145,7 +153,10 @@ impl HearthApp {
                     self.files.remove(&id);
                 }
             }
-            Event::MessageChanged(m) => self.update_message(m.conv, m.id, |old| *old = m.clone()),
+            Event::MessageChanged(m) => {
+                self.acts.changed(m.id);
+                self.update_message(m.conv, m.id, |old| *old = m.clone())
+            }
             Event::MessageDeleted { conv, id } => self.remove_message(conv, id, window, cx),
             Event::Found { query, messages } => self.on_found(&query, messages, cx),
             Event::History { conv, messages } => self.on_history(conv, messages, cx),
@@ -237,7 +248,14 @@ impl HearthApp {
                 }
                 self.remeasure(id);
             }
+            Event::FileScan { conv, id, scan } => self.on_scan(conv, id, scan, window, cx),
             Event::FileFailed { id, reason, .. } => {
+                self.scans.remove(&id);
+                if let Some((of, lookup)) = &mut self.lookup
+                    && *of == id
+                {
+                    *lookup = Lookup::Failed;
+                }
                 self.saving.remove(&id);
                 if self.save_when_ready.remove(&id) {
                     window.push_notification(Notification::error(say(&reason)), cx);
@@ -292,7 +310,7 @@ impl HearthApp {
 
     /// Show what the core says, with the name of the relay unless it is the
     /// one on screen.
-    fn tell(&self, said: Notification, window: &mut Window, cx: &mut App) {
+    pub(super) fn tell(&self, said: Notification, window: &mut Window, cx: &mut App) {
         let said = match self.start.shown {
             true => said,
             false => said.title(self.relay_title()),
@@ -390,6 +408,7 @@ impl HearthApp {
         self.graphics_card = s.graphics_card;
         self.screen_sound = s.screen_sound;
         self.link_previews = s.link_previews;
+        self.file_scan = s.file_scan;
         self.apply_preferences(window, cx);
         self.language_changed(window, cx);
     }

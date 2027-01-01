@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "imports": {
+    "#hearth-bot": "./kit/index.ts",
+    "#hearth-bot/testing": "./kit/testing.ts"
+  }
+}

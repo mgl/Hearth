@@ -2,6 +2,7 @@
 
 mod links;
 
+use crate::antivirus::Scan;
 use crate::markup::plain;
 use crate::store::BackupKey;
 use crate::text::Text;
@@ -10,11 +11,13 @@ pub use links::{DeviceLink, GroupInvite, Invite, Link, page};
 
 use crate::commands::BotCommand;
 use crate::group::Person;
+use crate::parts::{Act, ActOn, Answer, Parts};
 use crate::rights::{Access, Role, RoleId};
 use hearth_crypto::sender_key::GroupId;
 use hearth_proto::{IdentityKey, WakeAddress, WakeKey};
 use hearth_video::Source;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -356,6 +359,8 @@ pub enum Command {
         conv: ConvId,
         id: MsgId,
         to: PathBuf,
+        /// Even if the antivirus refuses it: it is not asked.
+        anyway: bool,
     },
     /// Stop sending or saving a file: answered by [`Event::FileFailed`].
     CancelFile {
@@ -584,6 +589,9 @@ pub enum Command {
     /// Whether others see that we are typing, and we see that they are: both,
     /// or neither.
     SetTyping(bool),
+    /// Whether the antivirus of this computer looks at each file before it is
+    /// saved: [`Event::FileScan`] tells what it says (Windows).
+    SetFileScan(bool),
     /// Whether our messages show what their link leads to: this device then
     /// opens it, and those who get the message do not (desktop).
     SetLinkPreviews(bool),
@@ -631,6 +639,8 @@ pub enum Command {
         name: String,
         color: u8,
         moderates: bool,
+        /// Bots may give it: not if it moderates.
+        by_bots: bool,
     },
     RemoveRole {
         group: GroupId,
@@ -672,6 +682,33 @@ pub enum Command {
         group: GroupId,
         bot: IdentityKey,
         reads_all: bool,
+    },
+    /// Say something with parts, as a bot. The text may be empty.
+    SendParts {
+        conv: ConvId,
+        channel: Option<String>,
+        body: String,
+        reply: Option<Reply>,
+        parts: Parts,
+    },
+    /// Give another text and other parts to a message of ours, as a bot.
+    SetParts {
+        conv: ConvId,
+        id: MsgId,
+        body: String,
+        parts: Option<Parts>,
+    },
+    /// Use the parts of a message of a bot, or fill the form that it asks for.
+    Act {
+        conv: ConvId,
+        on: ActOn,
+        act: Act,
+    },
+    /// Answer what `to` did, as a bot.
+    Answer {
+        to: IdentityKey,
+        on: ActOn,
+        answer: Answer,
     },
 }
 
@@ -1025,6 +1062,8 @@ pub struct MessageView {
     /// Said before we joined the group, as this member told it when they let
     /// us in: nothing else proves it.
     pub given: Option<IdentityKey>,
+    /// Those of a bot.
+    pub parts: Option<Arc<Parts>>,
 }
 
 /// What a link leads to, as whoever sent it saw it: they may say anything, so
@@ -1075,6 +1114,15 @@ impl MessageView {
         let quote = reply.quote.as_deref()?;
         let there = self.body.contains(quote) || plain(&self.body).contains(quote);
         (reply.to == self.id && there).then_some(quote)
+    }
+
+    /// Its text with that of its card, for where a card does not show. Of
+    /// buttons alone, what they say.
+    pub fn text(&self) -> Cow<'_, str> {
+        match &self.parts {
+            Some(parts) => parts.around(&self.body).into(),
+            None => self.body.as_str().into(),
+        }
     }
 
     /// Whether it counts as unread until seen.
@@ -1718,6 +1766,8 @@ pub enum LinkStep {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub me: IdentityKey,
+    /// Our commands, if we are a bot.
+    pub bot: Option<Vec<BotCommand>>,
     /// The main one first.
     pub own_devices: Vec<DeviceView>,
     /// The main device took this one off the list: it is offline for good.
@@ -1752,6 +1802,8 @@ pub struct Snapshot {
     /// Whether a screen we show is heard too (desktop).
     pub screen_sound: bool,
     pub link_previews: bool,
+    /// Whether the antivirus looks at files before they are saved.
+    pub file_scan: bool,
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
@@ -1937,6 +1989,13 @@ pub enum Event {
         conv: ConvId,
         id: MsgId,
     },
+    /// The antivirus looks at a file being saved, then its answer, before
+    /// [`Event::FileSaved`]. After [`Scan::Virus`], the file is not saved.
+    FileScan {
+        conv: ConvId,
+        id: MsgId,
+        scan: Scan,
+    },
     /// The largest file that the relay takes, once connected.
     MaxFile(u64),
     /// A file could not be uploaded or downloaded.
@@ -1961,6 +2020,22 @@ pub enum Event {
     WakeKey(Option<WakeKey>),
     /// The relay cannot wake this device where [`Command::WakeAt`] said.
     NoWaking,
+    /// We are a bot, and `from` did this with a message of ours.
+    Acted {
+        conv: ConvId,
+        channel: Option<String>,
+        from: IdentityKey,
+        on: ActOn,
+        act: Act,
+    },
+    /// A bot got what we did (`None`), or answers it.
+    Answered {
+        conv: ConvId,
+        channel: Option<String>,
+        bot: IdentityKey,
+        on: ActOn,
+        answer: Option<Answer>,
+    },
 }
 
 #[cfg(test)]

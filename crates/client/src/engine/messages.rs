@@ -1,9 +1,11 @@
 //! Messages: sent, received, and changed after that (edited, deleted, reacted
 //! to).
 
+use super::parts;
 use super::*;
 use crate::content::{Change, Message};
 use crate::markup;
+use crate::parts::Parts;
 use crate::picture;
 
 /// How long a reaction may be, in characters: an emoji can take several.
@@ -38,8 +40,7 @@ fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
                 return false;
             }
             (m.body, m.edited) = (body, true);
-            let url = markup::first_link(&m.body);
-            m.preview.take_if(|p| url.as_ref() != Some(&p.url));
+            forget_preview(m);
         }
         Change::React { emoji, on: true } => {
             let i = match m.reactions.iter().position(|(e, _)| e == emoji) {
@@ -88,6 +89,17 @@ fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
             m.preview = clean_preview(p.clone());
             return m.preview.is_some();
         }
+        Change::Parts { body, parts } => {
+            let body = written(body);
+            let parts = parts.clone().and_then(parts::clean);
+            let empty = m.attachment.is_none() && body.is_empty() && parts.is_none();
+            if m.from != from || empty || (&m.body, &m.parts) == (&body, &parts) {
+                return false;
+            }
+            m.edited |= m.body != body;
+            (m.body, m.parts) = (body, parts);
+            forget_preview(m);
+        }
         Change::Delete => return false,
     }
     true
@@ -117,7 +129,7 @@ fn has(m: &MessageView, what: Holds) -> bool {
 /// Whether every word is in the text of a message or the name of its file.
 fn holds(m: &MessageView, words: &[&str]) -> bool {
     let file = m.attachment.as_ref().map_or("", |a| &a.name);
-    let text = format!("{}\n{file}", m.body).to_lowercase();
+    let text = format!("{}\n{file}", m.text()).to_lowercase();
     words.iter().all(|w| text.contains(w))
 }
 
@@ -127,6 +139,12 @@ fn is_emoji(s: &str) -> bool {
     let letter = |c: char| c.is_alphanumeric() && !c.is_ascii_digit() && !LETTERS.contains(c);
     let text = |c: char| letter(c) || c.is_whitespace();
     (1..=MAX_EMOJI).contains(&n) && !s.is_ascii() && !s.chars().any(|c| text(c) || c.is_control())
+}
+
+/// Once its text changed, what is shown of a link that is no longer there.
+fn forget_preview(m: &mut MessageView) {
+    let url = markup::first_link(&m.body);
+    m.preview.take_if(|p| url.as_ref() != Some(&p.url));
 }
 
 /// The text of a message as it is sent and shown; empty if nothing of it
@@ -166,6 +184,10 @@ impl Engine {
     pub(super) fn find(&self, query: Query) {
         let lower = query.text.to_lowercase();
         let words: Vec<&str> = lower.split_whitespace().collect();
+        if query.is_empty() {
+            let messages = Vec::new();
+            return self.emit(Event::Found { query, messages });
+        }
         let me = self.me();
         // not in a channel that is no longer for us
         let read = |m: &&MessageView| match (&m.conv, &m.channel) {
@@ -182,7 +204,7 @@ impl Engine {
                 && (words.is_empty() && m.call.is_none() || holds(m, &words))
                 && query.with.is_none_or(|what| has(m, what))
         };
-        let mut found: Vec<_> = all.filter(|_| !query.is_empty()).filter(wanted).collect();
+        let mut found: Vec<_> = all.filter(wanted).collect();
         found.sort_by_key(|m| std::cmp::Reverse(m.ts));
         let messages = found.into_iter().take(MAX_FOUND).cloned().collect();
         self.emit(Event::Found { query, messages });
@@ -253,6 +275,7 @@ impl Engine {
             forwarded,
             removed: None,
             given: None,
+            parts: m.parts.clone().map(Arc::new),
         };
         self.st.mark_seen(m.id);
         self.st.push_history(view.clone());
@@ -267,12 +290,13 @@ impl Engine {
         channel: Option<String>,
         body: &str,
         reply: Option<Reply>,
+        parts: Option<Parts>,
     ) {
         if !self.sendable(body) || !self.quotable(reply.as_ref()) {
             return;
         }
         let body = written(body);
-        if body.is_empty() {
+        if body.is_empty() && parts.is_none() {
             return;
         }
         let Some(channel) = self.channel_for(&conv, channel) else {
@@ -281,6 +305,7 @@ impl Engine {
         let m = Message {
             reply: reply.map(clean_reply),
             lifetime: self.lifetime(&conv),
+            parts,
             ..Message::text(random(), now_millis(), body)
         };
         self.show_outgoing(conv, channel.clone(), &m, None, false);
@@ -329,7 +354,9 @@ impl Engine {
         let Some(m) = self.message(&conv, &id).filter(|m| m.call.is_none()) else {
             return;
         };
-        let (body, attachment, preview) = (m.body.clone(), m.attachment.clone(), m.preview.clone());
+        // the buttons of a bot only work where it put them
+        let body = written(&m.text());
+        let (attachment, preview) = (m.attachment.clone(), m.preview.clone());
         let file = self.st.files.get(&id).cloned();
         if attachment.is_some() && file.is_none() {
             return self.error(text!("This file is not on the relay yet, or no longer."));
@@ -439,6 +466,7 @@ impl Engine {
         if let Some(unread) = self.unread(&conv, channel.as_deref()) {
             *unread += 1;
         }
+        let parts = m.parts.filter(|_| self.is_bot_in(&conv, &from));
         let view = MessageView {
             id: m.id,
             conv,
@@ -460,6 +488,7 @@ impl Engine {
             forwarded,
             removed: None,
             given: None,
+            parts: parts.and_then(parts::clean),
         };
         self.st.push_history(view.clone());
         self.typed(from, conv, view.channel.as_ref());
@@ -495,6 +524,14 @@ impl Engine {
             self.delete(conv, id);
             return true;
         }
+        if let Change::Parts { parts: Some(_), .. } = change
+            && !self.is_bot_in(&conv, &from)
+        {
+            return false;
+        }
+        let Some(m) = self.message(&conv, &id) else {
+            return false;
+        };
         if !apply(m, from, change) {
             return false;
         }
@@ -639,13 +676,19 @@ impl Engine {
             ));
             return;
         }
-        if matches!(&change, Change::Edit(body) if !self.sendable(body)) {
+        if let Change::Edit(body) | Change::Parts { body, .. } = &change
+            && !self.sendable(body)
+        {
             return;
         }
         // what is still being uploaded goes out as it is by then
         if let Some(u) = self.st.uploads.get_mut(&id) {
             match &change {
                 Change::Edit(body) => u.message.body = written(body),
+                Change::Parts { body, parts } => {
+                    u.message.body = written(body);
+                    u.message.parts = parts.clone();
+                }
                 Change::Delete => {}
                 Change::React { .. } | Change::Pin { .. } | Change::Preview(_) => return,
             }
@@ -1259,6 +1302,25 @@ mod tests {
             apply(m, from, &Change::Pin { on: true, at });
         }
         assert_eq!(by(&b), [255; 32]);
+    }
+
+    #[tokio::test]
+    async fn only_its_author_sets_what_a_message_says_and_never_to_nothing() {
+        let mut b = Bench::new("set-parts");
+        b.e.ensure_contact(*PEER, true);
+        let (conv, id, me) = (*DIRECT, b.say("Ready?"), b.e.me());
+        for (from, body, changes) in [
+            (*PEER, "Go", false),
+            (me, " ", false),
+            (me, "Ready?", false),
+            (me, "Go", true),
+        ] {
+            let (body, parts) = (body.into(), None);
+            let m = b.e.message(&conv, &id).unwrap();
+            let changed = apply(m, from, &Change::Parts { body, parts });
+            assert_eq!((changed, m.edited), (changes, changes));
+        }
+        assert_eq!(b.shown()[0].body, "Go");
     }
 
     #[tokio::test]

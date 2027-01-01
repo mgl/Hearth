@@ -1,0 +1,8 @@
+{
+  "name": "hearth-discord-trial",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "discord.js": "14.29.0"
+  }
+}

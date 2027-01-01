@@ -36,6 +36,14 @@ pub struct Person {
     pub status: Option<Status>,
 }
 
+/// That someone has a role, or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wish {
+    pub role: RoleId,
+    pub member: IdentityKey,
+    pub on: bool,
+}
+
 /// What an administrator does to a group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GroupEdit {
@@ -79,6 +87,11 @@ pub enum GroupEdit {
     Bot {
         bot: IdentityKey,
         reads_all: bool,
+    },
+    /// What a bot asked for, as far as it may.
+    Grant {
+        bot: IdentityKey,
+        wishes: Vec<Wish>,
     },
 }
 
@@ -227,6 +240,16 @@ impl GroupEdit {
                     s.holders.insert(*member, held);
                 }
                 changed
+            }
+            Self::Grant { bot, wishes } => {
+                // it may have been put out since
+                let give = |w: &Wish| {
+                    let Wish { role, member, on } = *w;
+                    s.bot(bot).is_some()
+                        && s.gives(bot, w)
+                        && Self::GiveRole { role, member, on }.apply(by, s)
+                };
+                wishes.iter().map(give).fold(false, |any, done| any | done)
             }
             Self::Past(on) => set(&mut s.past, *on),
             Self::AddBots(bots) => {
@@ -510,6 +533,7 @@ mod tests {
             name: "helpers".into(),
             color: 0,
             moderates: false,
+            by_bots: false,
         }
     }
 

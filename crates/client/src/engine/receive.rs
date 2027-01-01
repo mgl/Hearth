@@ -295,6 +295,9 @@ impl Engine {
             }
             DirectContent::Bot(commands) => self.peer_bot(from, commands),
             DirectContent::ToBot { group, content } => self.told_as_bot(from, ts, group, content),
+            DirectContent::Act { group, on, act } => self.peer_acts(from, group, on, act),
+            DirectContent::Wish { group, wish } => self.wished(from, ts, group, wish),
+            DirectContent::Answer { on, answer } => self.bot_answers(from, on, answer),
             DirectContent::Devices => {} // the claim was enough
             DirectContent::Own(_) => {}  // it is not one of ours
             DirectContent::Restored => self.peer_restored(from),

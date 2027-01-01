@@ -37,6 +37,8 @@ enum Choice {
     Name(String),
     Emoji(&'static Emoji, &'static str),
     Command(bots::Offer),
+    /// One of those that a command takes.
+    Word(String),
 }
 
 /// Those of `names` that `query` begins, in any case, then everyone: a
@@ -129,6 +131,9 @@ impl HearthApp {
             let choices = commands.into_iter().map(Choice::Command).collect();
             return Some((0..cursor, choices));
         }
+        if let Some((range, words)) = self.words_for(&text, cursor) {
+            return Some((range, words.into_iter().map(Choice::Word).collect()));
+        }
         if let Some(range) = short_name(&text, cursor).filter(|r| r.len() > 2) {
             let found = begun(&text[range.start + 1..range.end], OFFERED);
             let choices: Vec<_> = found
@@ -183,6 +188,7 @@ impl HearthApp {
             Choice::Name(name) => format!("@{name} "),
             Choice::Emoji(e, _) => format!("{} ", self.use_emoji(e)),
             Choice::Command(c) => format!("{} ", c.text),
+            Choice::Word(word) => format!("{word} "),
         };
         self.composer.update(cx, |s, cx| {
             s.set_selected_range(range, cx);
@@ -228,8 +234,21 @@ impl HearthApp {
 
     /// What is offered, above the composer.
     pub(super) fn render_mentions(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
-        let (_, choices) = self.offer(cx)?;
-        let selected = self.mention? % choices.len();
+        let usage = self.usage_of(&self.composer.read(cx).value());
+        let usage = usage.map(|(usage, about)| {
+            h_flex()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .text_sm()
+                .child(div().flex_none().max_w_full().child(usage))
+                .child(small(about, p).flex_1().min_w_0().truncate())
+        });
+        let choices = self.offer(cx).map_or_else(Vec::new, |(_, all)| all);
+        if choices.is_empty() && usage.is_none() {
+            return None;
+        }
+        let selected = self.mention.unwrap_or(0) % choices.len().max(1);
         Some(
             v_flex()
                 .flex_none()
@@ -239,11 +258,14 @@ impl HearthApp {
                 .rounded(p.radius)
                 .border_1()
                 .border_color(p.border)
+                .children(usage)
                 .children(choices.into_iter().enumerate().map(|(ix, choice)| {
                     let told = match &choice {
                         Choice::Emoji(_, name) => format!(":{name}:"),
-                        Choice::Name(name) => name.clone(),
-                        Choice::Command(c) => format!("{}, {}, {}", c.text, c.about, c.bot),
+                        Choice::Name(name) | Choice::Word(name) => name.clone(),
+                        Choice::Command(c) => {
+                            format!("{}{}, {}, {}", c.text, c.usage, c.about, c.bot)
+                        }
                     };
                     nav_row(("mention", ix), told, ix == selected, p)
                         .map(|d| match choice {
@@ -254,8 +276,14 @@ impl HearthApp {
                                 let text = div().flex_none().font_weight(FontWeight::MEDIUM);
                                 d.child(avatar(&c.bot, 22.))
                                     .child(text.child(c.text))
+                                    .when(!c.usage.is_empty(), |d| {
+                                        d.child(small(c.usage, p).min_w_0().truncate())
+                                    })
                                     .child(small(c.about, p).flex_1().min_w_0().truncate())
                                     .child(small(c.bot, p).flex_none())
+                            }
+                            Choice::Word(word) => {
+                                d.child(div().flex_1().min_w_0().truncate().child(word))
                             }
                             Choice::Name(name) if name == EVERYONE => d
                                 .child(div().w(px(22.)).child(icon(I::Users, 18., p.muted_fg)))

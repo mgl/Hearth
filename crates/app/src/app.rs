@@ -21,6 +21,7 @@ use gpui_component::{
     v_flex, window_paddings,
 };
 use gpui_kit_assets::IconName as I;
+use hearth_client::antivirus::{self, Scan};
 use hearth_client::*;
 use rust_i18n::t;
 use std::borrow::Cow;
@@ -34,6 +35,7 @@ mod alerts;
 mod backup;
 mod bots;
 mod calls;
+mod cards;
 mod conversation;
 #[cfg(not(target_arch = "wasm32"))]
 mod detached;
@@ -86,7 +88,7 @@ use calls::{SPEAKING, volume_slider};
 use conversation::COLUMN_W;
 use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
-use files::{FileSlot, Offers};
+use files::{FileSlot, Lookup, Offers};
 use gpui_component::scroll::ScrollableElement;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use kept::Kept;
@@ -367,6 +369,8 @@ pub struct HearthApp {
     /// Whether we say that we type, and are told.
     shares_typing: bool,
     link_previews: bool,
+    /// Whether the antivirus looks at files before they are saved.
+    file_scan: bool,
     /// Pictures of what links lead to.
     link_pictures: HashMap<MsgId, Arc<gpui::Image>>,
     /// Which messages the search is about, and whether that is on screen.
@@ -377,6 +381,7 @@ pub struct HearthApp {
     keep_files: Option<u64>,
     /// The message whose reactions are being picked.
     reacting: Option<MsgId>,
+    acts: cards::Acts,
     /// The message under the pointer, which shows what can be done with it.
     hovered: Option<MsgId>,
     /// The one whose actions are under the pointer, over another message.
@@ -419,6 +424,10 @@ pub struct HearthApp {
     keep_messages: Option<u64>,
     /// Files to save as soon as they arrive.
     save_when_ready: HashSet<MsgId>,
+    /// What the antivirus says of those saved.
+    scans: HashMap<MsgId, Scan>,
+    /// The file whose page on VirusTotal was asked for.
+    lookup: Option<(MsgId, Lookup)>,
     /// Those going to the folder chosen for all of them.
     saving: HashMap<MsgId, std::path::PathBuf>,
     /// The voice message being recorded, and the one being played.
@@ -591,12 +600,14 @@ impl HearthApp {
             typing: HashMap::new(),
             shares_typing: false,
             link_previews: true,
+            file_scan: false,
             link_pictures: HashMap::new(),
             filter: Query::default(),
             filter_days: None,
             filtering: false,
             keep_files: None,
             reacting: None,
+            acts: cards::Acts::default(),
             hovered: None,
             handled: None,
             picking: None,
@@ -626,6 +637,8 @@ impl HearthApp {
             max_file: None,
             keep_messages: None,
             saving: HashMap::new(),
+            scans: HashMap::new(),
+            lookup: None,
             save_when_ready: HashSet::new(),
             focus,
             _pumps: vec![events],
@@ -699,6 +712,7 @@ impl Render for HearthApp {
         if std::mem::replace(&mut self.titled, titled) != titled {
             self.panes.draw_sidebar(cx);
         }
+        self.nav.fit(window);
         let incoming = self.render_incoming(p, cx).map(|e| e.into_any_element());
         let settings = self.settings.as_ref();
         let settings = settings.map(|s| self.render_settings(s, p, cx));

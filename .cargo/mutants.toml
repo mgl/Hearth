@@ -25,6 +25,12 @@ exclude_globs = [
     # tests under `cfg(all(test, ...))`, which cargo-mutants does not recognise
     "crates/client/src/store/tests.rs",
     "crates/client/src/store/tests/**",
+    # copied into bots, and tested as the kits of the other languages are
+    # (scripts/kits.sh)
+    "sdk/**",
+    # tested with the libraries of Discord, which judge what it says (the same
+    # script)
+    "crates/bot/src/discord/**",
     # browser-only glue, not compiled natively
     "crates/client-web/**",
     "crates/client/src/web/**",
@@ -48,6 +54,7 @@ exclude_globs = [
     "crates/client/src/idle/**",
     # calls to Windows alone
     "crates/client/src/desktop.rs",
+    "crates/client/src/antivirus/amsi.rs",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
     "crates/client/src/audio/native/**",
@@ -291,4 +298,9 @@ exclude_re = [
     "replace Reader::(next|rest) -> .* with Some\\(vec!\\[\\]\\)",
     # sends one command, which the engine's tests cover: only the relay sees it
     "replace Client::never_wake with",
+    # what is due is then never taken out: the same round goes on for ever
+    "replace == with != in Engine::grant_wishes",
+    "replace <= with > in Engine::grant_wishes",
+    # the program of a bot then starts again for ever
+    "replace Keeper::tell -> bool with false",
 ]

@@ -1,0 +1,20 @@
+{"do": "commands", "commands": [{"name": "roll", "about": "Roll dice", "options": [{"name": "dice", "about": "Like 2d6", "kind": "text"}, {"name": "times", "about": "How many times", "kind": "number", "required": false}, {"name": "who", "about": "For whom", "kind": "person", "required": false}]}, {"name": "paint", "about": "Choose a color", "options": [{"name": "color", "kind": "choice", "choices": ["red", "blue"]}]}]}
+{"do": "reply", "to": "group:abababababababababababababababab#11111111111111111111111111111111", "text": "Ann rolls 2d6 3 times for Bob", "card": {"title": "Dice", "color": "blue", "fields": [{"name": "Dice", "value": "2d6", "short": true}, {"name": "Note", "value": "Good luck"}]}, "rows": [[{"label": "Again", "name": "again:2d6", "look": "primary"}, {"label": "Why?", "name": "why"}, {"label": "Rules", "link": "https://example.org/rules"}, {"label": "Stop", "name": "stop", "look": "danger", "off": true}], {"name": "color", "hint": "Colors", "options": [{"value": "red", "label": "Red", "about": "Warm"}, {"value": "blue"}], "least": 0, "most": 2}]}
+{"do": "reply", "to": "group:abababababababababababababababab#12121212121212121212121212121212", "text": "Ann rolls 1d6"}
+{"do": "react", "message": "group:abababababababababababababababab#12121212121212121212121212121212", "emoji": "🎲"}
+{"do": "reply", "to": "group:abababababababababababababababab#13131313131313131313131313131313", "text": "/roll <dice> [times] [@who]"}
+{"do": "save_file", "message": "group:abababababababababababababababab#14141414141414141414141414141414", "path": "rules.txt"}
+{"do": "delete", "message": "group:abababababababababababababababab#14141414141414141414141414141414"}
+{"do": "send", "in": "person:4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi", "text": "hello Ann"}
+{"do": "send_file", "in": "person:4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi", "path": "rules.txt", "text": "The rules"}
+{"do": "edit", "message": "group:abababababababababababababababab#50505050505050505050505050505050", "text": "Bob rolls 2d6 again"}
+{"do": "aside", "to": "group:abababababababababababababababab#50505050505050505050505050505050!21212121212121212121212121212121!8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR", "text": "Done"}
+{"do": "form", "to": "group:abababababababababababababababab#50505050505050505050505050505050!22222222222222222222222222222222!8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR", "name": "because", "title": "Why?", "questions": [{"name": "reason", "label": "Your reason", "hint": "In a few words", "long": true}, {"name": "more", "label": "Anything else?", "value": "No", "required": false}]}
+{"do": "give_role", "group": "group:abababababababababababababababab", "who": "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR", "role": "Red"}
+{"do": "aside", "to": "group:abababababababababababababababab#50505050505050505050505050505050!23232323232323232323232323232323!8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR", "text": "red, blue"}
+{"do": "aside", "to": "group:abababababababababababababababab#50505050505050505050505050505050!24242424242424242424242424242424!8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR", "text": "Because for fun"}
+{"do": "react", "message": "group:abababababababababababababababab#50505050505050505050505050505050", "emoji": "👍", "on": false}
+{"do": "send", "in": "group:abababababababababababababababab", "text": "Welcome Eve!"}
+{"do": "give_role", "group": "group:abababababababababababababababab", "who": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8", "role": "Red", "on": false}
+{"do": "send", "in": "group:abababababababababababababababab/dice", "text": "Eve left"}
+{"do": "remove", "group": "group:abababababababababababababababab", "who": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8", "ban": true}

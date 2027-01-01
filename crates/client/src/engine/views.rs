@@ -103,6 +103,7 @@ impl Engine {
 
     pub(super) fn snapshot(&self) -> Snapshot {
         Snapshot {
+            bot: self.st.bot.clone(),
             me: self.me(),
             own_devices: self.own_devices(),
             removed: self.st.removed,
@@ -126,6 +127,7 @@ impl Engine {
             graphics_card: self.st.graphics_card,
             screen_sound: self.st.screen_sound,
             link_previews: self.st.link_previews,
+            file_scan: self.st.file_scan,
             appearance: self.st.appearance,
             proxy: self.st.proxy.clone(),
             picker: self.st.picker.clone(),

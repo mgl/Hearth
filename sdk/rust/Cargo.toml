@@ -1,0 +1,20 @@
+[package]
+name = "hearth-bot-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Write bots for Hearth."
+readme = "README.md"
+repository = "https://github.com/mgl/Hearth"
+homepage = "https://mgl.github.io/Hearth/bots/create/"
+keywords = ["bot", "chat", "hearth"]
+categories = ["api-bindings"]
+exclude = ["assistant.md", "template", "tests"]
+
+[dependencies]
+serde.workspace = true
+serde_json = "1"
+tokio = { version = "1.55", features = ["io-std", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+
+[lints]
+workspace = true

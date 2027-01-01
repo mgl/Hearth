@@ -290,7 +290,7 @@ impl HearthApp {
             let card = file_card(
                 m,
                 a,
-                self.files.get(&m.id),
+                (self.files.get(&m.id), self.scans.get(&m.id)),
                 self.expired(m),
                 Offers::Nothing,
                 p,
@@ -385,6 +385,7 @@ mod tests {
             forwarded: false,
             removed: None,
             given: None,
+            parts: None,
         };
         let all = [
             message("image/png", None, 0),

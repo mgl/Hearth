@@ -155,6 +155,7 @@ mod tests {
             name: "helpers".into(),
             color: 0,
             moderates: true,
+            by_bots: false,
         };
         let give = |on| GroupEdit::GiveRole {
             role: 1,

@@ -319,6 +319,7 @@ async fn who_may_no_longer_be_in_a_room_hears_nothing_more() {
         name: "helpers".into(),
         color: 0,
         moderates: false,
+        by_bots: false,
     });
     let give = |member, on| Command::GiveRole {
         group: g,

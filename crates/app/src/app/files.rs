@@ -3,9 +3,18 @@
 use super::moving::Moving;
 use super::sending::Chosen;
 use super::*;
+use gpui_component::spinner::Spinner;
 
 /// Images up to this size are fetched and shown in the conversation.
 const INLINE_IMAGE: u64 = 16 << 20;
+
+/// The page of a file on VirusTotal, which its fingerprint names.
+pub(super) enum Lookup {
+    /// The file is downloaded, to know its fingerprint.
+    Waits,
+    Ready(String),
+    Failed,
+}
 
 /// Largest preview of an image, in pixels.
 const PREVIEW_W: f32 = 360.;
@@ -252,6 +261,10 @@ impl HearthApp {
     /// is one from someone else.
     pub(super) fn save(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
         let name = m.attachment.as_ref().map_or("", |a| &a.name);
+        if let Some(Scan::Virus(to)) = self.scans.get(&m.id) {
+            let asked = Modal::Virus(Box::new(m.clone()), to.clone());
+            return self.open_modal(asked, window, cx);
+        }
         match caution::program(name).filter(|_| !m.outgoing) {
             Some(program) => {
                 let asked = Modal::Program(Box::new(m.clone()), program);
@@ -278,7 +291,7 @@ impl HearthApp {
             };
             let to = free_path(folder, &a.name, taken);
             self.saving.insert(m.id, to.clone());
-            self.save_as(m, to, cx);
+            self.save_as(m, to, false, cx);
             return;
         }
         let m = m.clone();
@@ -287,22 +300,150 @@ impl HearthApp {
             let Ok(Ok(Some(to))) = to.await else { return };
             let _ = this.update(cx, |this, cx| {
                 this.saving.remove(&m.id);
-                this.save_as(&m, to, cx)
+                this.save_as(&m, to, false, cx)
             });
         })
         .detach();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn save_as(&mut self, m: &MessageView, to: std::path::PathBuf, cx: &mut Context<Self>) {
+    fn save_as(
+        &mut self,
+        m: &MessageView,
+        to: std::path::PathBuf,
+        anyway: bool,
+        cx: &mut Context<Self>,
+    ) {
         let (conv, id) = (m.conv, m.id);
+        self.scans.remove(&id);
         if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
             let total = m.attachment.as_ref().map_or(0, |a| a.size);
             self.transfer(id, 0, total, cx);
             self.remeasure(id);
         }
-        self.client.send(Command::SaveFile { conv, id, to });
+        self.client.send(Command::SaveFile {
+            conv,
+            id,
+            to,
+            anyway,
+        });
         cx.notify();
+    }
+
+    /// Save a file that the antivirus refused, as `to`.
+    pub(super) fn save_anyway(
+        &mut self,
+        m: &MessageView,
+        to: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut to = to.to_path_buf();
+            let name = m.attachment.as_ref().map_or("", |a| &a.name);
+            // something may have taken its name since
+            let folder = self.preferences.downloads.as_deref();
+            if let Some(folder) = folder.filter(|f| to.parent() == Some(f)) {
+                to = free_path(folder, name, |to| to.exists());
+                self.saving.insert(m.id, to.clone());
+            }
+            self.save_as(m, to, true, cx);
+        }
+        // the browser looks at what it downloads by itself
+        #[cfg(target_arch = "wasm32")]
+        let _ = (m, to, cx);
+    }
+
+    /// The antivirus looks at a file, or said what it thinks of it.
+    pub(super) fn on_scan(
+        &mut self,
+        conv: ConvId,
+        id: MsgId,
+        scan: Scan,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::debug!("ui: file scan {scan:?}");
+        let messages = self.history.get(&conv);
+        let m = messages.and_then(|h| h.iter().rev().find(|m| m.id == id));
+        let m = m.cloned();
+        let name = (m.as_ref().and_then(|m| m.attachment.as_ref())).map_or("", |a| &a.name);
+        let said = match &scan {
+            Scan::Started | Scan::Clean => None,
+            Scan::Missed(antivirus::Why::Large) => Some(Notification::warning(t!(
+                "“%{name}” is saved, but not scanned: it is larger than %{max}.",
+                name = name,
+                max = fmt_size(antivirus::MAX_SCAN)
+            ))),
+            Scan::Missed(antivirus::Why::NoAnswer) => Some(Notification::warning(t!(
+                "“%{name}” is saved, but not scanned: no antivirus answered.",
+                name = name
+            ))),
+            Scan::Virus(_) => Some(Notification::error(t!(
+                "Your antivirus found a virus in “%{name}”. It is not saved.",
+                name = name
+            ))),
+        };
+        if let Scan::Virus(to) = &scan {
+            self.saving.remove(&id);
+            if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
+                self.files.remove(&id);
+            }
+            // where the user still looks, all is said at once
+            if let Some(m) = m.clone()
+                && self.current == Some(conv)
+                && self.modal.is_none()
+                && !self.lock.on()
+            {
+                self.open_modal(Modal::Virus(Box::new(m), to.clone()), window, cx);
+            } else if let Some(said) = said {
+                self.tell(said, window, cx);
+            }
+        } else if let Some(said) = said {
+            // one notice says all: a second one would cover it
+            self.saving.remove(&id);
+            self.tell(said, window, cx);
+        }
+        self.scans.insert(id, scan);
+        self.remeasure(id);
+        cx.notify();
+    }
+
+    /// Open the page of a file on VirusTotal, once its fingerprint is known.
+    pub(super) fn look_up(&mut self, m: &MessageView, cx: &mut Context<Self>) {
+        match &self.lookup {
+            Some((id, Lookup::Ready(url))) if *id == m.id => cx.open_url(url),
+            Some((id, Lookup::Waits)) if *id == m.id => {}
+            _ => {
+                self.lookup = Some((m.id, Lookup::Waits));
+                self.fetch(m, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The file whose page was asked for is here.
+    fn looks_up(&self, id: MsgId, data: Arc<Vec<u8>>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let page = cx.background_spawn(async move { antivirus::virus_total(&data) });
+            let url = page.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.lookup.as_ref().is_none_or(|(of, _)| *of != id) {
+                    return;
+                }
+                let shown = match &this.modal {
+                    Some(Modal::Program(m, _) | Modal::Virus(m, _)) => m.id == id,
+                    _ => false,
+                };
+                // a browser only opens a page for a click
+                if shown && cfg!(not(target_arch = "wasm32")) {
+                    cx.open_url(&url);
+                }
+                this.lookup = Some((id, Lookup::Ready(url)));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Hand a message's file to the browser's downloads; fetches it first
@@ -477,6 +618,9 @@ impl HearthApp {
         let att = message.and_then(|m| m.attachment.clone());
         let found = (att.as_ref()).and_then(|a| Found::new(a, &data, window.scale_factor()));
         self.forget_file(&id, cx);
+        if matches!(self.lookup, Some((of, Lookup::Waits)) if of == id) {
+            self.looks_up(id, data.clone(), cx);
+        }
         // without room, its card offers to show it
         let mut room = true;
         let image = match found {
@@ -630,7 +774,8 @@ impl HearthApp {
             false if offered => Offers::Show,
             false => Offers::Nothing,
         };
-        file_card(m, a, slot, expired, offers, p, cx)
+        let scan = self.scans.get(&m.id).cloned();
+        file_card(m, a, (slot, scan.as_ref()), expired, offers, p, cx)
     }
 
     /// When the relay deleted the file of a message, unless it is here.
@@ -727,14 +872,24 @@ pub(super) enum Offers {
 pub(super) fn file_card(
     m: &MessageView,
     a: &AttachmentView,
-    slot: Option<&FileSlot>,
+    (slot, scan): (Option<&FileSlot>, Option<&Scan>),
     expired: Option<u64>,
     offers: Offers,
     p: Pal,
     cx: &mut Context<HearthApp>,
 ) -> AnyElement {
     let mut moving = false;
+    let scans = scan == Some(&Scan::Started);
     let (status, status_color) = match slot {
+        _ if let Some(scan) = scan => {
+            moving = scans;
+            match scan {
+                Scan::Started => (t!("Antivirus scan in progress…").into(), p.fg),
+                Scan::Clean => (t!("Saved · No virus found").into(), p.muted_fg),
+                Scan::Missed(_) => (t!("Saved · Not scanned").into(), p.muted_fg),
+                Scan::Virus(_) => (t!("Virus found, not saved").into(), p.danger),
+            }
+        }
         Some(FileSlot::Transfer { done, total, since }) if done < total => {
             moving = true;
             let pct = percent(*done, *total);
@@ -788,19 +943,23 @@ pub(super) fn file_card(
         .when(expired.is_some(), |d| d.opacity(0.7))
         .border_color(p.border)
         .bg(p.muted.opacity(0.3))
-        .child(icon(
-            if a.mime.starts_with("image/") {
-                I::FileImage
-            } else if a.mime.starts_with("video/") {
-                I::Film
-            } else if a.mime.starts_with("audio/") {
-                I::Music
-            } else {
-                I::FileText
-            },
-            26.,
-            p.muted_fg,
-        ))
+        .child(match scans {
+            true => div().w(px(26.)).child(Spinner::new()).into_any_element(),
+            false => icon(
+                if a.mime.starts_with("image/") {
+                    I::FileImage
+                } else if a.mime.starts_with("video/") {
+                    I::Film
+                } else if a.mime.starts_with("audio/") {
+                    I::Music
+                } else {
+                    I::FileText
+                },
+                26.,
+                p.muted_fg,
+            )
+            .into_any_element(),
+        })
         .child(
             v_flex()
                 .flex_1()

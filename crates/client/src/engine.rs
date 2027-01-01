@@ -2,11 +2,12 @@
 //! (UI command, server message, timer) is processed sequentially, which makes
 //! ratchet updates trivially race-free. Nothing here ever blocks the UI.
 
+use crate::antivirus::{self, Scan, Scanner};
 use crate::api::*;
 use crate::audio::AudioEngine;
 use crate::clean::clean;
 use crate::content::*;
-use crate::group::{Group, GroupEdit, Person};
+use crate::group::{Group, GroupEdit, Person, Wish};
 use crate::media::MediaShared;
 use crate::net::{Net, NetEvent};
 use crate::picture::is_picture;
@@ -54,6 +55,7 @@ mod messages;
 mod moderation;
 mod notes;
 mod notices;
+mod parts;
 mod past;
 mod people;
 mod privacy;
@@ -69,6 +71,7 @@ mod typing;
 mod views;
 mod waking;
 mod watch;
+mod wishes;
 use absence::Absent;
 use alerts::{Burst, Told};
 use call::{Call, Talk};
@@ -172,7 +175,8 @@ pub enum Internal {
     FileSaved {
         conv: ConvId,
         id: MsgId,
-        result: Result<(), Text>,
+        /// What the antivirus said, if it was asked.
+        result: Result<Option<Scan>, Text>,
     },
     /// A file was read from the cache or downloaded.
     Fetched {
@@ -248,6 +252,8 @@ pub struct Engine {
     inflight: HashSet<IdentityKey>,
     call: Option<Call>,
     ringing: HashMap<CallId, (IdentityKey, Instant)>,
+    acts: parts::Acts,
+    wishes: wishes::Wishes,
     statuses: Statuses,
     connected: bool,
     /// As last told.
@@ -267,6 +273,8 @@ pub struct Engine {
     uploads: HashMap<MsgId, Upload>,
     opening: files::Opening,
     saves: HashMap<MsgId, Saving>,
+    /// What looks at files before they are saved.
+    scanner: Scanner,
     /// The largest file that the relay takes, once it told us.
     max_file: u64,
     wallet: Wallet,
@@ -410,6 +418,8 @@ impl Engine {
             inflight: HashSet::new(),
             call: None,
             ringing: HashMap::new(),
+            acts: parts::Acts::default(),
+            wishes: wishes::Wishes::default(),
             statuses: Statuses::default(),
             connected: false,
             conn: ConnState::Connecting { attempt: 0 },
@@ -423,6 +433,7 @@ impl Engine {
             uploads: HashMap::new(),
             opening: files::Opening::default(),
             saves: HashMap::new(),
+            scanner: antivirus::scan,
             max_file: MAX_FILE,
             wallet,
             stocked: false,
@@ -798,7 +809,7 @@ impl Engine {
                 channel,
                 body,
                 reply,
-            } => self.send_text(conv, channel, &body, reply),
+            } => self.send_text(conv, channel, &body, reply, None),
             Command::EditMessage { conv, id, body } => self.change(conv, id, Change::Edit(body)),
             Command::DeleteMessage { conv, id } => self.change(conv, id, Change::Delete),
             Command::Search(text) => self.find(Query {
@@ -821,6 +832,10 @@ impl Engine {
             Command::SetTyping(on) => self.set_typing(on),
             Command::SetLinkPreviews(on) => {
                 self.st.link_previews = on;
+                self.dirty = true;
+            }
+            Command::SetFileScan(on) => {
+                self.st.file_scan = on;
                 self.dirty = true;
             }
             Command::LoadHistory(conv) => {
@@ -869,7 +884,12 @@ impl Engine {
                 };
                 self.send_paths(to, paths, original);
             }
-            Command::SaveFile { conv, id, to } => self.save_file(conv, id, to),
+            Command::SaveFile {
+                conv,
+                id,
+                to,
+                anyway,
+            } => self.save_file(conv, id, to, anyway),
             Command::CancelFile { conv, id } => self.cancel_file(conv, id),
             Command::RecordVoice { conv, channel } => self.record_voice(conv, channel),
             Command::StopRecording { send } => self.stop_recording(send),
@@ -925,12 +945,14 @@ impl Engine {
                 name,
                 color,
                 moderates,
+                by_bots,
             } => {
                 let role = Role {
                     id: 0,
                     name,
                     color,
                     moderates,
+                    by_bots,
                 };
                 self.set_role(group, id, role);
             }
@@ -943,7 +965,7 @@ impl Engine {
                 member,
                 on,
             } => {
-                self.edit_group(group, GroupEdit::GiveRole { role, member, on });
+                self.give_role(group, Wish { role, member, on });
             }
             Command::BanGroupMember {
                 group,
@@ -965,6 +987,21 @@ impl Engine {
             } => {
                 self.edit_group(group, GroupEdit::Bot { bot, reads_all });
             }
+            Command::SendParts {
+                conv,
+                channel,
+                body,
+                reply,
+                parts,
+            } => self.send_parts(conv, channel, &body, reply, parts),
+            Command::SetParts {
+                conv,
+                id,
+                body,
+                parts,
+            } => self.change(conv, id, Change::Parts { body, parts }),
+            Command::Act { conv, on, act } => self.act(conv, on, act),
+            Command::Answer { to, on, answer } => self.answer_act(to, on, answer),
             Command::LeaveCall => self.end_call(),
             Command::SetMuted(m) => self.set_muted(m),
             Command::SetDeafened(d) => self.set_deafened(d),

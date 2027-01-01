@@ -1,0 +1,3 @@
+# Files are the same everywhere: Git for Windows would end their lines with CRLF,
+# and some are compared or compiled in as they are.
+* -text

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hearth-bot"
+version = "0.1.0"
+description = "Write bots for Hearth."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["bot", "chat", "hearth", "end-to-end encryption"]
+classifiers = ["Development Status :: 4 - Beta", "Framework :: AsyncIO", "Topic :: Communications :: Chat", "Typing :: Typed"]
+
+[project.urls]
+Documentation = "https://mgl.github.io/Hearth/bots/create/"
+Source = "https://github.com/mgl/Hearth"
+Changelog = "https://github.com/mgl/Hearth/blob/main/CHANGELOG.md"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["hearth_bot"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["hearth_bot"]
+
+[tool.mypy]
+strict = true
+
+[tool.ruff]
+src = [".", "template", "tests"]
+line-length = 100

@@ -1,6 +1,7 @@
 //! A bot on a real relay, between two people, with a program and webhooks.
 
-use hearth_bot::{Bot, Config};
+use hearth_bot::{Bot, Config, Lang, new};
+use hearth_client::parts::{Act, ActOn, Answer};
 use hearth_client::*;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
@@ -40,6 +41,11 @@ fn program() {
                         "do": "send", "in": e["in"], "text": "x".repeat(9000), "tag": e["in"]
                     }));
                 }
+                Some("vote") => ask(json!({
+                    "do": "send", "in": e["in"], "text": "Pizza?",
+                    "card": {"title": "Vote"},
+                    "rows": [[{"label": "Yes", "name": "yes"}, {"label": "Why", "name": "why"}]]
+                })),
                 Some("die") => std::process::exit(1),
                 Some("file") => {
                     std::fs::write("given.txt", "from the bot").unwrap();
@@ -57,6 +63,18 @@ fn program() {
                 None if e["text"] == "psst" => reply("I read that".into()),
                 None => {}
             },
+            "act" if e["name"] == "yes" => {
+                ask(json!({"do": "aside", "to": e["act"], "text": "you said yes"}));
+                ask(json!({"do": "edit", "message": e["message"], "text": "Pizza!"}));
+            }
+            "act" if e["name"] == "why" => ask(json!({
+                "do": "form", "to": e["act"], "name": "because", "title": "Why?",
+                "questions": [{"name": "why", "label": "Why?"}]
+            })),
+            "act" => ask(json!({
+                "do": "aside", "to": e["act"],
+                "text": format!("because {}", e["answers"]["why"].as_str().unwrap())
+            })),
             "done" if e["tag"] == "poll" => {
                 ask(json!({"do": "react", "message": e["message"], "emoji": "👍"}));
             }
@@ -105,7 +123,16 @@ impl Peer {
         });
     }
 
-    async fn wait<T>(&self, what: &str, mut f: impl FnMut(Event) -> Option<T>) -> T {
+    async fn wait<T>(&self, what: &str, f: impl FnMut(Event) -> Option<T>) -> T {
+        self.wait_for(Duration::from_secs(30), what, f).await
+    }
+
+    async fn wait_for<T>(
+        &self,
+        limit: Duration,
+        what: &str,
+        mut f: impl FnMut(Event) -> Option<T>,
+    ) -> T {
         let found = async {
             loop {
                 if let Some(t) = f(self.0.events.recv().await.unwrap()) {
@@ -113,7 +140,6 @@ impl Peer {
                 }
             }
         };
-        let limit = Duration::from_secs(30);
         let found = tokio::time::timeout(limit, found).await;
         found.unwrap_or_else(|_| panic!("timeout waiting for {what}"))
     }
@@ -124,6 +150,17 @@ impl Peer {
             _ => None,
         })
         .await
+    }
+
+    async fn told(&self, text: &str) {
+        self.wait(text, |e| match e {
+            Event::Answered {
+                answer: Some(Answer::Aside(t)),
+                ..
+            } if t == text => Some(()),
+            _ => None,
+        })
+        .await;
     }
 
     async fn group(&self, members: usize) -> GroupView {
@@ -185,7 +222,7 @@ fn config(relay: &str, owner: &Peer, more: &str) -> String {
     format!(
         "name = 'Echo Bot'\ndata = 'bot'\nrelay = '{relay}'\nowners = ['{}']\n\
          run = ['{}', '--ignored', '--exact', 'program', '--nocapture']\n{more}\n\
-         [commands]\necho = ''\npoll = ''\nbad = ''\ndie = ''\nfile = ''\n",
+         [commands]\necho = ''\npoll = ''\nbad = ''\ndie = ''\nvote = ''\nfile = ''\n",
         identity_to_string(&owner.0.me),
         me.display()
     )
@@ -281,6 +318,40 @@ async fn a_bot_among_people() {
         _ => None,
     });
     assert!(failed.await.contains("8000"));
+
+    // buttons, for the bot and who presses
+    bob.says(games, None, "/vote");
+    let vote = bob.reads("Pizza?").await;
+    assert_eq!(vote.parts.unwrap().card.as_ref().unwrap().title, "Vote");
+    let act = |act, what| Command::Act {
+        conv: games,
+        on: ActOn {
+            message: vote.id,
+            act: [act; 16],
+        },
+        act: what,
+    };
+    bob.0.send(act(1, Act::Press("why".into())));
+    let form = bob.wait("a form", |e| match e {
+        Event::Answered {
+            answer: Some(Answer::Ask(form)),
+            ..
+        } => Some(form),
+        _ => None,
+    });
+    let filled = form.await.fill(&[("why".into(), "hungry".into())]);
+    bob.0.send(act(1, filled.unwrap()));
+    bob.told("because hungry").await;
+    bob.0.send(act(2, Act::Press("yes".into())));
+    bob.told("you said yes").await;
+    bob.wait("no more buttons", |e| match e {
+        Event::MessageChanged(m) if m.body == "Pizza!" => {
+            assert!(m.parts.is_none());
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
 
     // files, both ways
     bob.says(games, None, "/file");
@@ -433,6 +504,140 @@ async fn a_bot_says_what_webhooks_are_given() {
         long.starts_with("HTTP/1.1 422") && long.contains("8000"),
         "{long}"
     );
+    bot.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Each kit, from `hearth-bot new` to a button that someone presses. Those of
+/// `HEARTH_KITS`, which needs their tools: `python,typescript,go,rust`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs Python, Node.js and Go: scripts/kits.sh runs it"]
+async fn the_kits_make_bots_that_work() {
+    let kits = std::env::var("HEARTH_KITS").unwrap();
+    let dir = folder("kits");
+    let (_relay, at) = relay().await;
+    let ann = Peer::start(&at, &dir, "Ann");
+    let link = Invite {
+        id: ann.0.me,
+        name: "Ann".into(),
+        relay: Some(Relay::parse(&at).unwrap()),
+    };
+    for kit in kits.split(',') {
+        let lang = <Lang as clap::ValueEnum>::from_str(kit, true).unwrap();
+        let folder = dir.join(kit);
+        new(&folder, lang, Some(&link.link())).unwrap();
+        let test = lang.test();
+        let mut words = test.split(' ');
+        let test = tokio::process::Command::new(words.next().unwrap())
+            .args(words)
+            .current_dir(&folder)
+            .output();
+        let test = test.await.unwrap();
+        let said = String::from_utf8_lossy(&test.stderr);
+        let out = String::from_utf8_lossy(&test.stdout);
+        assert!(test.status.success(), "{kit}: {out}{said}");
+
+        let text = std::fs::read_to_string(folder.join("bot.toml")).unwrap();
+        let bot = Running::start(&folder, &text).await;
+        let conv = ConvId::Direct(bot.link.id);
+        ann.knows(bot.link.id);
+        // what the / menu shows, once the program is built and says it
+        let id = bot.link.id;
+        let known = |c: &ContactView| c.bot.as_ref().is_some_and(|all| !all.is_empty());
+        ann.wait_for(Duration::from_secs(180), "its commands", |e| match e {
+            Event::Contact(c) if c.id == id && known(&c) => Some(()),
+            _ => None,
+        })
+        .await;
+        // an edit that changes nothing is told to nobody: not twice the same
+        ann.says(conv, None, "/roll 99d9999");
+        let rolled = |m: &MessageView| m.body.starts_with("🎲 99d9999: ");
+        let answer = ann.wait(kit, |e| match e {
+            Event::Message(m) if m.conv == conv && rolled(&m) => Some(m),
+            _ => None,
+        });
+        let answer = answer.await;
+        let on = ActOn {
+            message: answer.id,
+            act: [1; 16],
+        };
+        let act = Act::Press("again:99d9999".into());
+        ann.0.send(Command::Act { conv, on, act });
+        ann.wait("the edit", |e| match e {
+            Event::MessageChanged(m) if m.id == answer.id && m.edited && rolled(&m) => Some(()),
+            _ => None,
+        })
+        .await;
+        ann.told("Rolled again").await;
+        bot.stop().await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Needs Python with discord.py, and Node.js with discord.js (`sdk/discord`).
+#[tokio::test]
+#[ignore = "run by scripts/kits.sh"]
+async fn bots_for_discord_run_as_they_are() {
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/discord");
+    let sdk = sdk.canonicalize().unwrap();
+    let trial = |program, bot| {
+        let trial = tokio::process::Command::new("python3")
+            .arg(sdk.join("trial.py"))
+            .args([env!("CARGO_BIN_EXE_hearth-bot"), program])
+            .arg(sdk.join(bot))
+            .output();
+        async move { (bot, trial.await.unwrap()) }
+    };
+    let (python, node) = tokio::join!(trial("python3", "bot.py"), trial("node", "bot.js"));
+    for (bot, out) in [python, node] {
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{bot}: {said}");
+    }
+}
+
+/// As above, on a real relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "run by scripts/kits.sh"]
+async fn a_bot_for_discord_works() {
+    let dir = folder("discord");
+    let (_relay, at) = relay().await;
+    let ann = Peer::start(&at, &dir, "Ann");
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/discord/bot.py");
+    let text = format!(
+        "name = 'Dice'\ndata = 'bot'\nrelay = '{at}'\nowners = ['{}']\n\
+         run = ['{}', 'discord', 'python3', '{}']\n",
+        identity_to_string(&ann.0.me),
+        env!("CARGO_BIN_EXE_hearth-bot"),
+        sdk.display()
+    );
+    let bot = Running::start(&dir, &text).await;
+    let id = bot.link.id;
+    ann.knows(id);
+    let known = |c: &ContactView| c.bot.as_ref().is_some_and(|all| all.len() > 1);
+    ann.wait_for(Duration::from_secs(60), "its commands", |e| match e {
+        Event::Contact(c) if c.id == id && known(&c) => Some(()),
+        _ => None,
+    })
+    .await;
+    let conv = ConvId::Direct(id);
+    ann.says(conv, None, "/roll 2d6 3");
+    let rolled = ann.reads("2d6 x3").await;
+    let on = ActOn {
+        message: rolled.id,
+        act: [1; 16],
+    };
+    let act = Act::Press("again".into());
+    ann.0.send(Command::Act { conv, on, act });
+    ann.wait("the edit", |e| match e {
+        Event::MessageChanged(m) if m.id == rolled.id && m.body.starts_with("Again, @Ann") => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    // for one person alone: here, they are alone
+    ann.says(conv, None, "/secret");
+    ann.reads("psst").await;
     bot.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
