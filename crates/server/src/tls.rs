@@ -35,6 +35,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::net::TcpStream;
+use tokio_rustls::LazyConfigAcceptor;
+use tokio_rustls::server::TlsStream;
 use x509_parser::prelude::{FromDer, X509Certificate};
 
 /// Rotation period of the browser certificates.
@@ -403,10 +406,14 @@ fn auto(
     })
 }
 
+fn is_app(hello: &ClientHello<'_>) -> bool {
+    let schemes = hello.signature_schemes();
+    schemes.contains(&SignatureScheme::ED25519)
+}
+
 impl ResolvesServerCert for Certs {
     fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let schemes = hello.signature_schemes();
-        if schemes.contains(&SignatureScheme::ED25519) {
+        if is_app(&hello) {
             return Some(self.native.clone());
         }
         match &*self.web.read() {
@@ -499,12 +506,37 @@ pub fn server_config(certs: Arc<Certs>, cluster: bool) -> Result<quinn::ServerCo
 
 /// TLS over TCP for clients whose network blocks UDP. Browsers only trust it
 /// with a CA certificate configured.
-pub fn tcp_config(certs: Arc<Certs>) -> Result<rustls::ServerConfig> {
+#[derive(Clone)]
+pub struct Tcp {
+    app: Arc<rustls::ServerConfig>,
+    browser: Arc<rustls::ServerConfig>,
+}
+
+impl Tcp {
+    pub fn new(certs: &Arc<Certs>) -> Result<Self> {
+        Ok(Self {
+            app: Arc::new(tcp_config(certs.clone(), &TCP_ALPN)?),
+            // Firefox offers HTTP/2 for a WebSocket too, which we do not speak
+            browser: Arc::new(tcp_config(certs.clone(), &TCP_ALPN[1..])?),
+        })
+    }
+
+    pub async fn accept(&self, stream: TcpStream) -> std::io::Result<TlsStream<TcpStream>> {
+        let hello = LazyConfigAcceptor::new(Default::default(), stream).await?;
+        let config = match is_app(&hello.client_hello()) {
+            true => &self.app,
+            false => &self.browser,
+        };
+        hello.into_stream(config.clone()).await
+    }
+}
+
+fn tcp_config(certs: Arc<Certs>, speaks: &[&[u8]]) -> Result<rustls::ServerConfig> {
     let mut tls = rustls::ServerConfig::builder_with_provider(certs.provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
         .with_cert_resolver(certs);
-    tls.alpn_protocols = TCP_ALPN.map(<[u8]>::to_vec).into();
+    tls.alpn_protocols = speaks.iter().map(|p| p.to_vec()).collect();
     tls.max_early_data_size = 0;
     Ok(tls)
 }

@@ -34,12 +34,17 @@ async fn relay(
     (server, cert)
 }
 
+/// What browsers offer for a WebSocket.
+const CHROMIUM: [&[u8]; 1] = [b"http/1.1"];
+const FIREFOX: [&[u8]; 2] = [b"h2", b"http/1.1"];
+
 /// What a browser does: TLS checked against the CA certificate, offering
-/// HTTP/1.1, then the WebSocket handshake to `path`.
+/// `alpn`, then the WebSocket handshake to `path`.
 async fn connect(
     addr: std::net::SocketAddr,
     ca: &rustls::pki_types::CertificateDer<'static>,
     path: &str,
+    alpn: &[&[u8]],
 ) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(ca.clone()).unwrap();
@@ -49,7 +54,7 @@ async fn connect(
         .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
-    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    tls.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
     let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
     let tls = tokio_rustls::TlsConnector::from(Arc::new(tls))
         .connect("localhost".try_into().unwrap(), tcp)
@@ -108,9 +113,13 @@ async fn browsers_connect_over_a_websocket() {
     let (server, ca) = relay(&dir).await;
     tokio::time::timeout(Duration::from_secs(20), async {
         // only the Hearth path
-        assert!(connect(server.addr, &ca, "/other").await.is_err());
+        let other = connect(server.addr, &ca, "/other", &CHROMIUM).await;
+        assert!(other.is_err());
+        connect(server.addr, &ca, WEB_PATH, &CHROMIUM)
+            .await
+            .unwrap();
 
-        let mut ws = connect(server.addr, &ca, WEB_PATH).await.unwrap();
+        let mut ws = connect(server.addr, &ca, WEB_PATH, &FIREFOX).await.unwrap();
         let (mut parser, mut control) = (Parser::default(), Vec::new());
         send(&mut ws, &ClientMsg::Challenge).await;
         let Some(ServerMsg::Challenge { nonce }) = recv(&mut ws, &mut parser, &mut control).await
@@ -152,7 +161,9 @@ async fn browsers_connect_over_a_websocket() {
         }
 
         // a binding to another host is refused
-        let mut ws = connect(server.addr, &ca, WEB_PATH).await.unwrap();
+        let mut ws = connect(server.addr, &ca, WEB_PATH, &CHROMIUM)
+            .await
+            .unwrap();
         let (mut parser, mut control) = (Parser::default(), Vec::new());
         send(&mut ws, &ClientMsg::Challenge).await;
         let Some(ServerMsg::Challenge { nonce }) = recv(&mut ws, &mut parser, &mut control).await

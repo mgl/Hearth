@@ -4,12 +4,12 @@
 use crate::networks::Network;
 use crate::store::{SHARES, Share};
 use crate::telemetry::rejected;
+use crate::tls::Tcp;
 use crate::{Shared, bucket, cluster, conn};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio_rustls::TlsAcceptor;
 
 const TLS_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often what expired goes: a share of the store each time, all of it in
@@ -73,7 +73,7 @@ pub async fn accept_quic(shared: Arc<Shared>, endpoint: quinn::Endpoint) {
 
 /// The same service over TLS/TCP, on the same port, for clients whose network
 /// blocks UDP.
-pub async fn accept_tcp(shared: Arc<Shared>, listener: TcpListener, tls: TlsAcceptor) {
+pub async fn accept_tcp(shared: Arc<Shared>, listener: TcpListener, tls: Tcp) {
     let mut refused = false;
     loop {
         let (stream, remote) = match listener.accept().await {

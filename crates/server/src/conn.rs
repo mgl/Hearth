@@ -104,7 +104,7 @@ pub async fn handle_tcp(
         tracing::debug!(%remote, "tcp: no protocol");
         return;
     };
-    // an app offers the other too, which the relay prefers
+    // the only one that the relay speaks with browsers
     let web = protocol == TCP_ALPN[1];
     let mut binding = [0u8; 32];
     let binding = session

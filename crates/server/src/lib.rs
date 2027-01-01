@@ -293,8 +293,7 @@ async fn run(config: Config) -> Result<ServerHandle> {
     let maintenance = tokio::spawn(tasks::maintain(shared.clone()));
     match tcp {
         Ok(listener) => {
-            let tls = tls::tcp_config(shared.certs.clone())?;
-            let tls = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+            let tls = tls::Tcp::new(&shared.certs)?;
             let accept = tasks::accept_tcp(shared.clone(), listener, tls);
             tasks.push(tokio::spawn(accept));
         }
