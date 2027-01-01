@@ -79,6 +79,8 @@ exclude_globs = [
     # the relay's entry point: arguments, logging, signals (what it
     # computes lives in the library: config, Otel::init)
     "crates/server/src/main.rs",
+    # the same for bots
+    "crates/bot/src/main.rs",
 ]
 exclude_re = [
     # the browser's links in net/link.rs, not compiled natively
@@ -131,6 +133,9 @@ exclude_re = [
     "in (Adapter::log_video|log_voice|or_none|or_dash)$",
     "replace (Adapter::log_video|log_voice|or_none|or_dash) ",
     "replace \\|\\| with && in Adapter::report",
+    # only the log of a bot says it
+    "delete match arm Event::Connection.* in Bot::event",
+    "delete ! in Keeper::attend",
     # the picture that stands for a camera or a screen in the tests
     " in Pattern::start",
     # graphics cards, which CI has none of

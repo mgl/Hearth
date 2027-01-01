@@ -62,6 +62,10 @@ relay refuses anything on the wrong one (`BadRequest`).
    roles, administrators) is a state that administrators send to everyone, ordered so
    that members agree without the relay's help
    ([how](../../security/encryption/#group-administrators)).
+   That state lists the [bots](../../use/bots/) too. The others do not give their
+   key to one that may only read what is addressed to it, nor send it the
+   envelopes: it gets its commands, its mentions and the answers to it over the
+   pairwise sessions.
 4. The client seals the result ([sealed envelopes](../../security/metadata/#sealed-envelopes)):
    the first messages of a session to the recipient's signed prekey, the next
    ones under a key of the session, a group message under a key derived from

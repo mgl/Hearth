@@ -1,0 +1,40 @@
+[package]
+name = "hearth-bot"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+description = "Runs a Hearth bot: a script in any language, webhooks, or both."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "hearth-bot"
+path = "src/main.rs"
+
+[dependencies]
+# without audio nor video: a bot needs no sound card nor graphics card
+hearth-client = { path = "../client", default-features = false }
+hearth-crypto.workspace = true
+hearth-proto.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+clap.workspace = true
+mimalloc.workspace = true
+serde.workspace = true
+serde_json = "1"
+tokio = { workspace = true, features = ["process"] }
+toml = "1"
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["json"] }
+# the webhooks
+hyper = { version = "1.9", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+http-body-util = "0.1.5"
+
+[dev-dependencies]
+hearth-server = { path = "../server" }
+
+[lints]
+workspace = true

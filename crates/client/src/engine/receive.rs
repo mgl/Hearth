@@ -136,7 +136,7 @@ impl Engine {
                 let state = &self.st.groups[&g].state;
                 let may = channel.is_some_and(|c| match change {
                     Change::Pin { .. } => state.writes(&from, &c),
-                    _ => state.reads(&from, &c),
+                    _ => state.hears(&from, &c),
                 });
                 if may {
                     self.changed(conv, from, id, &change);
@@ -171,7 +171,7 @@ impl Engine {
         // but the key of a channel is for no other
         let sealed_for_it = *key == g || *key == state.key_of(channel);
         let channel = channel.name.clone();
-        if !sealed_for_it || !state.reads(&me, &channel) {
+        if !sealed_for_it || !state.hears(&me, &channel) {
             return;
         }
         if !state.writes(&from, &channel) {
@@ -249,6 +249,8 @@ impl Engine {
                 };
                 self.member(from, group, person, hello)
             }
+            DirectContent::Bot(commands) => self.peer_bot(from, commands),
+            DirectContent::ToBot { group, content } => self.told_as_bot(from, ts, group, content),
             DirectContent::Devices => {} // the claim was enough
             DirectContent::Own(_) => {}  // it is not one of ours
             DirectContent::Restored => self.peer_restored(from),

@@ -42,6 +42,14 @@ struct Beat
   presence: Presence
   ask: bool
 
+struct BotAccess
+  id: [u8; 32]
+  reads_all: bool
+
+struct BotCommand
+  name: str
+  about: str
+
 struct Channel
   name: str
   read: Access
@@ -135,6 +143,7 @@ struct GroupState
   roles: [Role]
   holders: {[u8; 32]: [u32]}
   banned: [[u8; 32]]
+  bots: [BotAccess]
   secret: [u8; 32]
   lifetime: option u32
   link: option [u8; 16]
@@ -508,6 +517,8 @@ struct State
   entered: option [u8; 16]
   backups: Backups
   loudness: Loudness
+  bot: option [BotCommand]
+  bots: {[u8; 32]: [BotCommand]}
 
 struct Status
   text: str
@@ -685,6 +696,8 @@ enum Command
   116 UnbanGroupMember { group: [u8; 16], member: [u8; 32] }
   117 RemoveMessage { group: [u8; 16], id: [u8; 16] }
   118 GivePast { group: [u8; 16], on: bool }
+  119 ActAsBot [BotCommand]
+  120 SetBotAccess { group: [u8; 16], bot: [u8; 32], reads_all: bool }
 
 enum ConvId
   0 Direct [u8; 32]
@@ -716,6 +729,8 @@ enum DirectContent
   22 Forwarded Message
   23 Expel { group: [u8; 16], member: [u8; 32], ban: bool }
   24 Past { group: [u8; 16], messages: [Said] }
+  25 Bot [BotCommand]
+  26 ToBot { group: [u8; 16], content: GroupContent }
 
 enum Exchange
   0 Rest u32
@@ -751,6 +766,8 @@ enum GroupEdit
   18 RemoveRole u32
   19 GiveRole { role: u32, member: [u8; 32], on: bool }
   20 Past bool
+  21 AddBots [[u8; 32]]
+  22 Bot { bot: [u8; 32], reads_all: bool }
 
 enum Holds
   0 Picture

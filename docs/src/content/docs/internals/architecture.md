@@ -27,6 +27,7 @@ in [known limits](../../security/limits/).
 | `hearth-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
 | `hearth-video` | Video of calls: which codec, AV1 (libaom, rav1d), the codecs of graphics cards, frames in packets and back, sizes and rates, capture of cameras and screens. |
 | `hearth-client` | Client core: the engine actor, networking, encrypted storage, calls, audio I/O and video. Everything except the UI. |
+| `hearth-bot` | [Bots](../../use/bots/): the client core without an interface, driven by a program over JSON lines, and by webhooks. |
 | `hearth-client-web` | The client core, and the browser's video codec, built as a wasm module for two Web Workers. |
 | `hearth-app` | The GPUI interface, for the desktop app and the browser build. |
 | `hearth-mobile` | The client core as the Android app sees it: what the screens show, kept up to date from the core's events, with Kotlin bindings made by UniFFI. |

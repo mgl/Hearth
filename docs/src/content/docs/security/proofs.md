@@ -20,6 +20,8 @@ and proved against an attacker who holds the network, the relay included
 - **Groups, files and calls**: a removed member or participant reads
   nothing afterwards, a newcomer nothing before; no member passes for
   another in a group; files are put together only as sealed.
+- **Bots**: one that is limited to what is addressed to it reads nothing else,
+  even in league with the relay.
 - **Several devices**: a device counts as someone's only if their root key
   listed it and it speaks for them; the code that adds a device lets in that device
   only.

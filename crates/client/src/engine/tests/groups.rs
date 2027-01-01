@@ -28,6 +28,22 @@ async fn a_group_state_that_makes_no_sense_is_refused_or_repaired() {
 }
 
 #[tokio::test]
+async fn an_administrator_who_leaves_another_names_nobody() {
+    let mut b = Bench::new("other-admin");
+    let group = b.join_group(true);
+    let (member, admin) = (*OTHER, true);
+    b.e.command(Command::SetGroupAdmin {
+        group,
+        member,
+        admin,
+    });
+    b.waiting(*PEER);
+    b.e.command(Command::LeaveGroup(group));
+    let told = b.waiting(*PEER);
+    assert!(matches!(told[..], [DirectContent::GroupLeave { .. }]));
+}
+
+#[tokio::test]
 async fn the_last_administrator_who_leaves_names_another() {
     let mut b = Bench::new("last-admin");
     let me = b.e.me();

@@ -8,6 +8,7 @@ use crate::text::Text;
 use hearth_proto::hex;
 pub use links::{DeviceLink, GroupInvite, Invite, Link, page};
 
+use crate::commands::BotCommand;
 use crate::group::Person;
 use crate::rights::{Access, Role, RoleId};
 use hearth_crypto::sender_key::GroupId;
@@ -660,6 +661,15 @@ pub enum Command {
         group: GroupId,
         on: bool,
     },
+    /// This profile is a bot's, which has these commands.
+    ActAsBot(Vec<BotCommand>),
+    /// Whether a bot gets all that is written in a group, or what is addressed
+    /// to it.
+    SetBotAccess {
+        group: GroupId,
+        bot: IdentityKey,
+        reads_all: bool,
+    },
 }
 
 /// Which messages to find ([`Command::Find`]).
@@ -857,6 +867,8 @@ pub struct ContactView {
     pub calls: bool,
     /// The user compared our safety number with theirs.
     pub verified: bool,
+    /// The commands of who says that they are a bot.
+    pub bot: Option<Vec<BotCommand>>,
 }
 
 /// Messages kept of a stranger, or of a group we have not accepted.
@@ -892,6 +904,8 @@ pub struct GroupView {
     pub moderates: bool,
     /// Whether who joins is given the last messages.
     pub past: bool,
+    /// The members that are bots.
+    pub bots: Vec<BotView>,
     /// Of all its channels.
     pub unread: u32,
     /// The channels with unread messages, and how many.
@@ -909,6 +923,10 @@ pub struct GroupView {
 }
 
 impl GroupView {
+    pub fn bot(&self, id: &IdentityKey) -> Option<&BotView> {
+        self.bots.iter().find(|b| b.id == *id)
+    }
+
     pub fn channel(&self, name: &str) -> Option<&ChannelView> {
         self.channels.iter().find(|c| c.name == name)
     }
@@ -940,6 +958,15 @@ impl GroupView {
     pub fn talking(&self) -> impl Iterator<Item = &IdentityKey> {
         self.rooms.iter().flat_map(|r| &r.people)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotView {
+    pub id: IdentityKey,
+    /// All that is written, rather than what is addressed to it.
+    pub reads_all: bool,
+    /// None if it has not told of any.
+    pub commands: Vec<BotCommand>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -21,6 +21,7 @@ impl Engine {
             left_out: self.left_out_of(&ConvId::Direct(*id)),
             calls: c.calls,
             verified: c.verified,
+            bot: self.st.bots.get(id).cloned(),
         })
     }
 
@@ -32,7 +33,7 @@ impl Engine {
         let gr = self.st.groups.get(g)?;
         let me = self.me();
         // what we no longer read does not call us
-        let unread = || (gr.unread.iter()).filter(|(c, _)| gr.state.reads(&me, c));
+        let unread = || (gr.unread.iter()).filter(|(c, _)| gr.state.hears(&me, c));
         Some(GroupView {
             id: *g,
             name: gr.state.name.clone(),
@@ -44,7 +45,7 @@ impl Engine {
             accepted: gr.accepted,
             members: gr.state.members.clone(),
             channels: (gr.state.channels.iter())
-                .filter(|c| gr.state.reads(&me, &c.name))
+                .filter(|c| gr.state.hears(&me, &c.name))
                 .map(|c| ChannelView {
                     name: c.name.clone(),
                     read: c.read.clone(),
@@ -61,6 +62,13 @@ impl Engine {
                 .collect(),
             moderates: gr.state.moderates(&me, &NOBODY),
             past: gr.state.past,
+            bots: (gr.state.bots.iter())
+                .map(|b| BotView {
+                    id: b.id,
+                    reads_all: b.reads_all,
+                    commands: self.st.bots.get(&b.id).cloned().unwrap_or_default(),
+                })
+                .collect(),
             unread: unread().map(|(_, n)| n).sum(),
             unread_in: unread()
                 .filter(|(_, n)| **n > 0)

@@ -11,6 +11,7 @@ mod audio;
 mod backups;
 mod calls;
 mod clean;
+pub mod commands;
 mod congestion;
 mod content;
 pub mod decoded;
@@ -63,6 +64,7 @@ pub mod fuzz {
     };
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;
+    pub use crate::rights::BotAccess;
     pub use crate::transfer::{accept, clean_name, sniff};
 }
 

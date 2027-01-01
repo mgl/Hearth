@@ -22,15 +22,21 @@ impl Engine {
     pub(super) fn remove_messages(&mut self, g: GroupId, ids: &[MsgId]) {
         let (me, conv) = (self.me(), ConvId::Group(g));
         let mut by_channel: BTreeMap<String, Vec<MsgId>> = BTreeMap::new();
+        let mut bots: BTreeMap<String, BTreeSet<IdentityKey>> = BTreeMap::new();
         for id in ids {
-            let m = self.message(&conv, id).map(|m| (m.from, m.channel.clone()));
-            let Some((from, Some(channel))) = m else {
+            let Some(m) = self.message(&conv, id).cloned() else {
+                continue;
+            };
+            let from = m.from;
+            let Some(channel) = m.channel.clone() else {
                 continue;
             };
             if self.state_of(&g).is_some_and(|s| !s.moderates(&me, &from)) {
                 self.error(text!("You may not delete the messages of this person."));
                 return;
             }
+            let had = bots.entry(channel.clone()).or_default();
+            had.extend(self.bots_for(&g, &m));
             by_channel.entry(channel).or_default().push(*id);
         }
         for (channel, ids) in by_channel {
@@ -38,7 +44,8 @@ impl Engine {
                 return;
             }
             self.messages_removed(g, me, &ids);
-            self.group_send(g, &channel, GroupContent::Remove { ids }, None);
+            let had = bots.remove(&channel).into_iter().flatten().collect();
+            self.group_send_with(g, &channel, had, GroupContent::Remove { ids }, None);
         }
     }
 

@@ -3,9 +3,10 @@
 //! groups, history and voice channels stay sound (`Bench::check`).
 #![no_main]
 
+use hearth_client::commands::BotCommand;
 use hearth_client::fuzz::{
-    Admin, Beat, Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
-    Part, Said,
+    Admin, Beat, Bench, BotAccess, Change, DirectContent, FileRef, GroupContent, GroupState,
+    Message, Own, Part, Said,
 };
 use hearth_client::{
     Access, Audience, Callers, Channel, Command, ConvAlerts, ConvId, GroupId, GroupInvite,
@@ -120,14 +121,14 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     .or_insert_with(OwnSenderKey::generate);
                 bench.group_message(key.encrypt(group, from, &[me], &encode(&c).unwrap()));
             };
-            match what % 29 {
+            match what % 30 {
                 0 | 1 => {
                     let message = Message {
                         reply: (b % 2 == 0).then(|| Reply {
                             to: [a >> 2 & 3; 16],
                             quote: (b % 4 == 0).then(|| name.clone()),
                         }),
-                        file: (what % 29 == 1).then(|| file(b)),
+                        file: (what % 30 == 1).then(|| file(b)),
                         lifetime: (b % 3 == 0).then_some(b.into()),
                         ..Message::text(id, ts, name)
                     };
@@ -196,6 +197,13 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                             .collect(),
                         holders: [(from, [0, 1].into()), (other, [u32::from(a % 3)].into())].into(),
                         banned: vec![everyone[usize::from(b >> 4 & 3)]; usize::from(b >> 7)],
+                        bots: vec![
+                            BotAccess {
+                                id: other,
+                                reads_all: b & 8 == 0,
+                            };
+                            usize::from(b >> 5 & 3)
+                        ],
                         name,
                         secret: [who >> 6; 32],
                         lifetime: (b % 3 == 0).then_some(b.into()),
@@ -268,14 +276,14 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 }
                 7 | 8 if b % 4 == 0 => {
                     let change = change(b >> 2, name);
-                    match what % 29 {
+                    match what % 30 {
                         7 => bench.direct(from, DirectContent::Change { id, change }),
                         _ => say(bench, GroupContent::Change { id, change }),
                     }
                 }
                 7 | 8 => {
                     let message = Message {
-                        file: (what % 29 == 8).then(|| file(b)),
+                        file: (what % 30 == 8).then(|| file(b)),
                         ..Message::text(id, ts, name.clone())
                     };
                     let channel = name;
@@ -509,6 +517,32 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     },
                     _ => Command::GivePast { group, on: b < 128 },
                 }),
+                // bots: theirs, and us as one
+                29 => {
+                    let command = BotCommand {
+                        name: NAMES[usize::from(b >> 2 & 3)].into(),
+                        about: name.clone(),
+                    };
+                    match a % 8 {
+                        0 | 1 => bench.direct(from, DirectContent::Bot(vec![command])),
+                        2 => bench.command(Command::ActAsBot(vec![command])),
+                        3 => bench.command(Command::SetBotAccess {
+                            group,
+                            bot: from,
+                            reads_all: b < 128,
+                        }),
+                        n => {
+                            let content = match n {
+                                4 => GroupContent::Remove { ids: vec![id] },
+                                _ => GroupContent::Message {
+                                    channel: name.clone(),
+                                    message: Message::text(id, ts, name),
+                                },
+                            };
+                            bench.direct(from, DirectContent::ToBot { group, content })
+                        }
+                    }
+                }
                 21 if a % 2 == 0 => bench.command(Command::AddContact { id: from, name }),
                 21 => bench.command(Command::RemoveContact(from)),
                 23 if a % 4 == 0 => bench.command(Command::Block(from)),

@@ -486,6 +486,7 @@ mod tests {
             lifetime: None,
             calls: false,
             verified: false,
+            bot: None,
         }
     }
 
@@ -511,6 +512,7 @@ mod tests {
             banned: Vec::new(),
             under_us: Vec::new(),
             moderates: false,
+            bots: Vec::new(),
             past: true,
             unread: 3,
             unread_in: vec![("general".into(), 3)],

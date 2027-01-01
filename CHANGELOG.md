@@ -60,6 +60,10 @@ The first release. Hearth has:
   empty voice room is told to the others, without a sound.
 - **Discreet connections**: to the network, the app talks to its relay as a
   browser does to a web site. Nothing in clear names Hearth.
+- **Bots and webhooks**: a bot is a member that a program of yours runs, in any
+  language, on your own machine. The app gives it only its commands, its mentions
+  and the answers to it, unless an administrator lets it read everything, which
+  the group is told.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
   you choose, and Hearth reminds you when you have none or an old one. Each

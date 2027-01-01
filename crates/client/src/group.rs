@@ -6,7 +6,7 @@
 use crate::admins;
 use crate::api::{ConvAlerts, MAX_BANNED, MAX_CHANNELS, MAX_MEMBERS, MAX_ROLES, MAX_ROOMS, Status};
 use crate::content::GroupState;
-use crate::rights::{Access, Channel, Role, RoleId, Room};
+use crate::rights::{Access, BotAccess, Channel, Role, RoleId, Room};
 use hearth_crypto::prims::random;
 use hearth_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
@@ -65,6 +65,13 @@ pub enum GroupEdit {
     },
     /// Whether who joins is given the last messages.
     Past(bool),
+    /// Members that are bots, which read what is addressed to them.
+    AddBots(Vec<IdentityKey>),
+    /// What a bot reads.
+    Bot {
+        bot: IdentityKey,
+        reads_all: bool,
+    },
 }
 
 impl GroupEdit {
@@ -125,6 +132,9 @@ impl GroupEdit {
                 known
             }
             Self::Admin { member, on } => {
+                if *on && s.bot(member).is_some() {
+                    return false;
+                }
                 // an administrator may step down, not the last one
                 let may = match member == by {
                     true => !on && s.active().count() > 1,
@@ -210,8 +220,27 @@ impl GroupEdit {
                 changed
             }
             Self::Past(on) => set(&mut s.past, *on),
+            Self::AddBots(bots) => {
+                let added = Self::Add(bots.clone()).apply(by, s);
+                bots.iter().fold(added, |done, b| mark_bot(s, b) || done)
+            }
+            Self::Bot { bot, reads_all } => {
+                let marked = mark_bot(s, bot);
+                let known = s.bots.iter_mut().find(|b| b.id == *bot);
+                known.is_some_and(|b| set(&mut b.reads_all, *reads_all)) || marked
+            }
         }
     }
+}
+
+/// Note that a member is a bot, which reads what is addressed to it. No
+/// administrator is one.
+fn mark_bot(s: &mut GroupState, bot: &IdentityKey) -> bool {
+    let new = s.members.contains(bot) && s.bot(bot).is_none() && s.rank(bot).is_none();
+    if new {
+        s.bots.push(BotAccess::limited(*bot));
+    }
+    new
 }
 
 /// `by` puts `m` out, if they may.
@@ -221,6 +250,7 @@ fn remove(by: &IdentityKey, m: &IdentityKey, s: &mut GroupState) -> bool {
     }
     s.members.retain(|x| x != m);
     s.holders.remove(m);
+    s.bots.retain(|b| b.id != *m);
     s.set_admin(*m, false);
     s.secret = random();
     // the one they may have had lets them in no more
@@ -823,5 +853,27 @@ mod tests {
                 assert_eq!(g.state, *first, "seed {seed}");
             }
         }
+    }
+
+    #[test]
+    fn a_bot_is_marked_once_and_forgotten_as_it_goes() {
+        let bots = |g: &Group| g.state.bots.iter().map(|b| b.id).collect::<Vec<_>>();
+        let reads_all = |bot, reads_all| GroupEdit::Bot { bot, reads_all };
+        let mut g = group();
+        does(
+            &mut g,
+            [
+                (GroupEdit::AddBots(vec![*BOB, *EVE]), true),
+                (GroupEdit::AddBots(vec![*BOB]), false),
+                (GroupEdit::AddBots(vec![*ANN]), false),
+                (reads_all(*ANN, true), false),
+                (reads_all(*BOB, false), false),
+                (reads_all(*BOB, true), true),
+                (admin(*BOB, true), false),
+            ],
+        );
+        assert_eq!(bots(&g), [*BOB, *EVE]);
+        does(&mut g, [(GroupEdit::Remove(*BOB), true)]);
+        assert_eq!(bots(&g), [*EVE]);
     }
 }

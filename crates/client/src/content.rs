@@ -6,7 +6,8 @@
 
 use crate::admins::{self, Admin};
 use crate::api::{CallId, Command, ConvId, MsgId, Pin, Presence, Preview, Reply, Status};
-use crate::rights::{Channel, Role, RoleId, Room};
+use crate::commands::BotCommand;
+use crate::rights::{BotAccess, Channel, Role, RoleId, Room};
 use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::media::MediaKey;
 use hearth_crypto::prims::{random, sha256};
@@ -36,6 +37,8 @@ pub struct GroupState {
     pub holders: BTreeMap<IdentityKey, BTreeSet<RoleId>>,
     /// They do not come back, whoever adds them or whatever link they have.
     pub banned: Vec<IdentityKey>,
+    /// The members that are bots, and what each reads.
+    pub bots: Vec<BotAccess>,
     /// Shared secret of the members: the key of the group's envelopes and of
     /// its calls, so the relay can link neither to the group.
     pub secret: [u8; 32],
@@ -65,6 +68,7 @@ impl GroupState {
             roles: Vec::new(),
             holders: BTreeMap::new(),
             banned: Vec::new(),
+            bots: Vec::new(),
             secret: random(),
             lifetime: None,
             link: None,
@@ -134,17 +138,27 @@ impl GroupState {
         let before = self.members.len();
         self.members.retain(|m| m != who);
         self.holders.remove(who);
+        self.bots.retain(|b| b.id != *who);
         admins::leave(&mut self.admins, who);
         if self.active().next().is_none()
-            && let Some(first) = self.members.first().copied()
+            && let Some(first) = self.heir(who)
         {
             self.set_admin(first, true);
         }
         self.members.len() < before
     }
 
-    /// Whether it changed anything.
+    /// The first member but `who`: a bot if there is nobody else.
+    pub fn heir(&self, who: &IdentityKey) -> Option<IdentityKey> {
+        let others = || self.members.iter().filter(|m| *m != who);
+        let person = others().find(|m| self.bot(m).is_none());
+        person.or_else(|| others().next()).copied()
+    }
+
+    /// Whether it changed anything. A bot alone with others takes the group
+    /// over as a person would: nobody is left to say what it reads.
     pub fn set_admin(&mut self, id: IdentityKey, active: bool) -> bool {
+        self.bots.retain(|b| !active || b.id != id);
         admins::set(&mut self.admins, id, active)
     }
 
@@ -351,6 +365,13 @@ pub enum DirectContent {
     Past {
         group: GroupId,
         messages: Vec<Said>,
+    },
+    /// We are a bot, and these are its commands.
+    Bot(Vec<BotCommand>),
+    /// What a member says in a group to a bot that does not read the rest.
+    ToBot {
+        group: GroupId,
+        content: GroupContent,
     },
 }
 
@@ -590,5 +611,24 @@ mod tests {
             !s.set_admin(*EVE, false) && s.admins.len() == 2,
             "never one"
         );
+    }
+
+    #[test]
+    fn a_bot_that_goes_or_runs_the_group_is_none_there_any_more() {
+        let bots = |s: &GroupState| s.bots.iter().map(|b| b.id).collect::<Vec<_>>();
+        let mut s = state(&[admin(*ANN, 1, true)]);
+        s.bots = [*BOB, *EVE].map(BotAccess::limited).to_vec();
+        s.set_admin(*BOB, false);
+        assert_eq!(bots(&s), [*BOB, *EVE]);
+        assert!(s.depart(&BOB));
+        assert_eq!(bots(&s), [*EVE]);
+        // nobody else is left
+        assert!(s.depart(&ANN));
+        assert!(s.active().eq([&*EVE]) && s.bots.is_empty());
+
+        let mut s = state(&[admin(*ANN, 1, true)]);
+        s.bots = [*BOB, *EVE].map(BotAccess::limited).to_vec();
+        s.set_admin(*BOB, true);
+        assert_eq!(bots(&s), [*EVE]);
     }
 }

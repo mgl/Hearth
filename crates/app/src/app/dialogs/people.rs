@@ -159,8 +159,10 @@ impl HearthApp {
         self.select(Some(ConvId::Direct(id)), None, window, cx);
     }
 
+    /// Whether we can call them now. A bot takes no calls.
     pub(in crate::app) fn can_call(&self, id: &IdentityKey) -> bool {
-        let known = self.contacts.get(id).is_some_and(|c| c.accepted);
+        let contact = self.contacts.get(id);
+        let known = contact.is_some_and(|c| c.accepted && c.bot.is_none());
         known && self.call.is_none() && !self.blocked.contains_key(id)
     }
 
@@ -188,6 +190,8 @@ impl HearthApp {
                 this.client.send(Command::StartCall(id));
                 this.close_modal(window, cx);
             }));
+        let bot = contact.is_some_and(|c| c.bot.is_some())
+            || self.groups.values().any(|g| g.bot(&id).is_some());
         let rename = Button::new("rename-contact").icon(I::Pencil).quiet(p);
         let rename = rename.small().tooltip(t!("Rename…")).on_click(cx.listener(
             move |this, _: &ClickEvent, window, cx| this.open_rename_contact(id, window, cx),
@@ -214,6 +218,7 @@ impl HearthApp {
                                             .child(self.name_of(&id)),
                                     )
                                     .children(self.is_verified(&id).then(|| verified_mark(18., p)))
+                                    .when(bot, |d| d.child(bots::badge(p)))
                                     .children(contact.is_some().then_some(rename)),
                             )
                             .children(about.map(|a| small(a, p)))

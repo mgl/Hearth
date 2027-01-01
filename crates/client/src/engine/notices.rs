@@ -177,9 +177,11 @@ impl Engine {
         }
     }
 
-    fn name_in(&self, conv: &ConvId, person: &IdentityKey) -> String {
+    pub(super) fn name_in(&self, conv: &ConvId, person: &IdentityKey) -> String {
         if let Some(c) = self.st.contacts.get(person) {
-            return c.name.clone();
+            // the user may have given them none
+            let own = c.announced.clone().filter(|_| c.name == short(person));
+            return own.unwrap_or_else(|| c.name.clone());
         }
         let ConvId::Group(g) = conv else {
             return short(person);
@@ -294,6 +296,17 @@ mod tests {
         // nothing is kept of who is not even a request
         b.flood(ConvId::Direct(person(9)), person(9), 1);
         assert_eq!(b.e.st.left_out.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_contact_goes_by_the_name_we_gave_else_by_their_own() {
+        let mut b = Bench::new("told-contact");
+        b.is_friend(*PEER, &short(&PEER));
+        assert_eq!(b.e.name_in(&DIRECT, &PEER), short(&PEER));
+        b.e.st.contacts.get_mut(&*PEER).unwrap().announced = Some("Robert".into());
+        assert_eq!(b.e.name_in(&DIRECT, &PEER), "Robert");
+        b.is_friend(*PEER, "Bob");
+        assert_eq!(b.e.name_in(&DIRECT, &PEER), "Bob");
     }
 
     #[tokio::test]

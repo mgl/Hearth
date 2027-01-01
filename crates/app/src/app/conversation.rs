@@ -658,6 +658,8 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Option<Button> {
         match conv {
+            // a bot takes no calls
+            ConvId::Direct(peer) if self.is_bot(&conv, &peer) => None,
             ConvId::Direct(peer) => {
                 let call = Button::new("call").icon(I::Phone);
                 let call = match self.narrow {

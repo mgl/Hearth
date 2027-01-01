@@ -714,6 +714,7 @@ impl HearthApp {
                                         .text_color(color)
                                         .hover(|s| s.underline()),
                                 )
+                                .when(self.is_bot(&m.conv, &m.from), |d| d.child(bots::badge(p)))
                                 .child(small(fmt_clock(m.ts), p).flex_none()),
                         )
                         .children(m.reply.as_ref().map(|r| self.render_quote(ix, r, p, cx)))
