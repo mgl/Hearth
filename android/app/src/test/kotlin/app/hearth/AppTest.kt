@@ -1,6 +1,10 @@
 package app.hearth
 
+import android.Manifest.permission.RECORD_AUDIO
+import android.app.Application
+import android.app.NotificationManager
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.captureToImage
@@ -12,7 +16,15 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import app.hearth.core.Block
+import app.hearth.core.BlockKind
+import app.hearth.core.Change
+import app.hearth.core.Passage
+import app.hearth.core.Preview
+import app.hearth.core.Ringing
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.LuminanceSource
 import com.google.zxing.RGBLuminanceSource
@@ -27,11 +39,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The whole app but the camera and the key store, against a real relay. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w400dp-h800dp-xhdpi", application = android.app.Application::class)
+@Config(sdk = [36], qualifiers = "w400dp-h800dp-xhdpi", application = Application::class)
 class AppTest {
     @get:Rule val compose = createComposeRule()
     @get:Rule val folder = TemporaryFolder()
@@ -72,8 +85,39 @@ class AppTest {
 
     @Test
     fun aPhoneJoinsAndWrites() {
-        val session = Session(folder.root.resolve("profile"), "Phone") { "key" }
-        compose.setContent { HearthTheme { App(session) } }
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val notices = Notices(context)
+        val waking = Waking(context)
+        var refused = false
+        val calls = mutableListOf<Boolean>()
+        val outside =
+            object : Outside {
+                lateinit var session: Session
+
+                override fun alert(alert: Change.Alert) = notices.alert(alert)
+
+                override fun ringing(call: Ringing) = notices.ringing(call)
+
+                override fun ringingOver(call: String) = notices.ringingOver(call)
+
+                override fun inCall(on: Boolean) {
+                    calls += on
+                }
+
+                override fun unread(conversations: Set<String>) = notices.keepOnly(conversations)
+
+                override fun wakeKey(key: ByteArray?) {
+                    assertEquals(65, key?.size)
+                    waking.relay(session, key)
+                }
+
+                override fun notWoken() {
+                    refused = true
+                }
+            }
+        val session = Session(folder.root.resolve("profile"), "Phone", outside) { "key" }
+        outside.session = session
+        compose.setContent { HearthTheme { App(session, waking) } }
         see("Scan the code")
         picture("1-join")
 
@@ -92,6 +136,19 @@ class AppTest {
         see("Are you coming on Sunday?")
         picture("3-home")
 
+        // no push service here: the user is told
+        compose.onNodeWithText("Turn on").performClick()
+        compose.onNodeWithContentDescription("Notifications").performClick()
+        see("This phone has no push service")
+        picture("5-notifications")
+        compose.onNodeWithText("Close").performClick()
+        // an address that the relay does not take
+        session.wakeAt("https://example.org/", ByteArray(65) { 4 }, ByteArray(16))
+        compose.waitUntil("the relay to refuse", 10_000) {
+            compose.waitForIdle()
+            refused
+        }
+
         compose.onNodeWithText("Sam").performClick()
         see("Are you coming on Sunday?")
         compose.onNode(hasSetTextAction()).performTextInput("Yes, see you there!")
@@ -105,9 +162,100 @@ class AppTest {
             compose.waitForIdle()
             session.home!!.conversations.all { it.unread == 0u }
         }
+
+        // Sam answers, then calls back
+        shadowOf(context).grantPermissions(RECORD_AUDIO)
+        compose.onNodeWithContentDescription("Call").performClick()
+        see("Call in progress")
+        picture("7-call")
+        compose.onNodeWithContentDescription("Mute").performClick()
+        compose.waitUntil("a closed microphone", 10_000) {
+            compose.waitForIdle()
+            session.home!!.inCall!!.muted
+        }
+        compose.onNodeWithContentDescription("Hang up").performClick()
+        see("Incoming call")
+        picture("8-ringing")
+        compose.onNodeWithText("Answer").performClick()
+        see("Call in progress")
+        compose.onNodeWithContentDescription("Hang up").performClick()
+        compose.waitUntil("the end of the call", 10_000) {
+            compose.waitForIdle()
+            session.home!!.inCall == null
+        }
+        assertEquals(listOf(true, false, true, false), calls)
+
         compose.onNodeWithContentDescription("Back").performClick()
         see("Hiking")
         assertNull(session.failure)
+    }
+
+    @Test
+    fun aMessageShowsItsFormAndWhatItHidesOnceTouched() {
+        val plain = Passage("", false, false, false, false, false, null)
+        val text =
+            listOf(
+                plain.copy(text = "See "),
+                plain.copy(text = "you", bold = true, italic = true),
+                plain.copy(text = " at "),
+                plain.copy(text = "Sam’s", hidden = true),
+                plain.copy(text = ", "),
+                plain.copy(text = "not mine", struck = true),
+                plain.copy(text = " "),
+                plain.copy(text = "ok()", code = true),
+            )
+        val blocks =
+            listOf(
+                Block(BlockKind.QUOTE, listOf(plain.copy(text = "Where is the party?"))),
+                Block(BlockKind.TEXT, text),
+                Block(BlockKind.CODE, listOf(plain.copy(text = "fun main() {\n    println(1)\n}"))),
+            )
+        compose.setContent {
+            HearthTheme {
+                Column {
+                    MessageText(blocks)
+                    PreviewCard(Preview("https://example.org", "A page", "What it says"))
+                }
+            }
+        }
+        see("See you at ■■■■■, not mine")
+        picture("9-form")
+        compose.onNodeWithText("See you", substring = true).performFirstLinkClick()
+        see("See you at Sam’s, not mine")
+    }
+
+    @Test
+    @Config(qualifiers = "+fr")
+    fun aFrenchPhoneSpeaksFrench() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals("fr", context.getString(R.string.language))
+        val session = Session(folder.root.resolve("profile"), "Phone", Nobody) { "key" }
+        compose.setContent { HearthTheme { App(session, Waking(context)) } }
+        see("Scanner le code")
+        picture("6-french")
+    }
+
+    @Test
+    fun aNotificationGoesOnceItsConversationIsRead() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun shown() = manager.activeNotifications.map { it.tag }.toSet()
+        val notices = Notices(context)
+        for (body in listOf("hello", "are you there?")) {
+            notices.alert(Change.Alert("@sam", null, "Sam", body, false))
+        }
+        notices.alert(Change.Alert("#hiking", "general", "Alex, Hiking", "Sunday?", false))
+        notices.ringing(Ringing("07", "Sam"))
+        assertEquals(setOf("@sam", "#hiking", "07"), shown())
+
+        val group = manager.activeNotifications.single { it.tag == "#hiking" }.notification
+        val opens = shadowOf(group.contentIntent).savedIntent
+        assertEquals(Place("#hiking", "general"), Notices.place(opens))
+
+        notices.keepOnly(setOf("#hiking"))
+        assertEquals(setOf("#hiking", "07"), shown())
+        notices.ringingOver("07")
+        assertEquals(setOf("#hiking"), shown())
     }
 
     @Test
@@ -124,4 +272,20 @@ class AppTest {
         val pixels = IntArray(size * size) { if (dots[it % size, it / size]) 0 else 0xffffff }
         return RGBLuminanceSource(size, size, pixels)
     }
+}
+
+private object Nobody : Outside {
+    override fun alert(alert: Change.Alert) = Unit
+
+    override fun ringing(call: Ringing) = Unit
+
+    override fun inCall(on: Boolean) = Unit
+
+    override fun ringingOver(call: String) = Unit
+
+    override fun unread(conversations: Set<String>) = Unit
+
+    override fun wakeKey(key: ByteArray?) = Unit
+
+    override fun notWoken() = Unit
 }

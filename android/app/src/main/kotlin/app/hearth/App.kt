@@ -20,14 +20,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.hearth.core.Account
 import app.hearth.core.Connection
 
 @Composable
-fun App(session: Session) {
+fun App(session: Session, waking: Waking) {
     val snackbar = remember { SnackbarHostState() }
+    val notACode = stringResource(R.string.not_a_code)
+    LaunchedEffect(session.notACode) {
+        if (session.notACode) {
+            session.notACode = false
+            session.error = notACode
+        }
+    }
     LaunchedEffect(session.error) {
         session.error?.let {
             snackbar.showSnackbar(it, withDismissAction = true)
@@ -41,20 +49,24 @@ fun App(session: Session) {
             val open = home?.conversations?.find { it.id == place?.conversation }
             when {
                 session.failure != null ->
-                    Notice("This profile does not open", session.failure.orEmpty())
+                    Notice(stringResource(R.string.does_not_open), session.failure.orEmpty())
                 home == null || home.account == Account.LOADING -> Loading()
                 home.account == Account.NEW -> JoinScreen(session, home.joining, home.check)
                 home.account == Account.REMOVED ->
                     Notice(
-                        "This phone was removed",
-                        "Your main device took it off your identity. What it had stays here " +
-                            "until you uninstall Hearth.",
+                        stringResource(R.string.removed),
+                        stringResource(R.string.removed_how),
                     )
-                open != null && place != null -> {
-                    BackHandler { session.leave() }
-                    ConversationScreen(session, open, place, home.connection)
-                }
-                else -> HomeScreen(session, home)
+                else ->
+                    Column {
+                        Calls(session, home)
+                        if (open != null && place != null) {
+                            BackHandler { session.leave() }
+                            ConversationScreen(session, open, place, home)
+                        } else {
+                            HomeScreen(session, waking, home)
+                        }
+                    }
             }
             // not at the bottom, where people write
             SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter))
@@ -85,8 +97,8 @@ fun ConnectionBar(connection: Connection) {
     val text =
         when (connection) {
             is Connection.Connected -> return
-            is Connection.Connecting -> "Connecting…"
-            is Connection.Offline -> "Offline: ${connection.reason}"
+            is Connection.Connecting -> stringResource(R.string.connecting)
+            is Connection.Offline -> stringResource(R.string.offline, connection.reason)
         }
     Text(
         text,

@@ -252,6 +252,8 @@ mod tests {
             read_by: Vec::new(),
             expires: None,
             call: None,
+            preview: None,
+            forwarded: false,
         };
         let all = [(1, false), (2, false), (3, true), (4, false)].map(|(i, o)| message(i, o));
         for (n, first) in [(0, None), (1, Some(4)), (2, Some(2)), (9, Some(1))] {

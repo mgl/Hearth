@@ -68,6 +68,8 @@ android {
         }
     }
 
+    // the user can choose another language than that of the phone
+    androidResources.generateLocaleConfig = true
     buildFeatures.compose = true
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
 
@@ -112,6 +114,8 @@ dependencies {
     implementation(variantOf(libs.jna) { artifactType("aar") })
     implementation(libs.lifecycle)
     implementation(libs.material3)
+    implementation(libs.unifiedpush)
+    implementation(libs.unifiedpush.fcm)
     implementation(libs.zxing)
     debugImplementation(libs.ui.test.manifest)
 

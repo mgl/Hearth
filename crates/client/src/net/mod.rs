@@ -62,8 +62,10 @@ pub enum NetEvent {
         max_file: u64,
         /// Seconds.
         keep_messages: u64,
+        keep_files: u64,
         /// What the relay calls itself, as it says it.
         name: String,
+        waking: Waking,
         tcp: bool,
     },
     Offline {
@@ -75,6 +77,15 @@ pub enum NetEvent {
     /// desktop; current + next browser certificate hashes on the web).
     Pins,
     Msg(Box<ServerMsg>),
+}
+
+/// How a relay wakes us when we are away.
+#[derive(Debug, Default)]
+pub struct Waking {
+    /// What an address must be made for; `None` if it wakes nobody.
+    pub key: Option<hearth_proto::WakeKey>,
+    /// The address that it has.
+    pub at: Option<Box<hearth_proto::WakeAddress>>,
 }
 
 /// Receives media datagrams (on the network task).
@@ -357,7 +368,9 @@ pub(crate) struct Connected<S: Link> {
     pub pass: Option<hearth_proto::Pass>,
     pub max_file: u64,
     pub keep_messages: u64,
+    pub keep_files: u64,
     pub name: String,
+    pub waking: Waking,
 }
 
 /// Say `hello` on a session just opened, and hear whether the relay lets us in.
@@ -376,7 +389,10 @@ async fn greet<S: Link>(
             pass,
             max_file,
             keep_messages,
+            keep_files,
             name,
+            wake_key: key,
+            wake: at,
         }) => Ok(Connected {
             session,
             send,
@@ -386,7 +402,9 @@ async fn greet<S: Link>(
             pass,
             max_file,
             keep_messages,
+            keep_files,
             name,
+            waking: Waking { key, at },
         }),
         Some(ServerMsg::Error { code, .. }) => anyhow::bail!("server refused: {code:?}"),
         other => anyhow::bail!("unexpected greeting {other:?}"),
@@ -539,7 +557,9 @@ async fn drive<S: Link>(
         pass,
         max_file,
         keep_messages,
+        keep_files,
         name,
+        waking,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
     // This connection answers the wakes before it. One left behind would have a
@@ -584,7 +604,9 @@ async fn drive<S: Link>(
         pass,
         max_file,
         keep_messages,
+        keep_files,
         name,
+        waking,
         tcp: session.over_tcp(),
     });
 
@@ -914,6 +936,8 @@ mod tests {
                     pass: None,
                     max_file: 0,
                     keep_messages: 0,
+                    keep_files: 0,
+                    waking: Waking::default(),
                     name: String::new(),
                 };
                 let sink: DatagramSink = Arc::new(|_| {});

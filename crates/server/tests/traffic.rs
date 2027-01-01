@@ -5,8 +5,9 @@ mod common;
 use bytes::Bytes;
 use common::Peer;
 use common::metrics::Exported;
+use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::media::{MAX_MEDIA_PACKET, STAMP_LEN};
-use hearth_proto::{ClientMsg, ServerMsg};
+use hearth_proto::{ClientMsg, Recipient, ServerMsg, WakeAddress, WakeKey};
 use std::time::Duration;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -143,7 +144,44 @@ async fn messages_calls_and_connections_are_counted() {
     let expected: Vec<_> = requests.zip([1, 1, 2, 1]).collect();
     assert_eq!(count("request.duration"), expected);
 
-    for p in [a, b, c, anon] {
+    // one who is away is woken, or not: nobody can seal for this key
+    let prekeys = PrekeyStore::new(hearth_proto::now_millis());
+    let publish = ClientMsg::PublishBundle {
+        key: Box::new(b.id.key().clone()),
+        signed_prekey: Box::new(prekeys.signed_prekey(&b.id)),
+        pass: common::PASS,
+        wake: Some(Box::new(WakeAddress {
+            url: "https://fcm.googleapis.com/fcm/send/x".into(),
+            key: WakeKey([4; 65]),
+            auth: [1; 16],
+        })),
+    };
+    b.send(&publish).await;
+    assert_eq!(b.sync().await, []);
+    let who = b.id.public;
+    b.session.close(0, b"");
+    let mut woken = Vec::new();
+    for req in 10..110 {
+        let to = Recipient {
+            who,
+            pass: Some(common::PASS),
+            wake: true,
+        };
+        let (to, payload) = (vec![to], vec![0]);
+        anon.send(&ClientMsg::Send { req, to, payload }).await;
+        anon.sync().await;
+        woken = count("wakes");
+        if !woken.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        matches!(&woken[..], [(result, 1..)] if result == "result=failed"),
+        "{woken:?}"
+    );
+
+    for p in [a, c, anon] {
         p.session.close(0, b"");
     }
     let mut left = Vec::new();

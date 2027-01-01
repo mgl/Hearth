@@ -21,6 +21,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # the address of the website when it has its own domain; empty otherwise.
+  # Invite links lead there (crates/client/src/api/links.rs).
+  HEARTH_SITE: ${{ vars.HEARTH_SITE }}
   # no debug info in dev and test builds: smaller caches, faster links
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"

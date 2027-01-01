@@ -150,7 +150,7 @@ impl HearthApp {
                     .flex_none()
                     .px_4()
                     .gap_2()
-                    .child(gpui::img(crate::assets::LOGO).size(px(24.)))
+                    .child(super::parts::mark(24., p.side_fg))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -580,6 +580,8 @@ impl HearthApp {
             (None, false) => messages::excerpt(m, &[]),
         });
         let status = c.status.as_ref().map(|s| s.text.clone());
+        let typing = self.who_types(ConvId::Direct(c.id), None);
+        let text = typing.or(text);
         // it takes the second line while there is nothing else to show there
         let (beside, below) = match text {
             Some(text) => (status, Some(text)),
@@ -847,10 +849,17 @@ impl HearthApp {
         let face = self.face(&self.me, 32.);
         let face = status::marked(face, 32., p.card, |width| Some(dot(color, width)));
         let face = voice_ring(face, speaking, p);
-        let about = self.own_state().unwrap_or(status);
+        // the delay is of no use every day: it shows under the pointer, and in
+        // the settings
+        let about = self.own_state().unwrap_or_else(|| match self.conn {
+            ConnState::Connected { .. } if !self.removed => t!("Online").into(),
+            _ => status.clone(),
+        });
         let reconnect = self.reconnect_button(p, cx);
         let offline = reconnect.is_some();
-        let me = self.status_button(face, about, p, cx).into_any_element();
+        let me = self
+            .status_button(face, about, status, p, cx)
+            .into_any_element();
         h_flex()
             .h(scaled(64.))
             .flex_none()
@@ -884,9 +893,9 @@ impl HearthApp {
             // offline, the button above takes its place: what is said there
             // needs the room
             .when(!offline, |d| {
-                let copy = Button::new("copy-id").icon(I::Copy).quiet(p);
-                d.child(copy.tooltip(t!("Copy my invite link")).on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx)),
+                let invite = Button::new("invite").icon(I::UserPlus).quiet(p);
+                d.child(invite.tooltip(t!("Invite a friend")).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.open_invite(window, cx)),
                 ))
             })
             .child(

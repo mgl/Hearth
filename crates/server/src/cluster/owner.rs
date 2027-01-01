@@ -6,6 +6,7 @@ use super::{Delivery, Event, Holds, Lacks, Mailbox, Refused, Reply, Request};
 use crate::Shared;
 use crate::sessions::Delivered;
 use crate::store::{Added, OTK_LOW_WATERMARK, Queued, Share};
+use crate::wake;
 use bytes::Bytes;
 use hearth_crypto::token::Grant;
 use hearth_proto::{ErrorCode, IdentityKey, Pass, Recipient, now_millis};
@@ -14,6 +15,8 @@ use std::sync::Arc;
 
 /// People for whom messages that found no room are counted.
 const REFUSED_MAX: usize = 100_000;
+/// Of [`Attached::unread`]: one is enough to wake.
+const UNREAD_MAX: usize = 1000;
 
 /// Where an identity is signed in.
 pub struct Attached {
@@ -23,6 +26,9 @@ pub struct Attached {
     pass: Option<Pass>,
     /// The relay it is connected to; `None`: this one.
     link: Option<Arc<Link>>,
+    /// Messages worth waking it that it has not acknowledged: its connection
+    /// may be dead already, as when a phone sleeps.
+    unread: Vec<u64>,
 }
 
 impl Attached {
@@ -101,12 +107,13 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
     let now = now_millis();
     match request {
         Request::Enqueue { ts, payload, to } => {
-            let message = |(to, id)| {
+            let message = |(to, id): (Recipient, _)| {
                 let message = Queued {
                     id,
                     ts,
                     payload: payload.clone(),
                     stranger: true,
+                    wake: to.wake,
                 };
                 (to, message)
             };
@@ -126,6 +133,7 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
                 since,
                 pass: None,
                 link: link.cloned(),
+                unread: Vec::new(),
             };
             let sharing = shared.clone();
             let attach = move |st: &mut Share| Ok(attach(&sharing, st, identity, new, fresh, now));
@@ -293,21 +301,50 @@ async fn enqueue(
             Added::Full => return Delivery::Full,
             Added::New => {}
         }
-        let attached = sharing.attached.lock();
-        let there = attached.get(who);
-        match there.and_then(|a| a.deliver(&sharing, *who, m.clone())) {
+        let wakes = m.wake && !m.stranger;
+        let mut attached = sharing.attached.lock();
+        let there = attached.get_mut(who);
+        let sent = there.and_then(|a| {
+            let sent = a.deliver(&sharing, *who, m.clone())?;
+            if wakes && sent != Delivered::Acknowledged && a.unread.len() < UNREAD_MAX {
+                a.unread.push(m.id);
+            }
+            Some(sent)
+        });
+        match sent {
             Some(Delivered::Acknowledged) => {
                 // else it comes once more
                 let _ = st.ack(who, &[m.id]);
                 Delivery::Online
             }
             Some(_) => Delivery::Online,
-            None => Delivery::Queued,
+            None => {
+                if wakes {
+                    wake_once(&sharing, *who);
+                }
+                Delivery::Queued
+            }
         }
     };
     let ended = shared.store.enqueue(messages, push).await?;
     shared.store.synced().await?;
     Ok(ended)
+}
+
+/// Wake `who`: the first of its owners does.
+fn wake_once(shared: &Arc<Shared>, who: IdentityKey) {
+    let owners = shared.cluster.view().owners(&who);
+    if owners.first() == Some(&shared.cluster.here()) {
+        wake::wake(shared, who);
+    }
+}
+
+/// `who` has these messages.
+pub fn ack(shared: &Shared, who: IdentityKey, ids: Vec<u64>) {
+    if let Some(a) = shared.attached.lock().get_mut(&who) {
+        a.unread.retain(|id| !ids.contains(id));
+    }
+    shared.store.ack(who, ids);
 }
 
 /// These messages, of strangers or not, found no room.
@@ -367,6 +404,7 @@ fn attach(
                 return None;
             }
             old.replaced(shared, identity);
+            new.unread.clone_from(&old.unread);
         }
         attached.insert(identity, new);
     }
@@ -401,27 +439,36 @@ fn missing(st: &Share, who: &IdentityKey, there: Holds) -> Result<Lacks, ErrorCo
 }
 
 /// Connection `conn` of relay `node` is gone.
-pub fn detach(shared: &Shared, node: &str, identity: &IdentityKey, conn: u64) {
+pub fn detach(shared: &Arc<Shared>, node: &str, identity: &IdentityKey, conn: u64) {
     remove(shared, Some(node), identity, conn);
 }
 
 /// Connection `conn` of this relay is gone.
-pub fn detach_here(shared: &Shared, identity: &IdentityKey, conn: u64) {
+pub fn detach_here(shared: &Arc<Shared>, identity: &IdentityKey, conn: u64) {
     remove(shared, None, identity, conn);
 }
 
-fn remove(shared: &Shared, node: Option<&str>, identity: &IdentityKey, conn: u64) {
+fn remove(shared: &Arc<Shared>, node: Option<&str>, identity: &IdentityKey, conn: u64) {
     let mut attached = shared.attached.lock();
     let there = attached.get(identity);
     if there.is_some_and(|a| (a.node(), a.conn) == (node, conn)) {
-        attached.remove(identity);
+        let gone = attached.remove(identity);
+        if gone.is_some_and(|a| !a.unread.is_empty()) {
+            wake_once(shared, *identity);
+        }
     }
 }
 
 /// A link is down, and its relay's clients out of reach.
-pub fn detach_all(shared: &Shared, link: &Arc<Link>) {
+pub fn detach_all(shared: &Arc<Shared>, link: &Arc<Link>) {
     let there = |a: &Attached| a.link.as_ref().is_some_and(|l| l.id == link.id);
-    shared.attached.lock().retain(|_, a| !there(a));
+    shared.attached.lock().retain(|who, a| {
+        let gone = there(a);
+        if gone && !a.unread.is_empty() {
+            wake_once(shared, *who);
+        }
+        !gone
+    });
 }
 
 #[cfg(test)]
@@ -444,6 +491,39 @@ mod tests {
         assert_eq!(refused.len(), REFUSED_MAX);
         assert!(!refused.contains_key(&all[REFUSED_MAX].0));
         assert_eq!(refused[&all[0].0].strangers, 2, "those there still are");
+    }
+
+    #[tokio::test]
+    async fn only_who_was_on_a_link_that_is_down_is_woken() {
+        use crate::cluster::{front, tests};
+        use crate::wake::tests::{address, asked_at_last, asked_soon, service};
+        let relays = tests::relays(3).await;
+        let (here, owner) = (&relays[0].shared, &relays[1].shared);
+        let (url, mut asked) = service("201 Created").await;
+        for wake in [false, true] {
+            let who = tests::owned_by(&relays[0], [1, 2]);
+            let (s, _out) = crate::sessions::tests::session(100, true);
+            let s = s.of(who);
+            let mut b = crate::store::tests::bundle(1, now_millis());
+            b.wake = Some(Box::new(address(&url)));
+            front::publish(here, who, b).await;
+            front::sign_in(here, &s).await;
+            here.sessions.open(&s);
+            s.catch_up(Vec::new()).await.unwrap();
+            let pass = Some([1; 16]);
+            let to = vec![Recipient { who, pass, wake }];
+            front::send(here, to, vec![1].into()).await.unwrap();
+            let other = owner.cluster.link(2).unwrap();
+            let its_own = owner.attached.lock()[&who].link.clone().unwrap();
+            for (link, woken) in [(other, false), (its_own, wake)] {
+                detach_all(owner, &link);
+                if woken {
+                    asked_at_last(&mut asked).await;
+                } else {
+                    assert_eq!(asked_soon(&mut asked).await, None);
+                }
+            }
+        }
     }
 
     #[test]

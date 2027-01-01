@@ -1,16 +1,19 @@
 ---
 title: Hearth
-description: Discord, the way it should be. Chat, voice and screen sharing, end-to-end encrypted, with no account, in a native Rust app.
+description: Your group’s place. Nobody else’s. Chat, voice and screen sharing, end-to-end encrypted, with no account, in a native Rust app.
 template: splash
 head:
   - tag: title
-    content: Hearth. Discord, the way it should be.
+    content: Hearth. Your group’s place. Nobody else’s.
 hero:
-  title: Discord, the way it should be.
-  tagline: Group chat, voice and screen sharing, end-to-end encrypted. No account, no phone number, and nobody asks for your ID.
+  title: Your group’s place. Nobody else’s.
+  tagline: Channels, voice rooms and screen sharing, encrypted end to end. No account, no ID to show, and the server can be yours.
   actions:
     - text: Quick start
       link: start/quick-start/
+    - text: Install
+      link: start/install/
+      variant: secondary
     - text: Open in the browser
       link: app/
       variant: secondary
@@ -87,6 +90,7 @@ import { Icon, LinkCard, CardGrid } from '@astrojs/starlight/components';
 
 <CardGrid>
 	<LinkCard title="Quick start" href="start/quick-start/" description="A relay and two apps on one computer." />
+	<LinkCard title="A relay in five minutes" href="start/relay/" description="The small server that your friends share." />
 	<LinkCard title="Use Hearth" href="use/contacts/" description="Contacts, groups, files, calls and settings." />
 	<LinkCard title="Deploy a relay" href="relay/deploy/" description="For your friends or your team, on one machine or several." />
 	<LinkCard title="How it works" href="internals/architecture/" description="The protocol, the relay, voice and video." />

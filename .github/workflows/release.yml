@@ -25,6 +25,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # the address of the website when it has its own domain; empty otherwise.
+  # Invite links lead there (crates/client/src/api/links.rs).
+  HEARTH_SITE: ${{ vars.HEARTH_SITE }}
   PUBLISH: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
 
 jobs:

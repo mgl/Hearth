@@ -19,8 +19,8 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Hearth',
-			description: 'Discord, the way it should be. End-to-end encrypted, no account, no identity check.',
-			logo: { src: './src/assets/hearth.svg' },
+			description: "Your group’s place. Nobody else’s. End-to-end encrypted, no account, no identity check.",
+			logo: { dark: './src/assets/hearth.svg', light: './src/assets/hearth-light.svg' },
 			favicon: '/favicon.svg',
 			head: [
 				{ tag: 'meta', attrs: { property: 'og:image', content: `${home.origin}${base}/social.png` } },
@@ -43,6 +43,7 @@ export default defineConfig({
 						'start/why',
 						'start/quick-start',
 						'start/install',
+						'start/relay',
 					],
 				},
 				{

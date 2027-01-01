@@ -33,7 +33,8 @@ SHA-256 and keeps it in `$CARGO_HOME/hearth-models`. Offline, point
 `HEARTH_DFN_MODEL` at a copy.
 
 In the browser, Chromium does this work (`echoCancellation`,
-`noiseSuppression`, `autoGainControl`).
+`noiseSuppression`, `autoGainControl`). So does Android in its app, which opens
+the microphone and the speaker itself and passes the sound to the core.
 
 ## Codec
 

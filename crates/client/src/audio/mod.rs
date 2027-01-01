@@ -3,6 +3,8 @@
 //! module only connects it to the sound card:
 //!
 //! - desktop: cpal callbacks, an encoder thread and a mixer thread;
+//! - phone: the same threads, with a microphone and a speaker that the app
+//!   opens ([`lent`]);
 //! - browser: an AudioWorklet for the sound card and a Web Worker running the
 //!   wasm codec, so the page's thread only seals and sends.
 
@@ -12,7 +14,7 @@ use hearth_proto::IdentityKey;
 #[cfg(native_audio)]
 mod native;
 #[cfg(native_audio)]
-pub use native::{AudioEngine, list_devices};
+pub use native::{AudioEngine, lent, list_devices};
 
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -31,7 +33,7 @@ pub use disabled::{AudioEngine, list_devices};
 
 /// Why voice messages cannot be recorded or played here.
 /// The chosen device is not there.
-#[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
+#[cfg_attr(not(any(sound_devices, target_arch = "wasm32")), allow(dead_code))]
 pub(crate) fn missing(name: &str, input: bool) -> Text {
     match input {
         true => text!(
@@ -45,7 +47,7 @@ pub(crate) fn missing(name: &str, input: bool) -> Text {
     }
 }
 
-#[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
+#[cfg_attr(not(any(sound_devices, target_arch = "wasm32")), allow(dead_code))]
 pub(crate) fn back(name: &str) -> Text {
     text!("“%{name}” is back: the call uses it again.", name = name)
 }

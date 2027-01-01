@@ -52,6 +52,8 @@ hearth-server --config relay.toml
 | `files.daily_upload_per_ip` | `30 GiB` | what one address may upload per day, all its people together |
 | `files.rate` | `32 MiB` | how much of files goes through one connection per second, so that calls keep their share; for new connections |
 | `browsers.certificate`, `.key`, `.hosts` | | a CA certificate for browsers (below) |
+| `wake.enabled` | `true` | [wake the phones and browsers](../../security/metadata/#waking-a-device) that are away when a message or a call comes, if they ask for it |
+| `wake.services` | Google, Mozilla, Apple and Microsoft | the hosts of the push services that the relay may ask, and all below them: it sends requests to no other |
 | `bucket.endpoint`, `.name`, `.region`, `.key`, `.secret` | | [an S3 bucket](../bucket/) for the files |
 | `cluster.nodes`, `.node`, `.secret` | | [several relays](../cluster/) that make one service |
 | `cluster.copy_files_after` | `5 minutes` | how long a relay is gone before its files are copied to another |
@@ -70,7 +72,7 @@ and `HEARTH_CONFIG` names the file like `--config`.
 The relay reads the file and the certificates again every few seconds, and
 applies what changed without closing a connection. A mistake is logged, and
 the previous settings stay. Only `listen`, `data`, `log.format`,
-`[bucket]` and `[cluster]` need a restart.
+`[wake]`, `[bucket]` and `[cluster]` need a restart.
 
 The relay stops cleanly on <kbd>Ctrl</kbd>+<kbd>C</kbd> or `SIGTERM`: it
 closes the connections and saves its state.

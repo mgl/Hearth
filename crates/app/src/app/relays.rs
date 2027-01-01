@@ -119,6 +119,8 @@ impl Space {
 
 struct AddDialog {
     address: Entity<InputState>,
+    /// What the user calls it.
+    title: Entity<InputState>,
     name: Entity<InputState>,
     /// The link that leads there, to follow once it is added.
     link: Option<Link>,
@@ -470,6 +472,7 @@ impl Relays {
     #[cfg(target_arch = "wasm32")]
     fn follow_page(window: &Window, cx: &Context<Self>) -> Task<()> {
         use crate::page::{self, Said};
+        crate::wake::seen_soon();
         let said = page::listen();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(said) = said.recv().await {
@@ -482,6 +485,7 @@ impl Relays {
                         cx.notify();
                     }
                     Said::Shown => {
+                        crate::wake::seen_soon();
                         for app in this.spaces.iter().filter_map(|s| s.app(cx)) {
                             app.read(cx).client.reconnect_now();
                         }
@@ -529,7 +533,11 @@ impl Relays {
                 Some(i) => {
                     self.show(i, false, window, cx);
                     if let Some(app) = self.spaces[i].app(cx).cloned() {
-                        app.update(cx, |app, cx| app.open_add_contact(Some(link), window, cx));
+                        app.update(cx, |app, cx| match app.is_set_up() {
+                            true => app.open_add_contact(Some(link), window, cx),
+                            // their name is asked first
+                            false => app.open_setup(Some(link), window, cx),
+                        });
                     }
                 }
                 None => self.open_add(Some(link), window, cx),
@@ -607,6 +615,7 @@ impl Relays {
         let address = address.map(|r| r.clone().portable().to_string());
         let dialog = AddDialog {
             address: field_of(relay_example(), address, window, cx),
+            title: field_of(t!("The name it gives itself"), None, window, cx),
             name: field_of(t!("Your name"), mine, window, cx),
             link,
             error: None,
@@ -651,6 +660,8 @@ impl Relays {
         let mut first = vec![Command::SetDisplayName(name)];
         first.extend(picture.map(|p| Command::SetPicture(Some(p.to_vec()))));
         first.push(Command::SetRelay(relay.to_string()));
+        let title = typed(&d.title, cx);
+        first.extend((!title.is_empty()).then_some(Command::RenameRelay(title)));
         first.extend(link.map(Link::open));
         self.open(Profiles::fresh(), first, window, cx);
         // the last backup does not have it
@@ -694,6 +705,8 @@ impl Relays {
         let (profiles, profile) = (self.profiles.clone(), profile.to_string());
         cx.spawn_in(window, async move |_, cx| {
             let stopped = stop(client, cx).await;
+            #[cfg(target_arch = "wasm32")]
+            let _ = crate::wake::stop(&profile).await;
             let erased = match stopped {
                 true => profiles.erase(&profile).await.map_err(|e| format!("{e:#}")),
                 false => Err("busy".to_string()),
@@ -815,7 +828,10 @@ impl Relays {
                 });
                 let address = v_flex()
                     .gap_1()
-                    .child(Input::new(&d.address).aria_label(t!("Relay")))
+                    .child(
+                        Input::new(&d.address)
+                            .aria_label(t!("Invite link, or address of the relay")),
+                    )
                     .child(small(relay_help(), p));
                 dialog
                     .titled(title)
@@ -823,8 +839,17 @@ impl Relays {
                         v_flex()
                             .gap_4()
                             .child(note(why, p))
-                            .child(field(t!("Relay"), address, p))
-                            .child(entry(t!("Display name"), Input::new(&d.name), p))
+                            .child(field(
+                                t!("Invite link, or address of the relay"),
+                                address,
+                                p,
+                            ))
+                            .child(entry(
+                                t!("Name of the relay (only you see it)"),
+                                Input::new(&d.title),
+                                p,
+                            ))
+                            .child(entry(t!("Your name"), Input::new(&d.name), p))
                             .children(refusal(d.error.clone(), p)),
                     )
                     .footer(

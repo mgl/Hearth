@@ -1,6 +1,6 @@
 //! What the app shows, in types that Kotlin and Swift can read.
 
-use hearth_client::{ConvId, identity_to_string, parse_identity};
+use hearth_client::{CallId, ConvId, identity_to_string, parse_identity};
 
 /// What to look at again.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -16,6 +16,29 @@ pub enum Change {
     },
     /// The profile is now that of the identity we joined: open it again.
     Joined,
+    /// Something to notify the user of, who may not be looking. The choices
+    /// they made about notifications already apply.
+    Alert {
+        conversation: String,
+        channel: Option<String>,
+        title: String,
+        body: String,
+        /// Without a sound.
+        quiet: bool,
+    },
+    /// Someone calls.
+    Rings {
+        ringing: Ringing,
+    },
+    /// They no longer do, or another device answered.
+    RingingOver {
+        call: String,
+    },
+    /// What the relay needs to wake this phone may have changed
+    /// ([`Client::wake_key`](crate::Client::wake_key)).
+    Waking,
+    /// The relay does not wake phones through the push service that we gave.
+    NotWoken,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -28,6 +51,39 @@ pub struct Home {
     pub check: String,
     /// Pinned ones first, then the latest message first.
     pub conversations: Vec<Conversation>,
+    /// Those who call now, the first one first.
+    pub ringing: Vec<Ringing>,
+    pub in_call: Option<InCall>,
+}
+
+/// Someone calls us.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Ringing {
+    pub call: String,
+    pub from: String,
+}
+
+/// The call that we are in, or make.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct InCall {
+    pub conversation: String,
+    pub title: String,
+    /// They have not answered yet.
+    pub calling: bool,
+    /// Everyone else there.
+    pub people: Vec<Talker>,
+    pub muted: bool,
+    /// Why there is no sound.
+    pub trouble: Option<String>,
+    /// Someone shows a video, which this app does not show yet.
+    pub video: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Talker {
+    pub name: String,
+    /// Whether we hear each other.
+    pub connected: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -73,6 +129,8 @@ pub struct Conversation {
     pub has_picture: bool,
     /// Those of a group; empty for a person.
     pub channels: Vec<String>,
+    /// How many talk in the voice channel of a group.
+    pub talking: u32,
     /// False for a stranger, or an invitation to a group, until the user
     /// accepts it on another device.
     pub accepted: bool,
@@ -83,7 +141,14 @@ pub struct Message {
     pub id: String,
     pub author: String,
     pub mine: bool,
+    /// Without its form, and with what is hidden in it covered.
     pub body: String,
+    /// The same, to show; nothing if there is no text.
+    pub blocks: Vec<Block>,
+    /// The web page it links to.
+    pub preview: Option<Preview>,
+    /// It was written in another conversation.
+    pub forwarded: bool,
     /// In milliseconds since 1970.
     pub at: u64,
     pub status: Status,
@@ -94,6 +159,41 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     /// It is a call, and this is how it went.
     pub call: Option<Call>,
+}
+
+/// Lines of a message that go together.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Block {
+    pub kind: BlockKind,
+    pub passages: Vec<Passage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum BlockKind {
+    Text,
+    Quote,
+    Code,
+}
+
+/// Some text that looks the same from end to end.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Passage {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub struck: bool,
+    pub code: bool,
+    /// Covered until the user asks for it.
+    pub hidden: bool,
+    /// A web page to open.
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Preview {
+    pub url: String,
+    pub title: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -142,6 +242,13 @@ pub(crate) fn unhex(s: &str) -> Option<[u8; 16]> {
     Some(n.to_be_bytes())
 }
 
+/// The call of a [`Ringing`].
+pub(crate) fn parse_call(s: &str) -> Option<CallId> {
+    let (a, b) = s.split_at_checked(32)?;
+    let halves = [unhex(a)?, unhex(b)?];
+    halves.as_flattened().try_into().ok()
+}
+
 /// How the app names a conversation: `@<ID>` or `#<group>`.
 pub(crate) fn conv_id(c: &ConvId) -> String {
     match c {
@@ -183,5 +290,8 @@ mod tests {
             assert_eq!(parse_conv(&bad), None, "{bad}");
         }
         assert_eq!(unhex(&format!("+{}", &g[1..])), None);
+        let call: CallId = std::array::from_fn(|i| i as u8);
+        assert_eq!(parse_call(&hex(&call)), Some(call));
+        assert_eq!(parse_call(&g), None);
     }
 }

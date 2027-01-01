@@ -75,6 +75,29 @@ background when they connect: most uploads do not follow a request for tokens.
 The first one does, and so do those of more than 128 MB, which ask for more as
 they go.
 
+## Waking a device
+
+A phone closes the connection of an app that is not on screen, and a browser
+that of a page. Only the push service of its system can wake it: that of Google,
+Apple, Mozilla or Microsoft. Someone turns this on for each device. Computers
+keep their connection, and need none of it.
+
+- The device gets an address from its push service, for the key of one relay,
+  and gives it to that relay. It has another address for each relay.
+- When something waits for a device that is away, the relay asks its push
+  service to wake it ([Web Push](https://www.rfc-editor.org/rfc/rfc8030)), with
+  nobody in between. What it sends has always the same size, and says that there
+  is something, not what.
+- **The push service** learns which device is woken, when, and by which relay.
+- **The relay** learns which push service a device uses. Senders tell it which
+  messages are worth waking someone, messages and calls alike: a relay can so
+  tell them from receipts and the like, but not a message from a call.
+- Strangers wake nobody, and a device is woken six times in a row at most, then
+  once every 20 seconds.
+
+The operator chooses the services that the relay may ask, or none
+([`wake`](../../relay/configuration/#every-setting)).
+
 ## Who can reach someone
 
 Someone can refuse requests from strangers, being added to groups, or calls
@@ -133,6 +156,24 @@ encrypted messages like the others, and the relay cannot tell them apart by
 their content. It does see that your anonymous connection sends something small
 to someone soon after you were sent a message, which can hint that you are
 reading. Leave the option off if this matters to you.
+
+## Who is typing
+
+The typing indicator is off by default. When it is on, your app sends a signal to
+those you write to, every four seconds at most while you type. It is sealed with the
+same keys as [who is online](#who-is-online), is as long, and is not stored either.
+But it is sent more often: the relay can guess that someone is writing to these
+devices, before the message leaves. Leave the option off if this matters to you.
+
+Even if you do not show when you are online, those who get this signal learn that you
+are there while you type.
+
+## Links in messages
+
+The sites of the links you send see the address of your device, which opens them
+to [show what they lead to](../../use/messages/#links). The relay only sees that
+something small follows your message. Those who receive a link contact
+nobody until they click it. This can be turned off, in **Settings**, **Messages**.
 
 ## Several relays
 

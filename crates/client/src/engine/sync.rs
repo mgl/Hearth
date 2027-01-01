@@ -26,7 +26,10 @@ impl Engine {
     pub(super) fn tell_sent(&mut self, peer: IdentityKey, content: &DirectContent) {
         let shows = matches!(
             content,
-            DirectContent::Message(_) | DirectContent::Change { .. } | DirectContent::Lifetime(_)
+            DirectContent::Message(_)
+                | DirectContent::Forwarded(_)
+                | DirectContent::Change { .. }
+                | DirectContent::Lifetime(_)
         );
         if shows && let Ok(content) = encode(content) {
             self.tell_own(&Own::Sent { peer, content });
@@ -154,11 +157,8 @@ impl Engine {
         }
         let conv = ConvId::Direct(peer);
         match content {
-            DirectContent::Message(m) => {
-                self.mirror(|e| e.ensure_contact(peer, true));
-                self.said_elsewhere(conv, None, m);
-                self.emit_contact(&peer);
-            }
+            DirectContent::Message(m) => self.said_to(peer, m, false),
+            DirectContent::Forwarded(m) => self.said_to(peer, m, true),
             DirectContent::Change { id, change } => {
                 self.changed(conv, self.me(), id, &change);
             }
@@ -167,8 +167,20 @@ impl Engine {
         }
     }
 
+    fn said_to(&mut self, peer: IdentityKey, m: Message, forwarded: bool) {
+        self.mirror(|e| e.ensure_contact(peer, true));
+        self.said_elsewhere(ConvId::Direct(peer), None, m, forwarded);
+        self.emit_contact(&peer);
+    }
+
     /// We said `m` from another device.
-    pub(super) fn said_elsewhere(&mut self, conv: ConvId, channel: Option<String>, mut m: Message) {
+    pub(super) fn said_elsewhere(
+        &mut self,
+        conv: ConvId,
+        channel: Option<String>,
+        mut m: Message,
+        forwarded: bool,
+    ) {
         if self.st.known(&m.id) {
             return;
         }
@@ -181,7 +193,7 @@ impl Engine {
             self.st.files.insert(m.id, file);
             view = Some(shown);
         }
-        self.show_outgoing(conv, channel, &m, view);
+        self.show_outgoing(conv, channel, &m, view, forwarded);
         self.set_status(conv, m.id, MessageStatus::Sent);
     }
 
@@ -248,6 +260,8 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
         SetPrivacy(_) => (10, ConvId::Direct([0; 32])),
         LetCall { id, .. } => (11, ConvId::Direct(*id)),
         SetReceipts(_) => (12, ConvId::Direct([0; 32])),
+        SetTyping(_) => (13, ConvId::Direct([0; 32])),
+        SetVerified { id, .. } => (14, ConvId::Direct(*id)),
         _ => return None,
     })
 }
@@ -258,6 +272,7 @@ fn passed_on(c: &DirectContent) -> bool {
     matches!(
         c,
         Message(_)
+            | Forwarded(_)
             | Change { .. }
             | Lifetime(_)
             | Profile { .. }
@@ -342,6 +357,25 @@ mod tests {
         carry(&mut [&mut bob, &mut main, &mut second]).await;
         assert_eq!(main.e.lifetime(&conv), secs);
         assert_eq!(bob.e.lifetime(&ConvId::Direct(us)), secs);
+        second.e.command(Command::Forward {
+            conv,
+            id,
+            to: conv,
+            channel: None,
+        });
+        carry(&mut [&mut bob, &mut main, &mut second]).await;
+        let again = main.last(conv).clone();
+        assert!(again.id != id && again.forwarded && again.outgoing);
+        for m in [&again, bob.last(ConvId::Direct(us))] {
+            // an hour from when it came
+            let left = m.expires.unwrap() - m.ts;
+            assert!(
+                (3_600_000..3_660_000).contains(&left),
+                "as all that is sent there"
+            );
+        }
+        main.e
+            .command(Command::DeleteMessage { conv, id: again.id });
         main.e.command(Command::DeleteMessage { conv, id });
         carry(&mut [&mut bob, &mut main, &mut second]).await;
         assert!(second.e.st.history[&conv].is_empty());
@@ -468,6 +502,7 @@ mod tests {
             until: None,
         });
         main.e.command(Command::SetStatus(away.clone()));
+        main.e.command(Command::SetTyping(true));
         let sent = main.envelopes().await;
         let to_bob = sent.iter().filter(|(to, _)| to == &[bob.device()]).count();
         assert_eq!(to_bob, 2, "our name and status");
@@ -478,7 +513,7 @@ mod tests {
         }
         assert_eq!(second.e.st.display_name, "Alice");
         assert_eq!(second.e.st.status, away);
-        assert!(second.e.st.contacts[&id].pinned);
+        assert!(second.e.st.typing && second.e.st.contacts[&id].pinned);
         assert!(second.envelopes().await.is_empty(), "an echo tells nobody");
         assert!(!second.e.mirroring);
 

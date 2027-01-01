@@ -641,6 +641,7 @@ async fn sign_up(relays: &Relays, count: usize) -> Result<()> {
                 key: Box::new(id.key().clone()),
                 signed_prekey: Box::new(prekeys.signed_prekey(&id)),
                 pass: hearth_crypto::prims::random(),
+                wake: None,
             };
             write_frame(&mut c.send, &bundle).await?;
             let one = |id| OneTimePrekey {

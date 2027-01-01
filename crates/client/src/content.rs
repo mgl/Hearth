@@ -5,7 +5,7 @@
 //! its group's key. Nothing tells the relay which of the two it is.
 
 use crate::admins::{self, Admin};
-use crate::api::{CallId, Command, ConvId, MsgId, Presence, Reply, Status};
+use crate::api::{CallId, Command, ConvId, MsgId, Presence, Preview, Reply, Status};
 use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::media::MediaKey;
 use hearth_crypto::prims::{random, sha256};
@@ -215,6 +215,8 @@ pub enum Change {
         on: bool,
         at: u64,
     },
+    /// Its author saw what its link leads to.
+    Preview(Preview),
 }
 
 /// Who a device speaks for: the person, and the list of devices they signed.
@@ -318,6 +320,26 @@ pub enum DirectContent {
     NotJoining {
         group: GroupId,
     },
+    /// A message that comes from another conversation.
+    Forwarded(Message),
+}
+
+/// What a device tells another as a signal: gone if nobody is there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Word {
+    Beat(Beat),
+    /// Its user is typing.
+    Typing {
+        /// By the clock of the sender: each comes after the one before.
+        at: u64,
+        /// The group, if it is not to us alone, and what tells its channel.
+        place: Option<(GroupId, [u8; 8])>,
+    },
+}
+
+/// What tells a channel among those of a group, whatever its length.
+pub fn channel_tag(channel: &str) -> [u8; 8] {
+    *sha256(&[channel.as_bytes()]).first_chunk().expect("longer")
 }
 
 /// Whether a device is online, all of the same length once encoded.
@@ -362,8 +384,19 @@ pub enum Own {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GroupContent {
-    Message { channel: String, message: Message },
-    Change { id: MsgId, change: Change },
+    Message {
+        channel: String,
+        message: Message,
+    },
+    Change {
+        id: MsgId,
+        change: Change,
+    },
+    /// A message that comes from another conversation.
+    Forwarded {
+        channel: String,
+        message: Message,
+    },
 }
 
 /// Messages that must not be retried forever / persisted in an outbox (real-time signalling).

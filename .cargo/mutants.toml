@@ -45,6 +45,8 @@ exclude_globs = [
     # none of, Windows and macOS (what is done with the answer is tested)
     "crates/client/src/idle.rs",
     "crates/client/src/idle/**",
+    # calls to Windows alone
+    "crates/client/src/desktop.rs",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
     "crates/client/src/audio/native/**",
@@ -82,6 +84,9 @@ exclude_re = [
     "web::<impl (Link|ByteSink|ByteSource) for Web",
     # the browser's entry point, not compiled natively
     "replace start_web ",
+    # chosen when it is compiled, and not by the tests
+    "match guard !site.is_empty\\(\\)",
+    "links.rs:\\d+:\\d+: delete !$",
     # only the phase differs: the mutant drifts by how late each tick is
     # awaited, which a test cannot time reliably
     "replace \\+= with -= in Interval::tick",
@@ -243,4 +248,17 @@ exclude_re = [
     "replace \\+ with [*-] in code_end",
     # equivalent: a picture of just that size comes out the same
     "replace > with >= in preview$",
+    # how many unread messages a relay remembers: one is enough to wake
+    "replace < with <= in enqueue$",
+    # makes room each time instead of when it is full: the same, but too slow
+    "replace >= with < in Service::pace",
+    # the server of a test then waits for ever
+    "delete ! in page$",
+    "delete ! in <impl Resolver for Names>::resolve",
+    # one millisecond of the clock
+    "replace < with <= in Engine::peer_types",
+    # asks the internet; what it reads and shows is tested apart
+    "replace of -> Option<Preview> with None",
+    # sends one command, which the engine's tests cover: only the relay sees it
+    "replace Client::never_wake with",
 ]

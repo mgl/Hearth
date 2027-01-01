@@ -1,13 +1,16 @@
 //! Hearth desktop client (GPUI + gpui-component, GPU-rendered).
 
+// else Windows opens a terminal with the app, and closing it stops the app
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use gpui::{
     App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px, size,
 };
 use gpui_component::TitleBar;
 use hearth_app::autostart;
 use hearth_client::{
-    Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, instance, logs,
-    memory, update,
+    Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, desktop, instance,
+    logs, memory, update,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -35,14 +38,15 @@ struct Launch {
 }
 
 impl Launch {
-    /// The argument: an invite link (`hearth://add/...`, `hearth://join/...`),
+    /// The argument: an invite link (`hearth://add/...`, `https://.../#join/...`),
     /// or a relay, which replaces the one saved in the first profile. Without either, the app asks for one.
     fn new(arg: Option<String>, passphrase: Option<String>) -> Result<Self, &'static str> {
         let scheme = |a: &String| {
             a.get(..7)
                 .is_some_and(|s| s.eq_ignore_ascii_case("hearth:"))
         };
-        let link = arg.clone().filter(scheme);
+        let link = arg.clone();
+        let link = link.filter(|a| scheme(a) || a.contains('#') && Link::parse(a).is_some());
         if link.as_deref().is_some_and(|l| Link::parse(l).is_none()) {
             return Err("not a valid invite link");
         }
@@ -100,6 +104,7 @@ fn main() {
     let passphrase = hearth_client::environment::take_passphrase();
     // also how the installer finds out whether the app can run
     if std::env::args().nth(1).as_deref() == Some("--version") {
+        desktop::use_terminal();
         println!("{}", env!("CARGO_PKG_VERSION"));
         return;
     }
@@ -108,6 +113,7 @@ fn main() {
     // as the computer starts
     let hidden = arg.as_deref() == Some(autostart::ARGUMENT);
     let launch = Launch::new(arg.filter(|_| !hidden), passphrase).unwrap_or_else(|e| {
+        desktop::use_terminal();
         eprintln!("Hearth: {e}");
         std::process::exit(2);
     });

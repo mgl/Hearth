@@ -7,7 +7,8 @@
 	font-display: swap;
 }
 
-/* The colors of Hearth's flame (crates/app/icons/mark.svg) */
+/* The colors of the app (crates/app/assets/theme.json): neutral grays, and
+   no color but for a state */
 :root {
 	--sl-font: 'Inter';
 	--sl-text-h1: 2.25rem;
@@ -15,22 +16,33 @@
 	--sl-text-h3: 1.25rem;
 	--sl-text-h4: 1.05rem;
 	--sl-content-width: 46rem;
-	--hearth-flame: linear-gradient(120deg, #ff9a3d, #ff5a1a);
-	--sl-color-accent-low: #3d1d0c;
-	--sl-color-accent: #e8611c;
-	--sl-color-accent-high: #fcd9b6;
-	--sl-color-black: #130d0a;
-	--sl-color-gray-6: #1c1411;
-	--sl-color-gray-5: #3a2d26;
+	--sl-color-accent-low: #232428;
+	--sl-color-accent: #ededef;
+	--sl-color-accent-high: #ededef;
+	--sl-color-text-invert: #111213;
+	--sl-color-white: #ededef;
+	--sl-color-gray-1: #dcdde0;
+	--sl-color-gray-2: #b4b6bc;
+	--sl-color-gray-3: #8a8c93;
+	--sl-color-gray-4: #55575e;
+	--sl-color-gray-5: #26272b;
+	--sl-color-gray-6: #17181a;
+	--sl-color-black: #0b0b0c;
 }
 :root[data-theme='light'] {
-	--sl-color-accent-low: #fde4cc;
-	--sl-color-accent: #c2410c;
-	--sl-color-accent-high: #5a1f06;
-	--sl-color-black: #fffdfb;
-	--sl-color-gray-6: #fbf3ec;
-	--sl-color-gray-7: #fdf8f4;
-	--sl-color-gray-5: #ead9cc;
+	--sl-color-accent-low: #ebecef;
+	--sl-color-accent: #111213;
+	--sl-color-accent-high: #111213;
+	--sl-color-text-invert: #ffffff;
+	--sl-color-white: #111213;
+	--sl-color-gray-1: #1c1d20;
+	--sl-color-gray-2: #3a3c41;
+	--sl-color-gray-3: #5f6168;
+	--sl-color-gray-4: #8a8c93;
+	--sl-color-gray-5: #cfd1d6;
+	--sl-color-gray-6: #ebecef;
+	--sl-color-gray-7: #f6f6f7;
+	--sl-color-black: #ffffff;
 }
 
 /* Every page */
@@ -46,7 +58,7 @@ h3 {
 	margin-top: 2.75rem;
 }
 .sl-markdown-content a:not(:where(.not-content *)) {
-	text-decoration-color: color-mix(in srgb, currentcolor 35%, transparent);
+	text-decoration-color: color-mix(in srgb, currentcolor 45%, transparent);
 	text-underline-offset: 0.2em;
 }
 .sl-markdown-content a:hover:not(:where(.not-content *)) {
@@ -86,13 +98,14 @@ h3 {
 /* The page one is on, in the sidebar */
 .sidebar-content a[aria-current='page'],
 .sidebar-content a[aria-current='page']:hover {
-	background: color-mix(in srgb, var(--sl-color-accent) 16%, transparent);
-	color: var(--sl-color-text-accent);
+	background: var(--sl-color-gray-6);
+	color: var(--sl-color-white);
+	font-weight: 600;
 }
 
 /* The home page */
 [data-has-hero] .page {
-	background: radial-gradient(60rem 34rem at 50% 6rem, #ff6a1a26, transparent 70%) no-repeat;
+	background: radial-gradient(60rem 30rem at 50% 0, color-mix(in srgb, var(--sl-color-white) 7%, transparent), transparent 70%) no-repeat;
 }
 [data-has-hero] header {
 	border-bottom-color: transparent;
@@ -129,8 +142,9 @@ h3 {
 	box-sizing: content-box;
 	padding: 0.55rem;
 	border-radius: 0.65rem;
-	background: color-mix(in srgb, var(--sl-color-accent) 16%, transparent);
-	color: var(--sl-color-text-accent);
+	border: 1px solid var(--sl-color-gray-5);
+	background: var(--sl-color-black);
+	color: var(--sl-color-white);
 }
 .features h3 {
 	margin-top: 0.4rem;
@@ -161,9 +175,8 @@ h3 {
 	text-align: center;
 }
 .numbers dt {
-	background: var(--hearth-flame);
-	background-clip: text;
-	color: transparent;
+	color: var(--sl-color-white);
+	font-variant-numeric: tabular-nums;
 	font-size: clamp(2rem, 4.5vw, 2.75rem);
 	font-weight: 700;
 	letter-spacing: -0.035em;

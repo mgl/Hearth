@@ -310,6 +310,7 @@ pub(crate) mod tests {
             ts: 0,
             payload: vec![].into(),
             stranger: false,
+            wake: false,
         }
     }
 

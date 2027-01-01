@@ -9,7 +9,7 @@
 // reload), then push-to-talk, a picture and a group with an invite link.
 // Last, a passphrase set in the settings, asked for after a reload, a second
 // relay, a backup of both restored in another profile, a narrow window, then
-// other languages.
+// other languages, and the link of a friend.
 // Screenshots go to OUT.
 const { chromium } = require('playwright');
 
@@ -623,6 +623,22 @@ async function phone(url, peer, out) {
   await page.goto(url.replace('profile=e2e', 'profile=restored&lang=ja'));
   await waitLog(/ui: locked/, 'the profile to ask for its passphrase', at, 60000);
   await shot(page, `${out}/web-locked-ja.png`);
+
+  // The link of a friend: only a name is asked, and it leaves the address.
+  at = mark();
+  const said = voiceLog.length; // of the first profile, checked below
+  const invite = `#add/${peer}?relay=127.0.0.1:7543&name=Bob`;
+  await page.goto(url.replace('profile=e2e', 'profile=invited') + invite);
+  await waitLog(/ui: ready/, 'the app opened by an invite link', at, 60000);
+  await page.waitForTimeout(1000);
+  await shot(page, `${out}/web-invited.png`);
+  if (page.url().includes('#')) throw new Error('the invite link stays in the address');
+  await type('Carol');
+  at = mark();
+  await press('Enter');
+  await waitLog(/ui: conversation open/, 'the conversation with who invites', at);
+  voiceLog.length = said;
+
   const abroad = await browser.newContext({ locale: 'fr-CA' });
   const french = await abroad.newPage();
   await french.goto(url.replace('profile=e2e', 'profile=french'));

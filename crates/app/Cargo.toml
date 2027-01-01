@@ -74,11 +74,13 @@ wasm-bindgen-futures = "0.4"
 futures-channel = "0.3"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
-    "Window", "Location", "UrlSearchParams", "Document", "Element", "HtmlElement",
+    "Window", "Location", "History", "UrlSearchParams", "Document", "Element", "HtmlElement",
     "HtmlInputElement", "HtmlAnchorElement", "FileList", "File", "Blob", "BlobPropertyBag",
     "Url", "Notification", "NotificationOptions", "NotificationPermission", "Event", "History", "PopStateEvent",
     "VisibilityState", "MediaQueryList", "Navigator", "MediaDevices", "MessageEvent", "ServiceWorkerContainer",
     "ServiceWorkerRegistration", "EventTarget", "AddEventListenerOptions", "StorageManager",
+    "PushManager", "PushSubscription", "PushSubscriptionOptions", "PushSubscriptionOptionsInit",
+    "PushEncryptionKeyName", "RegistrationOptions", "ServiceWorker",
 ] }
 log = "0.4"
 

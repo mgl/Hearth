@@ -107,8 +107,21 @@ impl HearthApp {
             this.client.send(Command::SetReceipts(on));
         };
         let receipts = self.option("receipts", text, self.receipts, set, p, cx);
+        let text = (
+            t!("Typing indicator"),
+            t!(
+                "People see that you are writing to them, and you see when they do. It works both \
+                 ways. Not in groups of more than %{max} people.",
+                max = TYPING_MEMBERS
+            ),
+        );
+        let set = |this: &mut Self, on| {
+            this.shares_typing = on;
+            this.client.send(Command::SetTyping(on));
+        };
+        let typing = self.option("typing", text, self.shares_typing, set, p, cx);
         let rows = [who].into_iter().chain(invisible);
-        card(rows.chain([receipts]), p)
+        card(rows.chain([receipts, typing]), p)
     }
 
     /// Everyone blocked, to unblock.

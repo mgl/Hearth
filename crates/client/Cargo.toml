@@ -7,11 +7,14 @@ license.workspace = true
 
 [features]
 default = ["audio", "video"]
-## Real audio I/O on desktop (cpal + libopus 1.6 with DRED/OSCE, echo
-## cancellation and neural noise suppression). Disable for
-## headless builds/tests. The browser build always has audio (Web Audio + a
+## Voice in calls (libopus 1.6 with DRED/OSCE), through a microphone and a
+## speaker that the app opens itself and lends (`lent`): the phone apps, whose
+## system cancels the echo and the noise.
+voice = ["dep:hearth-voice", "dep:rtrb"]
+## Real audio I/O on desktop (cpal, echo cancellation and neural noise
+## suppression). Disable for headless builds/tests. The browser build always has audio (Web Audio + a
 ## wasm codec worker, built separately from crates/voice).
-audio = ["dep:cpal", "dep:hearth-voice", "dep:hearth-dsp", "dep:rtrb"]
+audio = ["voice", "dep:cpal", "dep:hearth-dsp"]
 ## Cameras, screens and AV1 on desktop, on the graphics card where it can. The
 ## browser build has them from Web APIs.
 video = ["hearth-video/capture", "hearth-video/codec", "hearth-video/hardware"]
@@ -39,6 +42,7 @@ imagesize = { version = "0.15", default-features = false, features = ["png", "jp
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 web-time = "1.1"
 unicode-segmentation = "1.13"
+url = "2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 hearth-proto = { workspace = true, features = ["quic", "tcp"] }
@@ -82,8 +86,8 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation", "Win32_Networking_WinHttp",
     "Win32_Security_Authentication_Identity", "Win32_Security_Credentials",
-    "Win32_System_SystemInformation", "Win32_System_Threading",
-    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_Console", "Win32_System_SystemInformation",
+    "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell",
 ] }
 
 # to give memory back to the system
@@ -124,7 +128,6 @@ web-sys = { version = "0.3", features = [
 log = "0.4"
 gloo-timers = { version = "0.4", features = ["futures"] }
 futures-channel = "0.3"
-url = "2"
 
 [dev-dependencies]
 hearth-server = { path = "../server" }

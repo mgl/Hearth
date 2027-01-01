@@ -73,10 +73,10 @@ The output goes to `web/`: [host it](../../relay/browser/).
 ## Android app
 
 The app is a prototype: it becomes a device of an identity that is already on
-a computer, and reads and writes messages while it is open. It has no
-notifications and no calls yet.
+a computer, reads and writes messages, makes voice calls, and notifies of
+messages and calls. It shows no video yet.
 
-It needs a JDK 21 and the [Android command line
+It needs a JDK 21, CMake and the [Android command line
 tools](https://developer.android.com/studio#command-line-tools-only), with
 `ANDROID_HOME` set to their folder:
 

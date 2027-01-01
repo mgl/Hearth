@@ -461,7 +461,7 @@ mod tests {
         b.e.ensure_contact(*PEER, true);
         for i in 0..=RECEIPTS_AT_ONCE {
             let m = Message::text((i as u128).to_be_bytes(), 1, "hi".into());
-            b.e.incoming(*DIRECT, None, *PEER, i as u64 * 60_000, m);
+            b.e.incoming(*DIRECT, None, *PEER, i as u64 * 60_000, m, false);
         }
         b.e.command(Command::MarkRead(*DIRECT));
         let told = b.receipts();

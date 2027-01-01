@@ -13,8 +13,19 @@ pub fn responses(cx: &App) -> Receiver<SystemNotificationResponse> {
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static CLICKS: RefCell<Option<Sender<SystemNotificationResponse>>> = const { RefCell::new(None) };
+    }
+
+    /// A click on what stands in for a notification.
+    pub fn clicked(r: SystemNotificationResponse) {
+        CLICKS.with_borrow(|tx| tx.as_ref().map(|tx| tx.try_send(r)));
+    }
 
     pub fn listen(tx: Sender<SystemNotificationResponse>, cx: &App) {
+        CLICKS.set(Some(tx.clone()));
         cx.on_system_notification_response(move |r, _| {
             let _ = tx.try_send(r);
         });
@@ -147,25 +158,32 @@ mod imp {
             n.close();
             return;
         }
-        let filter = NotificationOptions::new();
-        filter.set_tag(tag);
+        let tag = tag.to_string();
         spawn_local(async move {
-            let Some(r) = registration().await else {
-                return;
-            };
-            let get = js_sys::Reflect::get(&r, &"getNotifications".into());
-            let Ok(get) = get.and_then(|f| f.dyn_into::<js_sys::Function>()) else {
-                return;
-            };
-            let Ok(all) = get.call1(&r, &filter) else {
-                return;
-            };
-            if let Ok(all) = JsFuture::from(js_sys::Promise::resolve(&all)).await {
-                for n in js_sys::Array::from(&all).iter() {
-                    n.unchecked_into::<Notification>().close();
-                }
+            if let Some(r) = registration().await {
+                close_all(&r, Some(&tag)).await;
             }
         });
+    }
+
+    /// Take away what a worker shows, or what it shows with that tag.
+    pub async fn close_all(r: &ServiceWorkerRegistration, tag: Option<&str>) {
+        let filter = NotificationOptions::new();
+        if let Some(tag) = tag {
+            filter.set_tag(tag);
+        }
+        let get = js_sys::Reflect::get(r, &"getNotifications".into());
+        let Ok(get) = get.and_then(|f| f.dyn_into::<js_sys::Function>()) else {
+            return;
+        };
+        let Ok(all) = get.call1(r, &filter) else {
+            return;
+        };
+        if let Ok(all) = JsFuture::from(js_sys::Promise::resolve(&all)).await {
+            for n in js_sys::Array::from(&all).iter() {
+                n.unchecked_into::<Notification>().close();
+            }
+        }
     }
 
     /// Ask to show notifications, unless the user already answered: call it
@@ -177,5 +195,9 @@ mod imp {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use imp::clicked;
+#[cfg(target_arch = "wasm32")]
+pub use imp::close_all;
 use imp::listen;
 pub use imp::{ask, dismiss, show};

@@ -9,7 +9,9 @@ use gpui_component::{TITLE_BAR_HEIGHT, scroll::ScrollableElement};
 use std::cell::Cell;
 
 mod devices;
+mod forward;
 mod groups;
+mod invite;
 mod kept;
 mod people;
 mod picker;
@@ -17,12 +19,14 @@ mod profile;
 mod setup;
 mod status;
 
-pub(super) use devices::ShownLink;
+use forward::ForwardDialog;
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
+pub(super) use invite::ShownLink;
 use kept::KeptDialog;
 pub(super) use kept::KeptPart;
 use people::AddContactDialog;
+pub(super) use people::verified_mark;
 pub(super) use picker::Picker;
 pub(super) use profile::Sealed;
 use profile::{CheckDialog, PassphraseDialog};
@@ -74,6 +78,8 @@ pub(super) enum Modal {
     /// Become a device of someone: the code, and the name of this one.
     Join([Entity<InputState>; 2]),
     ContactInfo(IdentityKey),
+    /// What brings a friend here.
+    Invite(ShownLink),
     GroupInfo(GroupId, Picker),
     /// The media, files and pins of the open conversation.
     Kept(KeptDialog),
@@ -86,6 +92,8 @@ pub(super) enum Modal {
     KeepFewer(u32),
     /// Send files: photos, or what was pasted.
     Send(ToSend),
+    /// Choose where a message goes too.
+    Forward(ForwardDialog),
 }
 
 impl Modal {
@@ -103,6 +111,7 @@ impl Modal {
             Self::Check(d) => Some(&d.typed),
             Self::Status(d) => Some(&d.text),
             Self::Join([code, _]) => Some(code),
+            Self::Forward(d) => Some(&d.search),
             Self::AddMembers { .. }
             | Self::RemoveChannel(..)
             | Self::RemoveMember(..)
@@ -110,6 +119,7 @@ impl Modal {
             | Self::ShareScreen
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
+            | Self::Invite(_)
             | Self::GroupInfo(..)
             | Self::Kept(_)
             | Self::RefuseAll(_)
@@ -410,6 +420,7 @@ impl HearthApp {
             Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
             Modal::KeepFewer(max) => self.keep_history(*max, window, cx),
             Modal::Send(to) => return self.send_files(to, window, cx),
+            Modal::Forward(d) => return self.apply_forward(d, window, cx),
             Modal::RefuseAll(all) => {
                 // but those answered since
                 for conv in all.iter().filter(|c| self.is_request(**c)) {
@@ -419,7 +430,11 @@ impl HearthApp {
                     });
                 }
             }
-            Modal::ContactInfo(_) | Modal::GroupInfo(..) | Modal::Kept(_) | Modal::ShareScreen => {}
+            Modal::ContactInfo(_)
+            | Modal::Invite(_)
+            | Modal::GroupInfo(..)
+            | Modal::Kept(_)
+            | Modal::ShareScreen => {}
         }
         true
     }
@@ -512,6 +527,7 @@ impl HearthApp {
                 .footer(self.danger_footer(t!("Remove"), cx)),
             Modal::Join(fields) => self.join_dialog(dialog, fields, p, cx),
             Modal::ContactInfo(id) => self.contact_dialog(dialog, *id, p, cx),
+            Modal::Invite(link) => self.invite_dialog(dialog, link, p, cx),
             Modal::GroupInfo(g, among) => self.group_dialog(dialog, *g, among, p, cx),
             Modal::Kept(d) => self.kept_dialog(dialog, d, p, cx),
             Modal::RefuseAll(all) => dialog
@@ -548,6 +564,7 @@ impl HearthApp {
                 .footer(self.danger_footer(t!("Clear"), cx)),
             Modal::KeepFewer(max) => self.keep_fewer_dialog(dialog, *max, p, cx),
             Modal::Send(to) => self.send_dialog(dialog, to, p, cx),
+            Modal::Forward(d) => self.forward_dialog(dialog, d, p, cx),
         };
         self.modal = Some(modal);
         dialog

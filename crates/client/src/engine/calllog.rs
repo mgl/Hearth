@@ -43,6 +43,8 @@ impl Engine {
             read_by: Vec::new(),
             expires: None,
             call: Some(end),
+            preview: None,
+            forwarded: false,
         };
         self.dirty = true;
         self.st.push_history(view.clone());

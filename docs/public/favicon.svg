@@ -1,6 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="132 107 760 760">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="64 64 896 896">
   <defs>
-    <linearGradient id="fire" x1=".2" y1="1" x2=".7" y2="0"><stop offset="0" stop-color="#f43f1c"/><stop offset=".5" stop-color="#ff7a1a"/><stop offset="1" stop-color="#ffc24b"/></linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d1e21"/><stop offset="1" stop-color="#0b0b0c"/></linearGradient>
   </defs>
-  <path fill="url(#fire)" fill-rule="evenodd" d="M548 128C570 268 790 336 790 576C790 736 668 846 514 846C466 846 422 836 382 816L262 852C244 857 229 841 235 824L272 710C250 670 238 624 238 576C238 456 318 384 362 288C386 348 410 382 454 406C436 298 470 200 548 128ZM514 484A76 76 0 0 1 554 625L580 722A18 18 0 0 1 563 744H465A18 18 0 0 1 448 722L474 625A76 76 0 0 1 514 484Z"/>
+  <rect x="64" y="64" width="896" height="896" rx="210" fill="url(#bg)"/>
+  <rect x="67" y="67" width="890" height="890" rx="207" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="6"/>
+  <!-- a closed place: the walls of a room, a C, and its door -->
+  <g transform="translate(204.8 204.8) scale(6.4)">
+    <path fill="none" stroke="#f2f2f3" stroke-width="11" d="M78 34V30A12 12 0 0 0 66 18H30A12 12 0 0 0 18 30V66A12 12 0 0 0 30 78H66A12 12 0 0 0 78 66V62"/>
+    <path fill="#f2f2f3" d="M72.500 40h11v16h-11z"/>
+  </g>
 </svg>

@@ -19,8 +19,9 @@ those that are not on screen too.
 - **A right click** renames a relay for you, moves it, or removes it. Settings,
   **Connection** has the same list.
 
-A relay can [announce its name](../../relay/configuration/). Until then, or until
-you give it one, Hearth shows its address.
+A relay can [announce its name](../../relay/configuration/), and you can give it one
+that only you see, when you add it or later. Without either, Hearth shows its
+address.
 
 ## One identity for each relay
 
@@ -39,8 +40,8 @@ run two relays cannot tell from it that you are the same person. This also means
 The settings and the passphrase are the same for all of them, and
 [the lock](../settings/#lock-hearth) closes them all at once. Only what is about
 the people of a relay is set on each one: who can reach you, who sees when you
-are online, read receipts, and whom you blocked. You are in one call at a time: entering
-another one, on any relay, leaves the first.
+are online, read receipts, the typing indicator, and whom you blocked. You are in
+one call at a time: entering another one, on any relay, leaves the first.
 
 ## Remove a relay
 

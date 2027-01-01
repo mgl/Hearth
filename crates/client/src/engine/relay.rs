@@ -142,11 +142,15 @@ impl Engine {
                 pass,
                 max_file,
                 keep_messages,
+                keep_files,
                 name,
+                waking,
                 tcp,
             } => {
                 self.connected = true;
                 self.back_after(keep_messages, now_millis());
+                self.relay_keeps_files = Some(keep_files);
+                self.emit(Event::KeepsFiles(keep_files));
                 self.relay_says_its_name(&name);
                 self.share_presence_again();
                 self.over_tcp = tcp;
@@ -168,7 +172,11 @@ impl Engine {
                     self.st.sessions.repeat_handshakes(u64::MAX);
                 }
                 self.set_max_file(max_file);
-                if signed_prekey != Some(self.st.prekeys.signed_key()) || pass != Some(self.st.pass)
+                self.woken_at = waking.at;
+                self.emit(Event::WakeKey(waking.key));
+                if signed_prekey != Some(self.st.prekeys.signed_key())
+                    || pass != Some(self.st.pass)
+                    || self.wakes_elsewhere()
                 {
                     self.publish_bundle();
                 }
@@ -212,6 +220,7 @@ impl Engine {
             key: Box::new(self.id.key().clone()),
             signed_prekey: Box::new(spk),
             pass: self.st.pass,
+            wake: self.wake_at.as_ref().unwrap_or(&self.woken_at).clone(),
         });
         self.dirty = true;
     }
@@ -261,7 +270,7 @@ impl Engine {
             room -= 1;
             let sent = self.anon.send(ClientMsg::Send {
                 req: o.req,
-                to: o.to.iter().map(|d| self.recipient(*d)).collect(),
+                to: o.to.iter().map(|d| self.recipient(*d, o.wakes())).collect(),
                 payload: o.payload.clone(),
             });
             self.st.outbox[i].sent = sent;
@@ -322,6 +331,8 @@ impl Engine {
                 } else if code == ErrorCode::RoomFull {
                     self.error(text!("The voice channel is full."));
                     self.leave_call();
+                } else if code == ErrorCode::NoWaking {
+                    self.not_woken();
                 } else if req == 0 && code == ErrorCode::NetworkLimit {
                     self.error(text!(
                         "This relay takes no more new people from your network today: nobody can \

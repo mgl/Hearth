@@ -33,6 +33,7 @@ The cryptography has not been independently audited. Read the
 | Which identity sends a message | No: it comes over an anonymous connection |
 | Who fetches whose prekey bundle, who downloads a blob | No: anonymous connection |
 | Recipients, sizes (padded) and times of messages | **Yes** |
+| Which messages are worth waking someone, and the push service of a device that [asks to be woken](../metadata/#waking-a-device) | **Yes** |
 | Who is in a call | No: anonymous connections, under names made for that call |
 | That a call takes place, how many are in it, when each one talks or shows a video, and how much it sends | **Yes** |
 | Who is online, and the status they write | No, but it can [guess](../metadata/#who-is-online) |

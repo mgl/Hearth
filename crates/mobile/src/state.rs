@@ -1,12 +1,16 @@
 //! The profile as the client core tells it, event by event.
 
+use crate::say;
 use crate::view::*;
+use hearth_client::markup::{self, plain};
 use hearth_client::{
-    CallEnd, ConnState, ContactView, ConvId, DeviceView, Event, GroupId, GroupView, IdentityKey,
-    LinkStep, MessageStatus, MessageView, Reply, Snapshot, identity_to_string,
+    AlertSettings, CallEnd, CallId, CallPhase, CallView, ConnState, ContactView, ConvId,
+    DeviceView, Event, GroupId, GroupView, IdentityKey, LinkStep, MessageStatus, MessageView,
+    Reply, Snapshot, WakeKey, identity_to_string,
 };
+use rust_i18n::t;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Characters of a message shown in a list or a quote.
 const PREVIEW: usize = 120;
@@ -24,6 +28,11 @@ pub(crate) struct State {
     groups: HashMap<GroupId, GroupView>,
     blocked: HashMap<IdentityKey, String>,
     history: HashMap<ConvId, Vec<MessageView>>,
+    wake_key: Option<WakeKey>,
+    /// The user does not want to hear of calls.
+    quiet: bool,
+    ringing: Vec<(CallId, IdentityKey)>,
+    call: Option<CallView>,
 }
 
 impl State {
@@ -41,6 +50,10 @@ impl State {
             groups: HashMap::new(),
             blocked: HashMap::new(),
             history: HashMap::new(),
+            wake_key: None,
+            quiet: false,
+            ringing: Vec::new(),
+            call: None,
         }
     }
 
@@ -99,13 +112,50 @@ impl State {
                 self.history.remove(&conv)?;
                 return Some(messages(&conv));
             }
+            Event::Alert(a) => {
+                return Some(Change::Alert {
+                    conversation: conv_id(&a.conv),
+                    channel: a.channel,
+                    title: say(&a.title),
+                    body: say(&a.body),
+                    quiet: a.quiet,
+                });
+            }
+            Event::AlertSettings(a) => {
+                self.quiet = quiet(&a);
+                return None;
+            }
+            Event::IncomingCall { call, from } => {
+                self.no_longer_rings(&call);
+                self.ringing.push((call, from));
+                if !self.quiet {
+                    let ringing = self.rings(&call, &from);
+                    return Some(Change::Rings { ringing });
+                }
+            }
+            Event::IncomingCallCancelled { call } => {
+                self.no_longer_rings(&call);
+                let call = hex(&call);
+                return Some(Change::RingingOver { call });
+            }
+            Event::Call(c) => self.call = c,
+            Event::WakeKey(key) => {
+                self.wake_key = key;
+                return Some(Change::Waking);
+            }
+            Event::NoWaking => return Some(Change::NotWoken),
             Event::Error(e) => {
-                let text = e.to_string();
+                let text = say(&e);
                 return Some(Change::Error { text });
             }
             _ => return None,
         }
         Some(Change::Home)
+    }
+
+    /// The core only says so when it was not this phone that answered.
+    pub fn no_longer_rings(&mut self, call: &CallId) {
+        self.ringing.retain(|(c, _)| c != call);
     }
 
     fn ready(&mut self, s: Snapshot) {
@@ -118,6 +168,7 @@ impl State {
         self.groups = s.groups.into_iter().map(|g| (g.id, g)).collect();
         self.blocked = s.blocked.into_iter().collect();
         self.history = s.history.into_iter().collect();
+        self.quiet = quiet(&s.alerts);
     }
 
     fn message(&mut self, m: MessageView) -> Change {
@@ -128,6 +179,10 @@ impl State {
             None => all.push(m),
         }
         messages(&conv)
+    }
+
+    pub fn wake_key(&self) -> Option<WakeKey> {
+        self.wake_key
     }
 
     pub fn home(&self) -> Home {
@@ -153,6 +208,37 @@ impl State {
             joining: self.joining,
             check: self.check.clone(),
             conversations,
+            ringing: (self.ringing.iter())
+                .map(|(call, from)| self.rings(call, from))
+                .collect(),
+            in_call: self.call.as_ref().map(|c| self.in_call(c)),
+        }
+    }
+
+    fn rings(&self, call: &CallId, from: &IdentityKey) -> Ringing {
+        Ringing {
+            call: hex(call),
+            from: self.name_of(from),
+        }
+    }
+
+    fn in_call(&self, c: &CallView) -> InCall {
+        let title = match c.conv {
+            ConvId::Direct(id) => self.name_of(&id),
+            ConvId::Group(g) => (self.groups.get(&g)).map_or_default(|g| g.name.clone()),
+        };
+        let talker = |id| Talker {
+            name: self.name_of(id),
+            connected: c.connected(id),
+        };
+        InCall {
+            conversation: conv_id(&c.conv),
+            title,
+            calling: c.phase == CallPhase::Outgoing,
+            people: c.participants.iter().map(talker).collect(),
+            muted: c.muted,
+            trouble: c.audio_error.clone(),
+            video: !c.videos.is_empty(),
         }
     }
 
@@ -168,6 +254,7 @@ impl State {
         (out.unread, out.muted, out.pinned) = (g.unread, g.muted, g.pinned);
         (out.accepted, out.has_picture) = (g.accepted, g.picture.is_some());
         out.channels = g.channels.clone();
+        out.talking = g.voice.len() as u32;
         out
     }
 
@@ -189,6 +276,7 @@ impl State {
             pinned: false,
             has_picture: false,
             channels: Vec::new(),
+            talking: 0,
             accepted: true,
         }
     }
@@ -220,14 +308,21 @@ impl State {
             },
             None => Quote {
                 author: String::new(),
-                text: "This message is no longer there".into(),
+                text: t!("A message no longer here").into(),
             },
         };
         Message {
             id: hex(&m.id),
             author: self.name_of(&m.from),
             mine: m.outgoing,
-            body: m.body.clone(),
+            body: plain(&m.body),
+            blocks: blocks(&m.body),
+            preview: m.preview.as_ref().map(|p| Preview {
+                url: p.url.clone(),
+                title: p.title.clone(),
+                text: p.text.clone(),
+            }),
+            forwarded: m.forwarded,
             at: m.ts,
             status: match m.status {
                 MessageStatus::Pending => Status::Pending,
@@ -263,7 +358,7 @@ impl State {
     fn name_of(&self, id: &IdentityKey) -> String {
         if *id == self.me {
             return match self.name.is_empty() {
-                true => "Me".into(),
+                true => t!("Me").into(),
                 false => self.name.clone(),
             };
         }
@@ -281,20 +376,66 @@ impl State {
     }
 }
 
+/// A phone in a pocket has only notifications to say that it rings.
+fn quiet(a: &AlertSettings) -> bool {
+    a.do_not_disturb || !a.enabled
+}
+
 fn messages(conv: &ConvId) -> Change {
     let conversation = conv_id(conv);
     Change::Messages { conversation }
 }
 
+/// A message as it shows, cut wherever its look changes.
+fn blocks(body: &str) -> Vec<Block> {
+    if body.is_empty() {
+        return Vec::new();
+    }
+    let shown = |b: markup::Block| {
+        let forms = b.forms.iter().map(|(r, _)| r);
+        let ends = forms.chain(&b.links).flat_map(|r| [r.start, r.end]);
+        let ends: BTreeSet<usize> = ends.chain([0, b.text.len()]).collect();
+        let ends: Vec<usize> = ends.into_iter().collect();
+        let passage = |ends: &[usize]| {
+            let (start, end) = (ends[0], ends[1]);
+            let form = b.forms.iter().find(|(r, _)| r.contains(&start));
+            let form = form.map(|(_, f)| *f).unwrap_or_default();
+            let link = b.links.iter().find(|r| r.contains(&start));
+            let link = link.map(|r| &b.text[r.clone()]);
+            Passage {
+                text: b.text[start..end].into(),
+                bold: form.bold,
+                italic: form.italic,
+                struck: form.struck,
+                code: form.code,
+                hidden: form.hidden,
+                // the app cannot open an invite yet
+                link: link
+                    .filter(|l| !l.starts_with("hearth:"))
+                    .map(str::to_string),
+            }
+        };
+        Block {
+            kind: match b.kind {
+                markup::Kind::Text => BlockKind::Text,
+                markup::Kind::Quote => BlockKind::Quote,
+                markup::Kind::Code => BlockKind::Code,
+            },
+            passages: ends.windows(2).map(passage).collect(),
+        }
+    };
+    markup::parse(body, false).into_iter().map(shown).collect()
+}
+
 /// A message on one line.
 fn summary(m: &MessageView) -> String {
     let text = match (&m.call, &m.attachment) {
-        (Some(CallEnd::Missed), _) => "Missed call",
-        (Some(CallEnd::Declined), _) => "Declined call",
-        (Some(CallEnd::Ended { .. }), _) => "Call",
-        (None, Some(a)) if m.body.is_empty() && a.is_voice() => "Voice message",
-        (None, Some(a)) if m.body.is_empty() => &a.name,
-        _ => &m.body,
+        (Some(CallEnd::Missed), _) => t!("Missed call"),
+        (Some(CallEnd::Declined), _) => t!("Call, declined"),
+        (Some(CallEnd::Ended { .. }), _) => t!("Voice call"),
+        (None, Some(a)) if m.body.is_empty() && a.is_voice() => t!("Voice message"),
+        (None, Some(a)) if m.body.is_empty() => a.name.as_str().into(),
+        _ => plain(&m.body).into(),
     };
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     words.chars().take(PREVIEW).collect()
@@ -303,7 +444,7 @@ fn summary(m: &MessageView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_client::{AttachmentView, ConvAlerts, Person};
+    use hearth_client::{Alert, AttachmentView, ConvAlerts, Person};
     use std::sync::Arc;
 
     fn key(n: u8) -> IdentityKey {
@@ -325,6 +466,7 @@ mod tests {
             pinned: false,
             lifetime: None,
             calls: false,
+            verified: false,
         }
     }
 
@@ -369,6 +511,8 @@ mod tests {
             read_by: Vec::new(),
             expires: None,
             call: None,
+            preview: None,
+            forwarded: false,
         }
     }
 
@@ -454,6 +598,175 @@ mod tests {
         let text = "wrong code".to_string();
         let error = Change::Error { text: text.clone() };
         assert_eq!(s.apply(Event::Error(text.into())), Some(error));
+    }
+
+    #[test]
+    fn a_message_is_cut_where_its_look_changes() {
+        let (mut s, conv) = with_bob();
+        let body = "see **https://a.example now** ||é it||\n> hearth://x\n```\nlet a;\n```";
+        let mut m = message(conv, 1, key(2), body);
+        m.forwarded = true;
+        m.preview = Some(hearth_client::Preview {
+            url: "https://a.example".into(),
+            title: "A".into(),
+            text: "page".into(),
+            picture: None,
+        });
+        s.apply(Event::Message(m));
+        s.apply(Event::Message(message(conv, 2, key(2), "")));
+        let all = s.messages(&conv, None);
+        let plain = |text: &str| Passage {
+            text: text.into(),
+            bold: false,
+            italic: false,
+            struck: false,
+            code: false,
+            hidden: false,
+            link: None,
+        };
+        let block = |kind, passages| Block { kind, passages };
+        let link = Some("https://a.example".to_string());
+        let first = vec![
+            plain("see "),
+            Passage {
+                bold: true,
+                link,
+                ..plain("https://a.example")
+            },
+            Passage {
+                bold: true,
+                ..plain(" now")
+            },
+            plain(" "),
+            Passage {
+                hidden: true,
+                ..plain("é it")
+            },
+        ];
+        let blocks = [
+            block(BlockKind::Text, first),
+            block(BlockKind::Quote, vec![plain("hearth://x")]),
+            block(BlockKind::Code, vec![plain("let a;")]),
+        ];
+        assert_eq!(all[0].blocks, blocks);
+        let shown = "see https://a.example now ■ ■■\nhearth://x\nlet a;";
+        assert_eq!(all[0].body, shown);
+        let preview = Preview {
+            url: "https://a.example".into(),
+            title: "A".into(),
+            text: "page".into(),
+        };
+        assert_eq!((all[0].forwarded, &all[0].preview), (true, &Some(preview)));
+        assert_eq!(all[1].blocks, []);
+        let m = message(conv, 3, key(2), "**one** ||two||");
+        assert_eq!(summary(&m), "one ■■■");
+    }
+
+    #[test]
+    fn the_user_is_told_who_writes_and_who_calls() {
+        let (mut s, conv) = with_bob();
+        let alert = Event::Alert(Alert {
+            conv,
+            channel: None,
+            title: "Bob".to_string().into(),
+            body: "hello".to_string().into(),
+            quiet: false,
+        });
+        let told = Change::Alert {
+            conversation: conv_id(&conv),
+            channel: None,
+            title: "Bob".into(),
+            body: "hello".into(),
+            quiet: false,
+        };
+        assert_eq!(s.apply(alert), Some(told));
+        let (id, from) = ([7; 32], key(2));
+        let call = "07".repeat(32);
+        let ringing = Ringing {
+            call: call.clone(),
+            from: "Bob".into(),
+        };
+        let told = s.apply(Event::IncomingCall { call: id, from });
+        assert_eq!(
+            told,
+            Some(Change::Rings {
+                ringing: ringing.clone()
+            })
+        );
+        assert_eq!(s.home().ringing, [ringing]);
+        let over = s.apply(Event::IncomingCallCancelled { call: id });
+        assert_eq!(over, Some(Change::RingingOver { call }));
+        assert!(s.home().ringing.is_empty());
+
+        for (enabled, do_not_disturb, rings) in [
+            (true, true, false),
+            (false, false, false),
+            (true, false, true),
+        ] {
+            let choice = AlertSettings {
+                enabled,
+                do_not_disturb,
+                ..AlertSettings::default()
+            };
+            assert_eq!(s.apply(Event::AlertSettings(choice)), None);
+            // it shows in any case
+            let told = s.apply(Event::IncomingCall { call: id, from });
+            assert_eq!(told == Some(Change::Home), !rings);
+            assert_eq!(s.home().ringing.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_call_shows_who_is_there() {
+        let (mut s, conv) = with_bob();
+        assert_eq!(s.home().in_call, None);
+        let mut call = CallView {
+            id: [7; 32],
+            conv,
+            phase: CallPhase::Outgoing,
+            participants: Vec::new(),
+            connecting: Vec::new(),
+            muted: false,
+            deafened: false,
+            audio_error: None,
+            camera: false,
+            screen: false,
+            videos: Vec::new(),
+            absence: Default::default(),
+        };
+        assert_eq!(s.apply(Event::Call(Some(call.clone()))), Some(Change::Home));
+        let shown = s.home().in_call.unwrap();
+        assert_eq!((&*shown.title, shown.calling), ("Bob", true));
+        assert_eq!(shown.conversation, conv_id(&conv));
+
+        call.phase = CallPhase::Active;
+        call.participants = vec![key(2), key(3)];
+        call.connecting = vec![key(3)];
+        call.muted = true;
+        s.apply(Event::Call(Some(call)));
+        let shown = s.home().in_call.unwrap();
+        assert!(shown.muted && !shown.calling && !shown.video);
+        let people = shown.people.iter().map(|p| (&*p.name, p.connected));
+        let stranger = &identity_to_string(&key(3))[..8];
+        assert_eq!(
+            people.collect::<Vec<_>>(),
+            [("Bob", true), (stranger, false)]
+        );
+
+        s.apply(Event::Call(None));
+        assert_eq!(s.home().in_call, None);
+    }
+
+    #[test]
+    fn the_key_that_wakes_the_phone_is_kept() {
+        let mut s = State::new(key(1));
+        assert_eq!(s.wake_key(), None);
+        let k = WakeKey([4; 65]);
+        assert_eq!(s.apply(Event::WakeKey(Some(k))), Some(Change::Waking));
+        assert_eq!(s.wake_key(), Some(k));
+        assert_eq!(s.apply(Event::NoWaking), Some(Change::NotWoken));
+        assert_eq!(s.apply(Event::WakeKey(None)), Some(Change::Waking));
+        assert_eq!(s.wake_key(), None);
     }
 
     #[test]
@@ -624,8 +937,8 @@ mod tests {
         assert_eq!(summary(&m), "note.ogg");
         for (call, text) in [
             (CallEnd::Missed, "Missed call"),
-            (CallEnd::Declined, "Declined call"),
-            (CallEnd::Ended { secs: 3 }, "Call"),
+            (CallEnd::Declined, "Call, declined"),
+            (CallEnd::Ended { secs: 3 }, "Voice call"),
         ] {
             m.call = Some(call);
             assert_eq!(summary(&m), text);

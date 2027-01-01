@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 out=${1:?usage: package-web.sh <out-dir> [version]}
 version=${2:-$(cargo metadata --no-deps --format-version 1 \
   | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="hearth-app"))')}
-for f in web/index.html web/boot.js web/sw.js web/worker.js web/voice-worklet.js web/pkg/hearth_app_bg.wasm web/pkg/hearth_app_bg.wasm.br; do
+for f in web/index.html web/boot.js web/unsupported.js web/sw.js web/worker.js web/voice-worklet.js web/pkg/hearth_app_bg.wasm web/pkg/hearth_app_bg.wasm.br; do
   [[ -f $f ]] || { echo "missing $f: run scripts/build-web.sh first" >&2; exit 1; }
 done
 mkdir -p "$out"

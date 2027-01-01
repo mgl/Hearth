@@ -55,6 +55,7 @@ serde-big-array.workspace = true
 serde_bytes.workspace = true
 clap.workspace = true
 toml = "1"
+base64 = "0.23"
 bytesize = "2"
 # certificates for browsers that every relay of a cluster makes alike:
 # aws-lc-rs has no deterministic ECDSA

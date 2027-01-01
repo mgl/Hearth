@@ -3,6 +3,7 @@
 //! quote, and blocks of code between two ```` ``` ````. A `\` before a sign has
 //! it show as it is. What is sent is the text with its signs.
 
+use crate::clean::blank;
 use std::ops::Range;
 
 /// How a passage looks.
@@ -326,11 +327,27 @@ pub fn fold(blocks: &mut Vec<Block>, mut lines: usize, mut chars: usize) -> bool
     false
 }
 
+/// The first link of a message that shows, on the web.
+pub fn first_link(body: &str) -> Option<String> {
+    let blocks = parse(body, true).into_iter();
+    let mut links = blocks.flat_map(|b| {
+        let of = |r: Range<usize>| b.text[r].to_string();
+        b.links.clone().into_iter().map(of).collect::<Vec<_>>()
+    });
+    links.find(|l| l.starts_with("https://") || l.starts_with("http://"))
+}
+
 /// A message where nothing has a form: without its signs, and with what is
 /// hidden covered.
 pub fn plain(body: &str) -> String {
     let texts = parse(body, true).into_iter().map(|b| b.text);
     texts.collect::<Vec<_>>().join("\n")
+}
+
+/// Whether nothing of a message would show: it is empty, or its signs are
+/// around nothing that anyone sees.
+pub fn shows_nothing(body: &str) -> bool {
+    parse(body, false).iter().all(|b| blank(&b.text))
 }
 
 /// Where the links of a text are: web pages, and invites to Hearth.

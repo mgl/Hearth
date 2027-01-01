@@ -143,6 +143,7 @@ impl HearthApp {
     /// its emoji.
     pub(super) fn typed_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mention = Some(0);
+        self.writing(cx);
         let composer = self.composer.read(cx);
         let (text, cursor) = (composer.value(), composer.cursor());
         let Some(before) = text[..cursor].strip_suffix(':') else {

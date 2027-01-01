@@ -12,15 +12,22 @@ The first release. Hearth has:
 
 - **Conversations** between two people, and groups with text channels, several
   administrators, invite links and pictures.
+- **Invite links** that open in any messenger, also as a QR code: they lead to a
+  page that opens the app or the browser version, with the invitation filled in.
+  On first launch it leaves only a name to type. Without one, Hearth takes the
+  address of a relay, or shows how to set one up in five minutes.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, quoted, selected and copied, marked as unread, or set to disappear.
   Read receipts, off by default. The pictures, files and pinned messages of each
   conversation and channel, in one place. Mentions, requests from
   strangers, and every emoji, found by name or typed as `:name:`. Bold, italic,
   struck out, code, quoted lines, and passages hidden until they are clicked.
+  Messages can be forwarded, a link shows the title and picture of its page,
+  what is being written is kept, and a search can be narrowed by person, date and
+  content. An optional sign that someone is typing.
 - **Profiles**: click a face or a name to see who it is, write to them or call
   them. A right click offers what can be done with a person, a message or a
-  picture.
+  picture. Once you compared your safety numbers, mark a contact as verified.
 - **Groups run by their admins**: name others, or remove someone after a
   confirmation, from the menu beside each member.
 - **Statuses**: a few words beside your name, and who is online among your
@@ -60,12 +67,15 @@ The first release. Hearth has:
   told.
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
-  names a whole group, and each member decides whether it counts.
+  names a whole group, and each member decides whether it counts. Browsers and
+  the Android app notify when Hearth is closed too, if you turn it on: the relay
+  wakes them through their push service, which learns nothing of the messages.
 - **Its window closed**, Hearth goes on: calls are not cut, messages and calls
   still notify, and an icon near the clock, or in the menu bar of macOS, brings
-  the window back as it was. It then uses less memory and next to no processor
-  time. A setting makes closing quit instead, and another starts Hearth that
-  way when you log in.
+  the window back as it was. On Windows, a small window shows who calls for as
+  long as it rings. Hearth then uses less memory and next to no processor time.
+  A setting makes closing quit instead, and another starts Hearth that way when
+  you log in.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
   volume of notifications, quality of videos, and when those of a call stop
@@ -75,13 +85,15 @@ The first release. Hearth has:
   the apps for Windows, macOS and Linux tell a screen reader the name and the
   role of what they show. The page in a browser does not yet.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
-  that works with any relay that has a certificate for browsers, in English,
+  that works with any relay that has a certificate for browsers. Other browsers
+  are told what to use instead. All in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
   Spanish. A light and a dark theme, sounds for calls and messages, a title
   bar in the app's colors, and one pane at a time in a narrow window.
   The page also fits a phone: its keyboard, its long press and its back button.
-  An Android prototype, in English and to build from source, reads and writes
-  messages while it is open.
+  An Android prototype, in the same languages and to build from source, reads
+  and writes messages, with their formatting, makes voice calls, and notifies of
+  messages and calls.
 - **Installation in one step**: one click on Windows, a disk image or one
   command on macOS, one command or a package on Linux.
 - **Updates that install themselves**: signed, downloaded in the background,

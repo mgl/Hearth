@@ -27,6 +27,12 @@ impl Notices {
         Self { profile, shown }
     }
 
+    /// Whose they are.
+    #[cfg(target_arch = "wasm32")]
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
     pub fn show(
         &mut self,
         about: About,
@@ -54,6 +60,11 @@ impl Notices {
         self.show_with(About::Call(call), from.into(), body, actions, cx);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_call(&self, place: usize) -> bool {
+        matches!(self.shown.get(place), Some(About::Call(_)))
+    }
+
     fn show_with(
         &mut self,
         about: About,
@@ -70,6 +81,10 @@ impl Notices {
             body,
             actions,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_call(place) && ring::shows() {
+            return ring::show(n, cx);
+        }
         crate::notify::show(n, cx);
     }
 
@@ -98,6 +113,8 @@ impl Notices {
 
     pub fn dismiss(&self, about: impl Fn(&About) -> bool, cx: &App) {
         if let Some(i) = self.shown.iter().position(about) {
+            #[cfg(not(target_arch = "wasm32"))]
+            ring::dismiss(self.tag(i), cx);
             crate::notify::dismiss(&self.tag(i), cx);
         }
     }

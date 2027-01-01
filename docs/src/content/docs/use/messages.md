@@ -68,6 +68,29 @@ You can edit your own messages, which then say **Edited**, and delete them:
 they go from everyone's conversation, but those who have read them may have
 kept a copy. Someone else's message is deleted for you only.
 
+What you have not sent yet stays in the field of its conversation or channel,
+even after you close Hearth, on that device only.
+
+## Forward a message
+
+**Forward…**, with a right click on a message, sends it again to someone else or
+to a group, with its file. It then says **Forwarded**, not who wrote it. A file
+goes at once, however large: the relay has it already. Once the relay has
+deleted it, the message can no longer be forwarded.
+
+## Links
+
+When you send a link, the desktop app opens the page and adds its title, a few
+words and a small picture to your message. It does so itself, so the site sees
+your address, as if you had opened the page. Those who get the message contact no
+site: what they see comes from you, encrypted. Only the first link of a message
+is shown so, if it starts with `https://` and leads to the internet, not to your
+own network, and a link in a hidden passage never is. The browser version shows
+these cards but cannot make them.
+
+To send links alone, turn off **Show what your links lead to** in **Settings**,
+**Messages**.
+
 ## Quote a message
 
 **Quote**, with a right click on a message, answers it and shows its text above
@@ -107,6 +130,13 @@ not told either. Strangers whose request you have not accepted are never told,
 and groups of more than 50 people have no receipts. Marking a message as unread
 does not take back a receipt that was sent.
 
+## Who is typing
+
+**Typing indicator**, in **Settings**, **Privacy and security**, is off by
+default. When it is on, those you write to see that you are typing, and you see
+when they are. It works both ways, as read receipts do. Strangers whose request
+you have not accepted are never told, and groups of more than 20 people have none.
+
 ## Name someone in a group
 
 Type `@`, then choose with the arrows and <kbd>Enter</kbd>, or click. The
@@ -135,7 +165,9 @@ message, read or not. Whoever reads a message can still keep a copy.
 The field at the top of the sidebar finds people, channels and messages: those
 with every word you type, in their text or the name of their file.
 <kbd>Enter</kbd> opens the first result. The words you
-looked for are marked in the results, and in the message you open. The search
+looked for are marked in the results, and in the message you open. The button at
+the end of the field keeps the messages of one person, of the last days, or those with
+a picture, a file or a link, with or without words to look for. The search
 runs on your device: the relay never sees what you look for.
 
 ## Files and images
@@ -166,7 +198,7 @@ are, and the window says so first. Other files are never changed.
 
 A file can be as large as your relay allows: 5 GB, unless its owner chose
 otherwise. The paperclip says how much. The relay keeps files for 30 days by
-default, and less if it runs out of space.
+default, and less if it runs out of space. One that is gone says **Expired**.
 
 To keep a file, click **Save**, or **Save as…** after a right click on a
 picture: the desktop app asks where, or puts it in the folder you chose in

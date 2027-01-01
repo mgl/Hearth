@@ -2,7 +2,7 @@
 //! place of the system's.
 
 use crate::{app::Relays, assets};
-use gpui::{Context, Decorations, Entity, MouseButton, Window, deferred, div, img, prelude::*, px};
+use gpui::{Context, Decorations, Entity, MouseButton, Window, deferred, div, prelude::*, px, svg};
 use gpui_component::{ActiveTheme, TitleBar, h_flex, v_flex};
 
 /// Above the dialogs, which cover the window: it can be moved and closed
@@ -33,7 +33,13 @@ impl Render for Frame {
         let title = h_flex()
             .gap_2()
             .text_sm()
-            .child(img(assets::LOGO).size(px(20.)))
+            .child(
+                svg()
+                    .path(assets::LOGO)
+                    .size(px(20.))
+                    .flex_none()
+                    .text_color(fg),
+            )
             .child("Hearth");
         let bar = TitleBar::new()
             .bg(bg)

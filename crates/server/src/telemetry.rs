@@ -28,6 +28,8 @@ pub(crate) struct Metrics {
     pub messages: Counter<u64>,
     /// Bytes of end-to-end payload accepted (all recipients).
     pub message_bytes: Counter<u64>,
+    /// Devices that were away and woken, or not, by what became of it.
+    pub wakes: Counter<u64>,
     /// Requests refused, by error code.
     pub refusals: Counter<u64>,
     /// Media datagrams received from talkers.
@@ -85,6 +87,10 @@ pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
             .u64_counter("hearth.relay.message.bytes")
             .with_description("End-to-end payload bytes accepted, all recipients")
             .with_unit("By")
+            .build(),
+        wakes: m
+            .u64_counter("hearth.relay.wakes")
+            .with_description("Requests to push services to wake a device, by result")
             .build(),
         refusals: m
             .u64_counter("hearth.relay.refusals")

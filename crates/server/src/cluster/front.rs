@@ -215,7 +215,8 @@ async fn attach(
                 attached.push(node);
                 all.pending.extend(m.pending);
                 all.one_time += m.one_time;
-                all.bundle = all.bundle.max(m.bundle);
+                let bundles = all.bundle.into_iter().chain(m.bundle);
+                all.bundle = bundles.max_by_key(|b| b.at);
             }
             Some(Reply::Attached(None)) => session.replaced(),
             _ => {}
@@ -290,11 +291,11 @@ pub fn deliver(shared: &Arc<Shared>, link: &Link, who: IdentityKey, conn: u64, m
     }
 }
 
-fn tell_owners(shared: &Shared, session: &Session, event: impl Fn(IdentityKey) -> Event) {
+fn tell_owners(shared: &Arc<Shared>, session: &Session, event: impl Fn(IdentityKey) -> Event) {
     for (node, link) in session.attached() {
         if (node, link) == shared.cluster.here() {
             match event(session.identity) {
-                Event::Ack { identity, ids } => shared.store.ack(identity, ids),
+                Event::Ack { identity, ids } => owner::ack(shared, identity, ids),
                 Event::Detach { identity, conn } => owner::detach_here(shared, &identity, conn),
                 _ => {}
             }
@@ -305,7 +306,7 @@ fn tell_owners(shared: &Shared, session: &Session, event: impl Fn(IdentityKey) -
 }
 
 /// The client has these messages.
-pub fn acknowledged(shared: &Shared, session: &Session, ids: Vec<u64>) {
+pub fn acknowledged(shared: &Arc<Shared>, session: &Session, ids: Vec<u64>) {
     session.acknowledged(&ids);
     tell_owners(shared, session, |identity| Event::Ack {
         identity,
@@ -313,7 +314,7 @@ pub fn acknowledged(shared: &Shared, session: &Session, ids: Vec<u64>) {
     });
 }
 
-pub fn sign_out(shared: &Shared, session: &Session) {
+pub fn sign_out(shared: &Arc<Shared>, session: &Session) {
     shared.sessions.close(session);
     tell_owners(shared, session, |identity| Event::Detach {
         identity,
@@ -842,7 +843,13 @@ mod tests {
         let here = &relays[0].shared;
         let who = random();
         publish(here, who, bundle(1, now_millis())).await;
-        let from = |pass| vec![Recipient { who, pass }];
+        let from = |pass| {
+            vec![Recipient {
+                who,
+                pass,
+                wake: false,
+            }]
+        };
         // 8 MiB for strangers, 64 MiB with those of the others
         let large = |mib: usize| Bytes::from(vec![0; mib << 20]);
         let refused = Err(ErrorCode::QueueFull);

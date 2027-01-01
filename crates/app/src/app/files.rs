@@ -566,9 +566,27 @@ impl HearthApp {
                 _ => {}
             }
         }
-        let offered = inline && !wanted && slot.is_none() && m.status != MessageStatus::Failed;
-        file_card(m, a, slot, offered, p, cx)
+        let expired = self.expired(m);
+        let offered = inline
+            && !wanted
+            && slot.is_none()
+            && expired.is_none()
+            && m.status != MessageStatus::Failed;
+        file_card(m, a, slot, expired, offered, p, cx)
     }
+
+    /// When the relay deleted the file of a message, unless it is here.
+    pub(super) fn expired(&self, m: &MessageView) -> Option<u64> {
+        let slot = self.files.get(&m.id);
+        let there = matches!(slot, Some(FileSlot::Ready { .. } | FileSlot::Saved));
+        expiry(m.ts, self.keep_files).filter(|_| !there)
+    }
+}
+
+/// When the relay dropped a file sent at `ts`, if it did by now.
+fn expiry(ts: u64, keep: Option<u64>) -> Option<u64> {
+    let at = ts.saturating_add(keep?.saturating_mul(1000));
+    (at < now_ms()).then_some(at)
 }
 
 /// Whether it is a picture that can show in the conversation.
@@ -643,6 +661,7 @@ pub(super) fn file_card(
     m: &MessageView,
     a: &AttachmentView,
     slot: Option<&FileSlot>,
+    expired: Option<u64>,
     offered: bool,
     p: Pal,
     cx: &mut Context<HearthApp>,
@@ -659,6 +678,10 @@ pub(super) fn file_card(
             };
             (how.into(), p.muted_fg)
         }
+        _ if let Some(at) = expired => (
+            t!("Expired (%{date})", date = fmt_day(at)).into(),
+            p.muted_fg,
+        ),
         Some(FileSlot::Failed(r)) => (crate::i18n::say(r), p.danger),
         Some(FileSlot::Ready { image: None, .. }) if image_format(&a.mime).is_some() => (
             t!("%{size} · Cannot be shown here", size = fmt_size(a.size)).into(),
@@ -680,6 +703,7 @@ pub(super) fn file_card(
         .py_2()
         .rounded(px(10.))
         .border_1()
+        .when(expired.is_some(), |d| d.opacity(0.7))
         .border_color(p.border)
         .bg(p.muted.opacity(0.3))
         .child(icon(
@@ -730,7 +754,7 @@ pub(super) fn file_card(
                 .icon(if moving { I::X } else { I::Download })
                 .quiet(p)
                 .tooltip(if moving { t!("Cancel") } else { t!("Save") })
-                .disabled(m.status == MessageStatus::Failed)
+                .disabled(m.status == MessageStatus::Failed || expired.is_some())
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| match moving {
                         true => this.cancel_transfer(&msg),

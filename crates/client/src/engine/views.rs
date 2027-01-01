@@ -19,6 +19,7 @@ impl Engine {
             lifetime: c.lifetime,
             left_out: self.left_out_of(&ConvId::Direct(*id)),
             calls: c.calls,
+            verified: c.verified,
         })
     }
 
@@ -78,6 +79,7 @@ impl Engine {
             turned_away: self.people_away(),
             auto_lock: self.st.auto_lock,
             receipts: self.st.receipts,
+            typing: self.st.typing,
             relay: self.st.relay.clone(),
             relay_names: self.st.relay_names.clone(),
             voice: self.st.voice,
@@ -88,6 +90,7 @@ impl Engine {
             updates: self.st.updates,
             graphics_card: self.st.graphics_card,
             screen_sound: self.st.screen_sound,
+            link_previews: self.st.link_previews,
             appearance: self.st.appearance,
             proxy: self.st.proxy.clone(),
             picker: self.st.picker.clone(),
@@ -110,6 +113,7 @@ impl Engine {
                 .filter_map(|g| self.group_view(g))
                 .collect(),
             blocked: self.blocked(),
+            drafts: self.st.drafts.clone().into_iter().collect(),
             history: self
                 .st
                 .history

@@ -57,6 +57,7 @@ async fn strangers_do_not_fill_a_mailbox() {
     let wrong = Recipient {
         who: bob,
         pass: Some([1; 16]),
+        wake: false,
     };
     let mut stored = 0;
     for i in 0..400 {
@@ -164,6 +165,7 @@ async fn identities_are_not_made_without_end() {
         key: Box::new(third.id.key().clone()),
         signed_prekey: Box::new(prekeys.signed_prekey(&third.id)),
         pass: PASS,
+        wake: None,
     };
     third.send(&publish).await;
     assert_eq!(third.sync().await, [quota]);

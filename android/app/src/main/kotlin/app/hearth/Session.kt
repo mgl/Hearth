@@ -3,21 +3,53 @@ package app.hearth
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.hearth.core.Account
 import app.hearth.core.Change
 import app.hearth.core.Client
+import app.hearth.core.Connection
 import app.hearth.core.Conversation
 import app.hearth.core.Home
 import app.hearth.core.JoinException
 import app.hearth.core.Message
+import app.hearth.core.Ringing
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What is open: a conversation, and in a group one of its channels. */
 data class Place(val conversation: String, val channel: String?)
+
+/** What the phone does about the profile besides showing it. */
+interface Outside {
+    fun alert(alert: Change.Alert)
+
+    fun ringing(call: Ringing)
+
+    fun ringingOver(call: String)
+
+    /** A call starts, or goes through another speaker, or ends. */
+    fun inCall(on: Boolean)
+
+    /** The conversations that still have something unread. */
+    fun unread(conversations: Set<String>)
+
+    /** What the relay signs with when it wakes this phone, if it can. */
+    fun wakeKey(key: ByteArray?)
+
+    fun notWoken()
+}
+
+/** How long the relay may take to answer a phone that wakes up. */
+private const val ANSWERS = 30_000L
+/** What waited there comes within this time. */
+private const val COMES = 10_000L
 
 /**
  * The profile, and what the screens show of it. Used from the main thread;
@@ -26,12 +58,14 @@ data class Place(val conversation: String, val channel: String?)
 class Session(
     private val dir: File,
     private val phone: String,
+    private val outside: Outside,
     private val key: () -> String,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** One call at a time, in order. */
     private val core = Dispatchers.IO.limitedParallelism(1)
     private var client: Client? = null
+    private val connected = MutableStateFlow(false)
 
     var home by mutableStateOf<Home?>(null)
         private set
@@ -45,6 +79,9 @@ class Session(
 
     /** Something to tell the user, until they have seen it. */
     var error by mutableStateOf<String?>(null)
+
+    /** What was scanned or pasted is not the code of a device: as [error]. */
+    var notACode by mutableStateOf(false)
 
     /** The profile does not open, and why. */
     var failure by mutableStateOf<String?>(null)
@@ -74,6 +111,17 @@ class Session(
                     if (change.conversation == place?.conversation) load()
                 }
                 is Change.Error -> error = change.text
+                is Change.Alert -> outside.alert(change)
+                is Change.Rings -> {
+                    show(c)
+                    outside.ringing(change.ringing)
+                }
+                is Change.RingingOver -> {
+                    show(c)
+                    outside.ringingOver(change.call)
+                }
+                is Change.Waking -> outside.wakeKey(withContext(core) { c.wakeKey() })
+                is Change.NotWoken -> outside.notWoken()
                 is Change.Joined, null -> {
                     client = null
                     withContext(core) {
@@ -87,7 +135,20 @@ class Session(
     }
 
     private suspend fun show(c: Client) {
-        home = withContext(core) { c.home() }
+        val now = withContext(core) { c.home() }
+        val first = home == null
+        val called = home?.inCall != null
+        home = now
+        if ((now.inCall != null) != called) {
+            loud = false
+            outside.inCall(now.inCall != null)
+        }
+        connected.value = now.connection is Connection.Connected
+        // that of a notification, tapped before the profile was open
+        if (first) load()
+        if (now.account == Account.JOINED) {
+            outside.unread(now.conversations.filter { it.unread > 0u }.map { it.id }.toSet())
+        }
     }
 
     private suspend fun load() {
@@ -103,8 +164,11 @@ class Session(
         scope.launch(core) { what(c) }
     }
 
-    fun open(c: Conversation, channel: String? = c.channels.firstOrNull()) {
-        place = Place(c.id, channel)
+    fun open(c: Conversation, channel: String? = c.channels.firstOrNull()) =
+        open(Place(c.id, channel))
+
+    fun open(at: Place) {
+        place = at
         messages = emptyList()
         scope.launch { load() }
     }
@@ -121,7 +185,45 @@ class Session(
 
     fun read(conversation: String) = tell { it.markRead(conversation) }
 
+    /** A call that the user answers from its notification. */
+    var answering by mutableStateOf<String?>(null)
+
+    /** The call goes through the loudspeaker. */
+    var loud by mutableStateOf(false)
+        private set
+
+    fun speakLoud(loud: Boolean) {
+        this.loud = loud
+        if (home?.inCall != null) outside.inCall(true)
+    }
+
+    fun call(conversation: String) = tell { it.call(conversation) }
+
+    fun answer(call: String) {
+        outside.ringingOver(call)
+        tell { it.answer(call) }
+    }
+
+    fun decline(call: String) {
+        outside.ringingOver(call)
+        tell { it.decline(call) }
+    }
+
+    fun hangUp() = tell { it.hangUp() }
+
+    fun mute(muted: Boolean) = tell { it.mute(muted) }
+
     fun reconnect() = tell { it.reconnect() }
+
+    /** Until what waited at the relay has come, or it does not answer. */
+    suspend fun fetch() {
+        withTimeoutOrNull(ANSWERS) { connected.first { it } } ?: return
+        delay(COMES)
+    }
+
+    fun wakeAt(url: String, key: ByteArray, auth: ByteArray) = tell { it.wakeAt(url, key, auth) }
+
+    fun neverWake() = tell { it.neverWake() }
 
     fun join(code: String) {
         error = null
@@ -129,7 +231,7 @@ class Session(
             try {
                 it.join(code, phone)
             } catch (_: JoinException) {
-                scope.launch { error = "This is not the code of a Hearth device." }
+                scope.launch { notACode = true }
             }
         }
     }

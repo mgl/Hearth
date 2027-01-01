@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -65,17 +66,13 @@ fun Scanner(onCode: (String) -> Unit, onClose: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (allowed) Camera(onCode)
         Text(
-            when {
-                refused -> "Hearth needs the camera to read the code. You can allow it in the " +
-                    "phone's settings, or paste the link instead."
-                else -> "Point the camera at the code on your computer."
-            },
+            stringResource(if (refused) R.string.camera_refused else R.string.point_the_camera),
             Modifier.align(if (refused) Alignment.Center else Alignment.BottomCenter).padding(32.dp),
             color = Color.White,
             textAlign = TextAlign.Center,
         )
         IconButton(onClose, Modifier.padding(8.dp)) {
-            Icon(painterResource(R.drawable.close), "Close", tint = Color.White)
+            Icon(painterResource(R.drawable.close), stringResource(R.string.close), tint = Color.White)
         }
     }
 }

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 /// The oldest one that opens.
-pub const FIRST: u8 = 8;
+pub const FIRST: u8 = 10;
 
 /// A state with one of each, as a map gives its entries in no set order.
 fn filled() -> State {
@@ -50,6 +50,7 @@ fn filled() -> State {
         lifetime: Some(60),
         calls: true,
         profile_sent: true,
+        verified: true,
     };
     st.contacts.insert(other, contact);
     join(&mut st, "a", id, [3; 32]);
@@ -67,6 +68,7 @@ fn filled() -> State {
         ephemeral: false,
         handshake: None,
         sent: false,
+        rings: false,
     });
     let part = Part {
         blob: id,
@@ -178,6 +180,7 @@ fn profiles_of_all_versions_open() {
         let id = [1; 16];
         assert_eq!(st.display_name, "Ada");
         assert_eq!(st.contacts[&[9; 32]].name, "Bob");
+        assert!(st.contacts[&[9; 32]].verified);
         assert_eq!(st.groups[&id].state.name, "a");
         assert_eq!(st.blocked[&[8; 32]], "Eve");
         assert_eq!(st.history[&ConvId::Direct([9; 32])][0].body, "m1");
@@ -293,43 +296,6 @@ fn an_older_profile_is_converted_once_wherever_its_first_save_is_cut() {
             break;
         }
     }
-}
-
-#[test]
-fn a_profile_of_version_8_keeps_its_pages() {
-    let (dir, mut s, mut st) = two_conversations();
-    for id in 0..=IDS as u32 {
-        let mut long = [0; 16];
-        long[..4].copy_from_slice(&id.to_le_bytes());
-        st.mark_seen(long);
-    }
-    st.backups = Default::default();
-    s.save(&mut st).unwrap();
-    drop(s);
-    let file = dir.join("state.hearth");
-    let [key] = &keys(&dir)[..] else { panic!() };
-    let state = std::fs::read(&file).unwrap();
-    let key = std::fs::read(key).ok();
-    let (sealer, saved) = Sealer::open(&state, None, |_| key).unwrap();
-    let mut encoded = saved.encoded().to_vec();
-    // it ended before what there is to know of backups, and how loud all is
-    let new = postcard::to_allocvec(&(&st.backups, &st.loudness)).unwrap();
-    assert_eq!(encoded.split_off(encoded.len() - new.len()), new);
-    std::fs::write(&file, sealer.seal_as(8, encoded)).unwrap();
-    let before = pages(&dir);
-    for _ in 0..2 {
-        let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
-        for conv in [A, B] {
-            assert_eq!(st.history[&conv][0].body, "m1");
-        }
-        assert_eq!(st.seen.ids().len(), IDS + 1);
-        assert_eq!(st.backups.remind, 0);
-        assert_eq!(st.loudness, Default::default());
-        s.save(&mut st).unwrap();
-        assert_eq!(pages(&dir), before, "they are the same in both");
-        assert_eq!(std::fs::read(&file).unwrap()[4], VERSION);
-    }
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

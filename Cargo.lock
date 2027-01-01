@@ -3655,6 +3655,7 @@ dependencies = [
  "hearth-client",
  "hearth-server",
  "parking_lot 0.13.0",
+ "rust-i18n",
  "thiserror 2.0.27",
  "tokio",
  "uniffi",
@@ -3687,6 +3688,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "base64 0.23.1",
  "bytes",
  "bytesize",
  "clap",

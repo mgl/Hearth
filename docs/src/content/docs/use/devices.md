@@ -19,7 +19,10 @@ calls, and show what you send, read or change on the others.
    code.
 
 On an Android phone, start the app and scan the QR code shown beside the code:
-it holds the relay too. The phone then shows the number to compare.
+it holds the relay too. The phone then shows the number to compare. Once linked,
+it offers to notify you of messages and calls, with Hearth closed too: the bell
+at the top turns this on or off
+([what others learn](../../security/metadata/#waking-a-device)).
 
 The new device then gets your contacts, groups and messages. A file opens on it
 as long as the relay keeps it.

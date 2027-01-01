@@ -27,6 +27,10 @@ const narrow = { alt, widths: [400, 800], sizes: '20rem', loading: 'lazy' } as c
 	<div class="actions">
 		{actions.map(({ text, link, variant }) => <LinkButton href={link} variant={variant}>{text}</LinkButton>)}
 	</div>
+	<p class="systems">
+		Windows 11, macOS 27 on Apple silicon, Linux on Wayland. In a browser: Chrome, Edge and other
+		Chromium, not Firefox or Safari.
+	</p>
 	<Image src={dark} {...wide} class="shot wide light:sl-hidden" />
 	<Image src={light} {...wide} class="shot wide dark:sl-hidden" />
 	<Image src={narrowDark} {...narrow} class="shot narrow light:sl-hidden" />
@@ -43,10 +47,10 @@ const narrow = { alt, widths: [400, 800], sizes: '20rem', loading: 'lazy' } as c
 		text-align: center;
 	}
 	h1 {
-		max-width: 14ch;
+		max-width: 16ch;
 		color: var(--sl-color-white);
-		font-size: clamp(2.6rem, 7.5vw, 5.25rem);
-		font-weight: 700;
+		font-size: clamp(2.5rem, 6.5vw, 4.5rem);
+		font-weight: 650;
 		letter-spacing: -0.045em;
 		line-height: 1.02;
 		text-wrap: balance;
@@ -57,13 +61,19 @@ const narrow = { alt, widths: [400, 800], sizes: '20rem', loading: 'lazy' } as c
 		font-size: clamp(1.05rem, 2vw, 1.3rem);
 		text-wrap: pretty;
 	}
+	.systems {
+		max-width: 38rem;
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-sm);
+		text-wrap: balance;
+	}
 	.home-hero :global(.command) {
 		max-width: 43rem;
 	}
 	.actions :global(.sl-link-button.primary) {
 		border-color: transparent;
-		background: var(--hearth-flame);
-		color: #17100d;
+		background: var(--sl-color-white);
+		color: var(--sl-color-black);
 		font-weight: 600;
 	}
 	.actions {
@@ -78,7 +88,7 @@ const narrow = { alt, widths: [400, 800], sizes: '20rem', loading: 'lazy' } as c
 		margin-top: 1.5rem;
 		border: 1px solid var(--sl-color-gray-5);
 		border-radius: 0.9rem;
-		box-shadow: 0 2rem 8rem -2rem #ff6a1a73;
+		box-shadow: 0 2.5rem 6rem -3rem #000000b3;
 	}
 	.narrow {
 		max-width: 20rem;

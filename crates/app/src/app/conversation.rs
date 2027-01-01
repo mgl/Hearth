@@ -514,6 +514,8 @@ impl HearthApp {
             true => t!("End-to-end encrypted").to_string(),
             false => about.join(" · "),
         };
+        let typing = self.who_types(conv, self.channel.as_ref());
+        let about = typing.unwrap_or(about);
         let faces = match conv {
             ConvId::Group(g) if !self.narrow => self.groups.get(&g),
             _ => None,
@@ -549,8 +551,11 @@ impl HearthApp {
                                         },
                                     )),
                             )
-                            .child(
-                                div()
+                            .child(match conv {
+                                ConvId::Direct(peer) if self.is_verified(&peer) => {
+                                    dialogs::verified_mark(14., p).into_any_element()
+                                }
+                                _ => div()
                                     .id("encrypted")
                                     .role(Role::Image)
                                     .aria_label(t!("End-to-end encrypted"))
@@ -559,8 +564,9 @@ impl HearthApp {
                                     .tooltip(|window, cx| {
                                         Tooltip::new(SharedString::from(t!("End-to-end encrypted")))
                                             .build(window, cx)
-                                    }),
-                            ),
+                                    })
+                                    .into_any_element(),
+                            }),
                     )
                     .child(small(about, p).truncate().line_height(scaled(16.))),
             )
@@ -682,7 +688,7 @@ impl HearthApp {
         } else {
             let view = cx.entity();
             // nothing to send yet
-            let empty = self.composer.read(cx).value().trim().is_empty() && !self.editing();
+            let empty = markup::shows_nothing(&self.composer.read(cx).value()) && !self.editing();
             let send = Button::new("send").icon(I::SendHorizontal);
             let send = match empty {
                 true => send.quiet(p),

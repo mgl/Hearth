@@ -198,11 +198,13 @@ impl Engine {
         }
     }
 
-    /// `device`, as the relay is to know that we write to it.
-    pub(super) fn recipient(&self, device: IdentityKey) -> hearth_proto::Recipient {
+    /// `device`, as the relay is to know that we write to it: what `wakes`
+    /// others leaves our own devices alone.
+    pub(super) fn recipient(&self, device: IdentityKey, wakes: bool) -> hearth_proto::Recipient {
         hearth_proto::Recipient {
             who: device,
             pass: self.st.passes.get(&device).copied(),
+            wake: wakes && !self.st.own_devices.keys().any(|d| d == device),
         }
     }
 }
@@ -519,7 +521,7 @@ mod tests {
         }
         let [alice, bob, eve] = &mut all;
         let (a, b, e) = (ids[0], ids[1], ids[2]);
-        let pass_at = |who: &Bench, of: &Bench| who.e.recipient(of.device()).pass;
+        let pass_at = |who: &Bench, of: &Bench| who.e.recipient(of.device(), false).pass;
         // Bob writes to Alice, who has not accepted him
         bob.writes(ConvId::Direct(a), "hello");
         eve.writes(ConvId::Direct(a), "hello");

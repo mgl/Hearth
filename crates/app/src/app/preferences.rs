@@ -171,6 +171,22 @@ impl HearthApp {
             p,
             cx,
         );
+        // a page may not read another one
+        let links = (!cfg!(target_arch = "wasm32")).then(|| {
+            let text = (
+                t!("Show what your links lead to"),
+                t!(
+                    "When you send a link, this device opens it to show its title and picture with \
+                     your message: the site sees your address. Those who get the message contact \
+                     no site."
+                ),
+            );
+            let set = |this: &mut Self, on| {
+                this.link_previews = on;
+                this.client.send(Command::SetLinkPreviews(on));
+            };
+            self.option("link-previews", text, self.link_previews, set, p, cx)
+        });
         let kept = self.choices(
             "history",
             HISTORIES.map(|n| (n, thousands(n).into())),
@@ -193,7 +209,7 @@ impl HearthApp {
         v_flex()
             .gap_4()
             .when(!crate::on_touch_screen(), |d| d.child(card([enter], p)))
-            .child(card([pictures], p))
+            .child(card([pictures].into_iter().chain(links), p))
             // a browser has its own setting for this
             .when(cfg!(not(target_arch = "wasm32")), |d| {
                 d.child(card([self.folder_row(p, cx)], p))

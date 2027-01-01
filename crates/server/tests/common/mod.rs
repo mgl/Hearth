@@ -63,7 +63,19 @@ pub const PASS: hearth_proto::Pass = [0x5A; 16];
 /// `who`, as those who know them write to them.
 pub fn known(who: hearth_proto::IdentityKey) -> hearth_proto::Recipient {
     let pass = Some(PASS);
-    hearth_proto::Recipient { who, pass }
+    hearth_proto::Recipient {
+        who,
+        pass,
+        wake: false,
+    }
+}
+
+/// What the relay wakes devices with.
+pub fn wake_key(p: &Peer) -> Option<hearth_proto::WakeKey> {
+    match p.welcome {
+        hearth_proto::ServerMsg::Welcome { wake_key, .. } => wake_key,
+        _ => None,
+    }
 }
 
 /// A QUIC connection to the relay, or why there is none.
@@ -178,6 +190,7 @@ impl Peer {
             key: Box::new(self.id.key().clone()),
             signed_prekey: Box::new(prekeys.signed_prekey(&self.id)),
             pass: PASS,
+            wake: None,
         })
         .await;
         assert_eq!(self.sync().await, []);

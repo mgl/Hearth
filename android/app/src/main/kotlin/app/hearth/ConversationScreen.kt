@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,15 +45,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import app.hearth.core.Call
-import app.hearth.core.Connection
 import app.hearth.core.Conversation
+import app.hearth.core.Home
 import app.hearth.core.Message
 import app.hearth.core.Quote
 import app.hearth.core.Status
 import java.util.Date
 
 @Composable
-fun ConversationScreen(session: Session, c: Conversation, place: Place, connection: Connection) {
+fun ConversationScreen(session: Session, c: Conversation, place: Place, home: Home) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val seen = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     // `at` too: a message that comes while the ones before it are marked as read
@@ -67,17 +68,28 @@ fun ConversationScreen(session: Session, c: Conversation, place: Place, connecti
             Arrangement.spacedBy(8.dp),
             Alignment.CenterVertically,
         ) {
-            IconButton(session::leave) { Icon(painterResource(R.drawable.back), "Back") }
+            IconButton(session::leave) { Icon(painterResource(R.drawable.back), stringResource(R.string.back)) }
             Face(session, c, 36.dp)
             Text(
                 c.title,
+                Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (c.accepted && home.inCall?.conversation != c.id) {
+                val microphone = withMicrophone(session)
+                val group = c.channels.isNotEmpty()
+                // how many talk there already
+                if (c.talking > 0u) Text("${c.talking}", color = MaterialTheme.colorScheme.primary)
+                IconButton({ microphone { session.call(c.id) } }) {
+                    val what = if (group) R.string.join_voice else R.string.call_them
+                    Icon(painterResource(R.drawable.phone), stringResource(what))
+                }
+            }
         }
-        ConnectionBar(connection)
+        ConnectionBar(home.connection)
         if (c.channels.size > 1) {
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -146,37 +158,46 @@ private fun Bubble(m: Message, named: Boolean, onReply: () -> Unit) {
                     if (m.mine) colors.primaryContainer else colors.surfaceContainerHigh,
                     RoundedCornerShape(16.dp),
                 )
-                .combinedClickable(onLongClickLabel = "Reply", onLongClick = onReply, onClick = {})
+                .combinedClickable(onLongClickLabel = stringResource(R.string.reply), onLongClick = onReply, onClick = {})
                 .padding(12.dp, 8.dp),
             Arrangement.spacedBy(2.dp),
         ) {
             if (named) {
                 Text(m.author, style = MaterialTheme.typography.labelLarge, color = colors.primary)
             }
+            if (m.forwarded) {
+                Text(stringResource(R.string.forwarded), style = MaterialTheme.typography.labelSmall, color = quiet)
+            }
             m.reply?.let { Quoted(it) }
             m.file?.let {
                 val size = Formatter.formatShortFileSize(LocalContext.current, it.size.toLong())
                 Text(
-                    it.durationMs?.let { ms -> "Voice message, ${length(ms / 1000u)}" } ?: "${it.name} ($size)",
+                    it.durationMs?.let { ms -> stringResource(R.string.voice_message, length(ms / 1000u)) }
+                        ?: "${it.name} ($size)",
                     fontWeight = FontWeight.Medium,
                 )
-                Text("Open it on your computer", style = MaterialTheme.typography.labelSmall, color = quiet)
+                Text(
+                    stringResource(R.string.open_on_computer),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = quiet,
+                )
             }
             when (val call = m.call) {
-                is Call.Missed -> Text("Missed call")
-                is Call.Declined -> Text("Declined call")
-                is Call.Ended -> Text("Call, ${length(call.secs)}")
-                null -> if (m.body.isNotEmpty()) Text(m.body)
+                is Call.Missed -> Text(stringResource(R.string.missed_call))
+                is Call.Declined -> Text(stringResource(R.string.declined_call))
+                is Call.Ended -> Text(stringResource(R.string.call, length(call.secs)))
+                null -> MessageText(m.blocks)
             }
+            m.preview?.let { PreviewCard(it) }
             if (m.reactions.isNotEmpty()) {
                 Text(m.reactions.joinToString("  ") { "${it.emoji} ${it.count}" })
             }
             val time = DateFormat.getTimeFormat(LocalContext.current).format(Date(m.at.toLong()))
             val state =
                 when {
-                    m.status == Status.FAILED -> "not sent"
-                    m.mine && m.status == Status.PENDING -> "sending…"
-                    m.edited -> "edited"
+                    m.status == Status.FAILED -> stringResource(R.string.not_sent)
+                    m.mine && m.status == Status.PENDING -> stringResource(R.string.sending)
+                    m.edited -> stringResource(R.string.edited)
                     else -> null
                 }
             Text(
@@ -215,7 +236,7 @@ private fun Composer(place: Place, reply: Message?, onForget: () -> Unit, onSend
         if (reply != null) {
             Row(Modifier.padding(start = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Quoted(Quote(reply.author, reply.body)) }
-                IconButton(onForget) { Icon(painterResource(R.drawable.close), "Do not reply") }
+                IconButton(onForget) { Icon(painterResource(R.drawable.close), stringResource(R.string.do_not_reply)) }
             }
         }
         Row(Modifier.padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -223,7 +244,7 @@ private fun Composer(place: Place, reply: Message?, onForget: () -> Unit, onSend
                 text,
                 { text = it },
                 Modifier.weight(1f),
-                placeholder = { Text("Message") },
+                placeholder = { Text(stringResource(R.string.message)) },
                 maxLines = 5,
                 shape = RoundedCornerShape(24.dp),
             )
@@ -234,7 +255,11 @@ private fun Composer(place: Place, reply: Message?, onForget: () -> Unit, onSend
                 },
                 enabled = text.isNotBlank(),
             ) {
-                Icon(painterResource(R.drawable.send), "Send", tint = MaterialTheme.colorScheme.primary)
+                Icon(
+                    painterResource(R.drawable.send),
+                    stringResource(R.string.send),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

@@ -38,6 +38,16 @@ impl Text {
         }
     }
 
+    /// In the language `tag`, if `translate` knows the key there: that of a
+    /// text with a number ends with its [`plural`]. In English if not.
+    pub fn said<T: AsRef<str>>(&self, tag: &str, translate: impl Fn(&str) -> Option<T>) -> String {
+        let said = match &self.count {
+            Some((n, _)) => translate(&format!("{}.{}", self.key, plural(tag, *n))),
+            None => translate(&self.key),
+        };
+        said.map_or_else(|| self.to_string(), |t| self.fill(t.as_ref()))
+    }
+
     /// Puts the values in a text, this one or its translation.
     pub fn fill(&self, text: &str) -> String {
         // in one pass: a value may itself hold a `%{name}`
@@ -61,6 +71,23 @@ impl Text {
             }
         }
         filled
+    }
+}
+
+/// The form of a text that goes with `n` in a language: a CLDR plural
+/// category, for whole numbers.
+pub fn plural(tag: &str, n: u64) -> &'static str {
+    let (tens, units) = (n % 100, n % 10);
+    let few = (2..=4).contains(&units) && !(12..=14).contains(&tens);
+    match tag {
+        "ja" | "ko" | "zh-CN" => "other",
+        "fr" | "pt-BR" if n < 2 => "one",
+        "ru" if units == 1 && tens != 11 => "one",
+        "ru" | "pl" if few => "few",
+        "ru" => "many",
+        "pl" if n != 1 => "many",
+        _ if n == 1 => "one",
+        _ => "other",
     }
 }
 
@@ -103,5 +130,40 @@ mod tests {
     fn a_number_has_two_forms_in_english() {
         let texts = [0, 1, 2].map(|n| Text::counted("one file", "%{count} files", n).to_string());
         assert_eq!(texts, ["0 files", "one file", "2 files"]);
+    }
+
+    #[test]
+    fn numbers_take_the_form_of_the_language() {
+        let forms = |tag, numbers: &[u64]| {
+            let forms = numbers.iter().map(|n| plural(tag, *n));
+            forms.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(forms("en", &[0, 1, 2, 21]), "other one other other");
+        assert_eq!(forms("de", &[0, 1, 2]), "other one other");
+        assert_eq!(forms("fr", &[0, 1, 2]), "one one other");
+        assert_eq!(forms("ja", &[0, 1, 2]), "other other other");
+        assert_eq!(
+            forms("ru", &[0, 1, 2, 5, 11, 12, 21, 22, 111, 112]),
+            "many one few many many many one few many many"
+        );
+        assert_eq!(
+            forms("pl", &[0, 1, 2, 5, 11, 12, 21, 22, 111, 112]),
+            "many one few many many many many few many many"
+        );
+    }
+
+    #[test]
+    fn a_text_is_said_in_a_language_that_has_it() {
+        let french = |key: &str| match key {
+            "%{count} files.one" => Some("%{count} fichier"),
+            "%{count} files.other" => Some("%{count} fichiers"),
+            _ => None,
+        };
+        let texts = [0, 1, 2].map(|n| {
+            let t = Text::counted("one file", "%{count} files", n);
+            t.said("fr", french)
+        });
+        assert_eq!(texts, ["0 fichier", "1 fichier", "2 fichiers"]);
+        assert_eq!(text!("Hello").said("fr", french), "Hello");
     }
 }

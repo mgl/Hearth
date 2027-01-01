@@ -38,6 +38,7 @@ gpui_kit_assets::icon_assets!(
         FileText,
         Film,
         FolderOpen,
+        Forward,
         Globe,
         Hash,
         HeadphoneOff,
@@ -47,7 +48,9 @@ gpui_kit_assets::icon_assets!(
         Info,
         KeyRound,
         Keyboard,
+        Lightbulb,
         Link,
+        ListFilter,
         Lock,
         LogOut,
         Mail,
@@ -214,7 +217,7 @@ gpui_kit_assets::icon_assets!(
     ]
 );
 
-/// Hearth's logo, in color: for `img`.
+/// Hearth's logo, in one color: for `svg`, which gives it that of the text.
 pub const LOGO: &str = "hearth/logo.svg";
 
 pub struct Assets;

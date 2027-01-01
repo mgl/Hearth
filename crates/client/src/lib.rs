@@ -14,6 +14,8 @@ mod clean;
 mod congestion;
 mod content;
 pub mod decoded;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod desktop;
 mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod environment;
@@ -31,6 +33,8 @@ pub mod mentions;
 mod net;
 mod photo;
 mod picture;
+#[cfg(not(target_arch = "wasm32"))]
+mod preview;
 mod profiles;
 mod rt;
 mod seen;
@@ -60,12 +64,14 @@ pub mod fuzz {
 }
 
 pub use api::*;
+#[cfg(native_audio)]
+pub use audio::lent;
 pub use backups::{join_backups, split_backup};
 pub use group::Person;
 pub use hearth_crypto::safety::safety_number;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};
-pub use hearth_proto::{IdentityKey, now_millis};
+pub use hearth_proto::{IdentityKey, WakeAddress, WakeKey, now_millis};
 pub use hearth_video::Source;
 pub use photo::{Look, look};
 pub use picture::{make_picture, preview};
@@ -73,7 +79,7 @@ pub use profiles::{MAX_RELAYS, Profiles};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::write_backup;
 pub use store::{BackupKey, Locked, OtherVersion};
-pub use text::Text;
+pub use text::{Text, plural};
 pub use together::{Settings, Together};
 pub use video::{Picture, Pictures, Shown};
 

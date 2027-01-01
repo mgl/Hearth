@@ -287,7 +287,7 @@ impl HearthApp {
                 continue;
             };
             let from = self.kept_from(m, p, cx);
-            let card = file_card(m, a, self.files.get(&m.id), false, p, cx);
+            let card = file_card(m, a, self.files.get(&m.id), self.expired(m), false, p, cx);
             lines.push(v_flex().gap_1().child(from).child(card));
         }
         v_flex().gap_3().children(lines)
@@ -371,6 +371,8 @@ mod tests {
             read_by: Vec::new(),
             expires: None,
             call: None,
+            preview: None,
+            forwarded: false,
         };
         let all = [
             message("image/png", None, 0),

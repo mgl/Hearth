@@ -7,7 +7,7 @@
 //! languages and the code hold the same texts.
 
 use gpui::SharedString;
-use hearth_client::Text;
+use hearth_client::{Text, plural};
 use std::sync::Mutex;
 
 /// The languages of the interface, by their own name, with the tag of their
@@ -96,23 +96,6 @@ pub fn name(tag: &str) -> &'static str {
     known.map_or("English", |(_, name)| name)
 }
 
-/// The form of a text that goes with `n` in a language: a CLDR plural
-/// category, for whole numbers.
-fn category(tag: &str, n: u64) -> &'static str {
-    let (tens, units) = (n % 100, n % 10);
-    let few = (2..=4).contains(&units) && !(12..=14).contains(&tens);
-    match tag {
-        "ja" | "ko" | "zh-CN" => "other",
-        "fr" | "pt-BR" if n < 2 => "one",
-        "ru" if units == 1 && tens != 11 => "one",
-        "ru" | "pl" if few => "few",
-        "ru" => "many",
-        "pl" if n != 1 => "many",
-        _ if n == 1 => "one",
-        _ => "other",
-    }
-}
-
 /// A text with a number: `one` and `other` are the English forms, and
 /// `other` is the key of the forms in the other languages. `%{count}` is the
 /// number.
@@ -123,14 +106,8 @@ pub fn counted(one: &'static str, other: &'static str, n: u64) -> SharedString {
 /// A text of the core, in the language.
 pub fn say(text: &Text) -> SharedString {
     let tag = rust_i18n::locale();
-    let key = match &text.count {
-        Some((n, _)) => format!("{}.{}", text.key, category(&tag, *n)),
-        None => text.key.clone(),
-    };
-    match crate::_rust_i18n_try_translate(&tag, &key) {
-        Some(t) => text.fill(&t).into(),
-        None => text.to_string().into(),
-    }
+    text.said(&tag, |key| crate::_rust_i18n_try_translate(&tag, key))
+        .into()
 }
 
 /// A number with `digits` decimals, after a comma where people write one.
@@ -165,7 +142,7 @@ fn spaced(n: u32, separator: char) -> String {
 }
 
 fn counted_in(tag: &str, one: &'static str, other: &'static str, n: u64) -> SharedString {
-    let key = format!("{other}.{}", category(tag, n));
+    let key = format!("{other}.{}", plural(tag, n));
     let text = crate::_rust_i18n_try_translate(tag, &key)
         .unwrap_or_else(|| if n == 1 { one } else { other }.into());
     text.replace("%{count}", &n.to_string()).into()
@@ -201,26 +178,6 @@ mod tests {
     }
 
     #[test]
-    fn numbers_take_the_form_of_the_language() {
-        let forms = |tag, numbers: &[u64]| {
-            let forms = numbers.iter().map(|n| category(tag, *n));
-            forms.collect::<Vec<_>>().join(" ")
-        };
-        assert_eq!(forms("en", &[0, 1, 2, 21]), "other one other other");
-        assert_eq!(forms("de", &[0, 1, 2]), "other one other");
-        assert_eq!(forms("fr", &[0, 1, 2]), "one one other");
-        assert_eq!(forms("ja", &[0, 1, 2]), "other other other");
-        assert_eq!(
-            forms("ru", &[0, 1, 2, 5, 11, 12, 21, 22, 111, 112]),
-            "many one few many many many one few many many"
-        );
-        assert_eq!(
-            forms("pl", &[0, 1, 2, 5, 11, 12, 21, 22, 111, 112]),
-            "many one few many many many many few many many"
-        );
-    }
-
-    #[test]
     fn an_untranslated_number_is_in_english() {
         let text = |n| counted_in("fr", "%{count} test", "%{count} tests", n);
         assert_eq!(text(1), "1 test");
@@ -246,6 +203,7 @@ mod tests {
         files(&here.join("src"), &mut sources);
         // the core's own: text!(…) and Text::counted(…)
         files(&here.join("../client/src"), &mut sources);
+        files(&here.join("../mobile/src"), &mut sources);
         let mut texts = BTreeMap::new();
         for source in &sources {
             for (call, number) in [("t!(", false), ("text!(", false), ("counted(", true)] {
@@ -309,7 +267,7 @@ mod tests {
             for (text, number) in &texts {
                 if *number {
                     for n in 0..200 {
-                        wanted.insert(format!("{text}.{}", category(tag, n)), text);
+                        wanted.insert(format!("{text}.{}", plural(tag, n)), text);
                     }
                 } else {
                     wanted.insert(text.clone(), text);
@@ -321,7 +279,7 @@ mod tests {
                     Some(t) => {
                         let (said, mut wanted) = (names(&t), names(text));
                         // "Send this file?" says the number, where 21 has another form
-                        if key.ends_with(".one") && category(tag, 21) != "one" {
+                        if key.ends_with(".one") && plural(tag, 21) != "one" {
                             wanted.retain(|n| *n != "count" || said.contains(n));
                         }
                         if said != wanted {

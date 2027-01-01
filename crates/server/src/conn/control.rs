@@ -138,6 +138,7 @@ impl<'a> Control<'a> {
                 key,
                 signed_prekey,
                 pass,
+                wake,
             } => {
                 // the relay serves no other
                 if verify_signed_prekey(&me.identity, &key, &signed_prekey).is_err() {
@@ -155,15 +156,20 @@ impl<'a> Control<'a> {
                     }
                     self.client.published = true;
                 }
+                let known = wake.as_ref().is_none_or(|w| self.shared.waker.takes(w));
                 let bundle = StoredBundle {
                     key: *key,
                     spk: *signed_prekey,
                     pass,
                     published: now,
                     last_seen: now,
+                    wake: wake.filter(|_| known),
                 };
                 front::publish(self.shared, me.identity, bundle).await;
-                Ok(())
+                match known {
+                    true => Ok(()),
+                    false => self.refuse(0, ErrorCode::NoWaking),
+                }
             }
             ClientMsg::UploadOneTime { keys } => {
                 if keys.len() > MAX_ONE_TIME_PREKEYS {

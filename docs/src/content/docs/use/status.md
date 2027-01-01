@@ -31,6 +31,11 @@ calls as system notifications. Click one to open the conversation, or
 buttons). Messages that come close together make one notification, and they
 get rarer until you read them. The window's title counts what is unread.
 
+On Windows, a call shows in a small window in the corner of the screen until it
+stops ringing, even if you turned off the notifications of Windows. Over a
+program in full screen, it is a notification like the others, which Windows may
+hide.
+
 - **Turn notifications off**: in **Settings › Notifications**. Messages make no
   sound either; calls still ring.
 - **Do not disturb**: the bell at the bottom of the sidebar. No

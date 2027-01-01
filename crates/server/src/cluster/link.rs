@@ -388,7 +388,7 @@ async fn carry(shared: &Arc<Shared>, link: &Arc<Link>, mut events: mpsc::Receive
 fn event(shared: &Arc<Shared>, link: &Arc<Link>, event: Event) {
     match event {
         Event::Detach { identity, conn } => owner::detach(shared, &link.node, &identity, conn),
-        Event::Ack { identity, ids } => shared.store.ack(identity, ids),
+        Event::Ack { identity, ids } => owner::ack(shared, identity, ids),
         Event::Room { room, members } => {
             let cluster = &shared.cluster;
             // unknown when the list is being changed: the relays restart

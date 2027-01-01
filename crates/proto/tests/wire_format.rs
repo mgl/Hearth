@@ -32,6 +32,14 @@ fn kem(b: u8) -> [u8; KEM_PUBLIC] {
     std::array::from_fn(|i| b.wrapping_add((i % 251) as u8))
 }
 
+fn wake_address() -> WakeAddress {
+    WakeAddress {
+        url: "https://push.example.org/x".into(),
+        key: WakeKey(std::array::from_fn(|i| 4 + i as u8)),
+        auth: [9; 16],
+    }
+}
+
 fn bundle() -> PrekeyBundle {
     PrekeyBundle {
         key: public(1),
@@ -69,6 +77,7 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                     sig: hybrid(5),
                 }),
                 pass: [0xE1; 16],
+                wake: Some(Box::new(wake_address())),
             },
         ),
         (
@@ -98,6 +107,7 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                     Recipient {
                         who: key(9),
                         pass: Some([0xE2; 16]),
+                        wake: true,
                     },
                     key(10).into(),
                 ],
@@ -221,6 +231,7 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                 to: vec![Recipient {
                     who: key(9),
                     pass: Some([0xE2; 16]),
+                    wake: false,
                 }],
                 payload: b"online".to_vec(),
             },
@@ -238,7 +249,10 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 pass: Some([0xE1; 16]),
                 max_file: 5_000_000_000,
                 keep_messages: 2_592_000,
+                keep_files: 2_592_000,
                 name: "Chez Zoé".into(),
+                wake_key: Some(WakeKey([4; 65])),
+                wake: Some(Box::new(wake_address())),
             },
         ),
         (

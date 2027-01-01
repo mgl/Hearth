@@ -1,6 +1,8 @@
 //! A phone joins the identity of a computer, over a real relay.
 
-use hearth_client::{ClientConfig, ClientHandle, Command, ConvId, DeviceLink, Event, LinkStep};
+use hearth_client::{
+    ClientConfig, ClientHandle, Command, ConvId, DeviceLink, Event, IdentityKey, LinkStep,
+};
 use hearth_mobile::*;
 use std::sync::Arc;
 use std::time::Duration;
@@ -188,7 +190,43 @@ async fn a_phone_joins_a_computer_and_writes() {
         .await;
     }
 
+    // the names and texts written here follow the language of the phone
+    let author = || {
+        let mine = phone
+            .messages(id.clone(), None)
+            .into_iter()
+            .rfind(|m| m.mine);
+        mine.unwrap().author
+    };
+    assert_eq!(author(), "Me");
+    speak("fr".into());
+    assert_eq!(author(), "Moi");
+    speak("en".into());
+
+    // the relay says what it signs with, and takes no address of a service
+    // that it does not know
+    assert_eq!(phone.wake_key().map(|k| k.len()), Some(65));
+    let wake_at = |key: usize, auth: usize| {
+        let url = "https://example.org/".into();
+        phone.wake_at(url, vec![4; key], vec![1; auth])
+    };
+    assert!(!wake_at(64, 16) && !wake_at(65, 15));
+    assert!(wake_at(65, 16));
+    soon("the refusal", async {
+        while phone.next().await.expect("the client stopped") != Change::NotWoken {}
+    })
+    .await;
+
     say(&bob, main.me, "nice");
+    let told = soon("the alert", async {
+        loop {
+            if let Change::Alert { title, body, .. } = phone.next().await.unwrap() {
+                return (title, body);
+            }
+        }
+    })
+    .await;
+    assert_eq!(told, ("Bob".to_string(), "nice".to_string()));
     shows(&phone, "one unread", |c| {
         let news = last(c, &id).is_some_and(|(body, _)| body == "nice");
         (news && c.home().conversations[0].unread > 0).then_some(())
@@ -199,7 +237,86 @@ async fn a_phone_joins_a_computer_and_writes() {
         (c.home().conversations[0].unread == 0).then_some(())
     })
     .await;
+    call(&bob, main.me, &phone, &id).await;
     phone.stop();
     soon("the end", async { while phone.next().await.is_some() {} }).await;
     let _ = std::fs::remove_dir_all(dirs);
+}
+
+/// Bob calls, twice, and sends back what he hears of the phone.
+async fn call(bob: &ClientHandle, me: IdentityKey, phone: &Client, with_bob: &str) {
+    let rings = async || {
+        bob.send(Command::StartCall(me));
+        let ringing = soon("the ringing", async {
+            loop {
+                if let Change::Rings { ringing } = phone.next().await.unwrap() {
+                    return ringing;
+                }
+            }
+        })
+        .await;
+        assert_eq!(ringing.from, "Bob");
+        assert_eq!(phone.home().ringing, std::slice::from_ref(&ringing));
+        ringing.call
+    };
+    phone.decline(rings().await);
+    assert!(phone.home().ringing.is_empty());
+    event(bob, "the refusal", |e| {
+        matches!(e, Event::Call(None)).then_some(())
+    })
+    .await;
+
+    phone.answer(rings().await);
+    assert!(phone.home().ringing.is_empty());
+    let in_call = shows(phone, "Bob in the call", |c| {
+        let call = c.home().in_call?;
+        call.people.iter().any(|p| p.connected).then_some(call)
+    })
+    .await;
+    assert_eq!((&*in_call.title, &*in_call.conversation), ("Bob", with_bob));
+    assert_eq!((in_call.trouble, in_call.muted), (None, false));
+
+    // 20 ms of a tone at a time, as a phone gives them
+    let mut tone = (0..).map(|i| (f32::sin(i as f32 * 0.03) * 8000.0) as i16);
+    let loudest = soon("the voice to come back", async {
+        // for a second: the sound of a call that begins is over then
+        let mut sent_back = 0;
+        loop {
+            heard(tone.by_ref().take(960).flat_map(i16::to_le_bytes).collect());
+            for (_, _, packet) in bob.take_media_frames() {
+                bob.send_raw_media_frame(&packet);
+                sent_back += 1;
+            }
+            let played = play(1920);
+            assert_eq!(played.len(), 1920);
+            let samples = played.as_chunks().0.iter().map(|s| i16::from_le_bytes(*s));
+            let loudest = samples.map(i16::unsigned_abs).max().unwrap();
+            if sent_back > 50 && loudest > 1000 {
+                return loudest;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(loudest < 20_000, "{loudest}");
+
+    phone.mute(true);
+    shows(phone, "a closed microphone", |c| {
+        c.home().in_call.filter(|c| c.muted)
+    })
+    .await;
+    phone.hang_up();
+    shows(phone, "the end of the call", |c| {
+        c.home().in_call.is_none().then_some(())
+    })
+    .await;
+    // silence, at once
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(play(4), [0; 4]);
+    phone.call(with_bob.into());
+    event(bob, "the phone's call", |e| {
+        matches!(e, Event::IncomingCall { .. }).then_some(())
+    })
+    .await;
+    phone.hang_up();
 }

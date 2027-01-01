@@ -12,6 +12,18 @@ The packages below come with the first release. Until then,
 [build from source](../../contribute/build/).
 :::
 
+## What it runs on
+
+| | Runs on |
+|---|---|
+| **Windows** | Windows 11 |
+| **macOS** | macOS 27, on a Mac with Apple silicon |
+| **Linux** | A desktop on Wayland, with Vulkan and glibc 2.39: Debian 13, Ubuntu 24.04, Fedora 40, or later |
+| **Browser** | [Chrome, Edge](https://mgl.github.io/Hearth/app/) and other recent Chromium browsers. Not Firefox or Safari. |
+| **Phones** | [Chrome on Android](../../relay/browser/#on-a-phone), without screen sharing, and [a prototype of an app](../../contribute/build/#android-app). Not iPhones. |
+
+## Install it
+
 <Tabs syncKey="os">
 <TabItem label="Windows" icon="seti:windows">
 
@@ -36,8 +48,7 @@ The [latest release](https://github.com/mgl/hearth/releases/latest) also has a
 `.deb` and a `.rpm`: `sudo apt install ./hearth-*.deb` or
 `sudo dnf install ./hearth-*.rpm`.
 
-Hearth needs Wayland, Vulkan, PipeWire or ALSA, and glibc 2.39 (Debian 13,
-Ubuntu 24.04, Fedora 40 or later).
+Calls need PipeWire or ALSA.
 
 </TabItem>
 <TabItem label="macOS" icon="apple">
@@ -59,14 +70,16 @@ first time: allow it in *System Settings*, *Privacy & Security*.
 </Tabs>
 
 Hearth also runs [in a browser](https://mgl.github.io/Hearth/app/), with nothing
-to install ([what it needs](../../relay/browser/)), and there is
-[a prototype for Android](../../contribute/build/#android-app).
+to install, on a relay with a
+[certificate for browsers](../relay/#for-friends-in-a-browser).
 
 ## First start
 
-Hearth asks for your name and a relay, the same one as your contacts. Paste a
-friend's invite link, or type an address such as `relay.example.org:7443`. If
-nobody has a relay yet, [run one](../../relay/deploy/).
+A click on a friend's [invite link](../../use/contacts/#invite-a-friend) opens
+Hearth, which then only asks for your name. Otherwise, choose **I have an invite
+link** and paste it, or **I have no link** and type the address of a relay, the
+same one as your contacts: `relay.example.org:7443`. If nobody has one yet,
+[set one up in five minutes](../relay/).
 
 The relay's certificate is pinned at the first connection. To pin it up front,
 add its SHA-256 hash: `host:port#<sha256>`. Invite links have it already.
