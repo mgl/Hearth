@@ -93,3 +93,17 @@ if ! grep -q "webpeer got: Hello over a WebSocket" "$out/peer-ws.log"; then
   exit 1
 fi
 echo "OK: the browser fell back to a WebSocket and messaged the native peer; screenshots in $out"
+
+# the same page in Firefox, where there is one (the machines of the CI have it)
+if command -v geckodriver >/dev/null && command -v xvfb-run >/dev/null; then
+  target/debug/examples/webpeer 127.0.0.1:7545 "$out/peer-firefox" >"$out/peer-firefox.log" 2>&1 & pids+=($!)
+  for _ in $(seq 50); do grep -q "webpeer id" "$out/peer-firefox.log" && break; sleep 0.1; done
+  peer_firefox=$(sed -n 's/^webpeer id //p' "$out/peer-firefox.log")
+  node scripts/web-e2e-firefox.cjs http://127.0.0.1:8088/Hearth/app localhost:7545 "$peer_firefox" "$out"
+  grep -q "webpeer got: Hello from Firefox" "$out/peer-firefox.log" \
+    || { echo "FAIL: the native peer received nothing from Firefox" >&2; exit 1; }
+  echo "OK: Firefox and the native peer messaged each other"
+elif [[ -n "${CI:-}" ]]; then
+  echo "FAIL: no geckodriver or xvfb-run for the test in Firefox" >&2
+  exit 1
+fi

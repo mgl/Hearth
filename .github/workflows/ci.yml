@@ -256,7 +256,7 @@ jobs:
           node: "true"
       - name: Build
         run: scripts/ci-run.sh scripts/build-web.sh
-      - name: End to end (Chromium, relay, native peer)
+      - name: End to end (Chromium, Firefox, relay, native peer)
         run: scripts/ci-run.sh scripts/web-e2e.sh target/web-e2e
       - name: Load benchmark
         run: |

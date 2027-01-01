@@ -89,7 +89,7 @@ See [Video](../video/) for the rest.
 
 - It was tried in Chromium, Firefox 162 and Safari's engine. Safari does not
   convert the pictures of a video: they go through a canvas, which costs more.
-- The tests in the CI only run Chromium.
+- The tests in the CI run Chromium, a short one runs Firefox, and none Safari.
 - Without a passphrase, anyone with access to the browser profile can open the
   Hearth profile it stores.
 - When UDP is blocked, the browser needs a relay with a CA certificate.
