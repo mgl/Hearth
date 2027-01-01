@@ -1045,6 +1045,13 @@ mod tests {
         assert!(g.no_room_for(&ANN, &called(STATE_MAX + 1)));
         assert!(!g.no_room_for(&ANN, &called(STATE_MAX)), "no larger");
         assert!(!g.no_room_for(&ANN, &called(STATE_MAX - 1)));
+        // one that fills a message to the last byte still fits
+        let size = |g: &Group| postcard::to_allocvec(&g.state).unwrap().len();
+        let room = 2 * STATE_MAX - size(&g);
+        g.state.name = "a".repeat(room - 1);
+        assert_eq!(size(&g), STATE_MAX - 1);
+        assert!(!g.no_room_for(&ANN, &called(room)));
+        assert!(g.no_room_for(&ANN, &called(room + 1)));
     }
 
     #[test]
