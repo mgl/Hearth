@@ -217,6 +217,8 @@ exclude_re = [
     # the engine never hears that its work is done: tests fail, but others wait
     # for ever, and it counts as a timeout
     "replace Engine::internal with \\(\\)",
+    # the same, with an engine that never runs
+    "replace Engine::run with \\(\\)",
     # a download asks for the same chunk again without end, and keeps all of
     # them: the memory of the machine runs out before a test can fail
     "delete ! in download$",
