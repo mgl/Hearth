@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from typing import Any
 
 GROUP = "group:" + "ab" * 16
@@ -61,6 +62,10 @@ class Hearth:
             self.tell(event="failed", tag=tag, why=why)
         elif tag is not None:
             self.tell(event="done", tag=tag, **sent)
+        if what["do"] == "form":
+            # discord.py expects its answer only once Discord took the form, and
+            # nobody fills one in at once
+            time.sleep(0.5)
         got = {k: what.get(k) for k in has}
         assert (what["do"], got) == (do, has), f"expected {do} {has}, got {what}"
         return what
