@@ -3,7 +3,7 @@ title: With an AI assistant
 description: A prompt to start from, and what the assistant is told about Hearth.
 ---
 
-An assistant that writes code, such as Codex, Cursor, Copilot or Claude Code, can
+An assistant that writes code, such as Codex, Cursor or Copilot, can
 write the whole bot. `hearth-bot new` leaves it an `AGENTS.md` file, which these
 read by themselves: how the kit works, its limits, how to test, and what not to
 do with what people write.
