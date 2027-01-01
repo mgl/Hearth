@@ -47,7 +47,7 @@ impl HearthApp {
             .size_full()
             .bg(p.bg)
             .items_center()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .p(px(if self.narrow { 16. } else { 32. }))
             .when(self.narrow, |d| {
                 d.child(h_flex().flex_none().w_full().child(self.list_button(p, cx)))

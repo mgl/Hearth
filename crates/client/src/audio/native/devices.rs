@@ -329,6 +329,12 @@ fn open_device(
     Ok((default()?, Some(want.name.clone())))
 }
 
+/// The speakers chosen, or those of the system.
+#[cfg(native_player)]
+pub fn output(want: Option<&AudioDevice>) -> Result<cpal::Device> {
+    Ok(open_device(&cpal::default_host(), want, false)?.0)
+}
+
 /// A device the user chose, watched for unplugging and plugging back in.
 struct Watched {
     device: AudioDevice,

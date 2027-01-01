@@ -44,7 +44,7 @@ fn columns(n: usize) -> usize {
     (1..).find(|c| c * c >= n).unwrap_or(1)
 }
 
-fn to_image(p: Picture) -> Option<Arc<RenderImage>> {
+pub(super) fn to_image(p: Picture) -> Option<Arc<RenderImage>> {
     // GPUI takes BGRA in these
     let buffer = image::RgbaImage::from_raw(p.width, p.height, p.bgra)?;
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
@@ -196,7 +196,7 @@ impl HearthApp {
                                 .flex_none()
                                 .h(px(STRIP_H))
                                 .gap_2()
-                                .overflow_x_scroll()
+                                .overflow_x_scrollbar()
                                 .children(others.into_iter().map(|(of, _)| {
                                     div()
                                         .flex_none()
@@ -483,11 +483,15 @@ impl HearthApp {
 
     /// The screens and windows to choose from, where the system has no
     /// dialog of its own.
-    pub(super) fn render_screens(&self, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn render_screens(
+        &self,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let list = v_flex()
             .id("screens")
             .max_h(px(320.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .gap_1();
         let Some(screens) = &self.screens else {
             return list.text_sm().text_color(p.muted_fg).child(t!("Looking…"));

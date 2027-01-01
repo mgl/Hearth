@@ -20,6 +20,9 @@ mod devices;
 pub mod lent;
 mod processing;
 
+#[cfg(native_player)]
+pub use devices::output;
+
 use crate::api::{DeviceChoice, Event};
 use crate::engine::Internal;
 use crate::media::MediaShared;

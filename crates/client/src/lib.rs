@@ -33,6 +33,8 @@ pub mod mentions;
 mod net;
 mod photo;
 mod picture;
+#[cfg(any(native_player, target_arch = "wasm32"))]
+pub mod player;
 #[cfg(not(target_arch = "wasm32"))]
 mod preview;
 mod profiles;

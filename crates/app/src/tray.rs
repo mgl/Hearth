@@ -58,19 +58,28 @@ impl Said {
 
 /// The app's mark, `size` pixels wide, with a dot when there is something to
 /// read. RGBA.
+///
+/// The mark is drawn on a grid of 16, twice as large: at 16, 32 or 64 pixels
+/// every edge falls on a pixel, and Windows, which shows it 16 wide on a plain
+/// screen, halves it without blurring it.
 fn picture(size: u32, news: bool) -> Vec<u8> {
     let mark = image::load_from_memory(include_bytes!("../icons/tray.png"));
     let mark = mark.expect("our own picture").into_rgba8();
+    let filter = match size.is_multiple_of(16) {
+        true => image::imageops::Nearest,
+        false => image::imageops::Triangle,
+    };
     let mut icon = match mark.width() == size {
         true => mark,
-        false => image::imageops::resize(&mark, size, size, image::imageops::Triangle),
+        false => image::imageops::resize(&mark, size, size, filter),
     };
     if news {
         let full = size as f32;
         let (radius, gap) = (full * 0.2, full * 0.06);
-        let center = full - radius;
+        // at the top, clear of the door of the mark
+        let (across, down) = (full - radius, radius);
         for (x, y, pixel) in icon.enumerate_pixels_mut() {
-            let (dx, dy) = (x as f32 + 0.5 - center, y as f32 + 0.5 - center);
+            let (dx, dy) = (x as f32 + 0.5 - across, y as f32 + 0.5 - down);
             let from = dx.hypot(dy);
             // apart from the mark, by nothing: any color may be behind
             let kept = (from - radius - gap + 0.5).clamp(0., 1.);
@@ -389,13 +398,35 @@ mod tests {
                 let i = ((y * size + x) * 4) as usize;
                 [p[i], p[i + 1], p[i + 2], p[i + 3]]
             };
-            let dot = size - size / 5;
-            assert_eq!(at(&news, dot, dot), [239, 68, 68, 255], "{size}");
-            assert_ne!(at(&plain, dot, dot), at(&news, dot, dot));
-            assert_eq!(
-                at(&news, size / 2, size / 3),
-                at(&plain, size / 2, size / 3)
-            );
+            let (across, down) = (size - size / 5, size / 5);
+            assert_eq!(at(&news, across, down), [239, 68, 68, 255], "{size}");
+            assert_ne!(at(&plain, across, down), at(&news, across, down));
+            // the door, at the right of the middle, stays
+            for (x, y) in [(size * 3 / 4, size / 2), (size / 2, size * 2 / 3)] {
+                assert_eq!(at(&news, x, y), at(&plain, x, y), "{size}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_mark_keeps_whole_pixels_where_windows_shows_it() {
+        // on the grid of 16: the wall at the left, the room, the door, the gap
+        // above it
+        let small = picture(16, false);
+        let light = |picture: &[u8], size: usize, x: usize, y: usize| {
+            let red = picture[(y * size + x) * 4];
+            assert!(!(60..200).contains(&red), "blurred at {x}, {y}: {red}");
+            red >= 200
+        };
+        let at = |x, y| light(&small, 16, x, y);
+        assert!(at(3, 8), "the wall");
+        assert!(!at(8, 8), "the room");
+        assert!(at(12, 7), "the door");
+        assert!(!at(12, 5), "the gap above the door");
+        // and twice as large, the same picture
+        let large = picture(32, false);
+        for (x, y) in [(3, 8), (8, 8), (12, 7), (12, 5)] {
+            assert_eq!(light(&large, 32, x * 2, y * 2), at(x, y));
         }
     }
 }

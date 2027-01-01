@@ -100,7 +100,7 @@ impl HearthApp {
         let list = v_flex()
             .id("forward-list")
             .max_h(px(300.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .children(rows)
             .when(none, |d| d.child(note(t!("Nothing found."), p)));
         let search = Input::new(&d.search)

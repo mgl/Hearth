@@ -10,7 +10,9 @@
 //! ```
 //!
 //! and with `libx265 -forced-idr 1`, `-x265-params` and `remove_types=39` for
-//! `scene.h265`.
+//! `scene.h265`. `film.h264` and `film.h265`, with frames made from later ones,
+//! take `-bf 2 -crf 26`, a key frame at 0.24 s with `-r 25`, and
+//! `b-adapt=0:open-gop=0` (`b-pyramid=0` too for `libx265`).
 
 use hearth_video::hardware::{FRAMES, scene};
 use std::io::Write;

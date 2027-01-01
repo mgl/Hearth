@@ -234,7 +234,7 @@ impl Job {
             let picture = if size == (picture.width, picture.height) {
                 picture
             } else {
-                scaler.shrink(picture, size, &mut scaled);
+                scaler.shrink(picture.planes(), size, &mut scaled);
                 &scaled
             };
             let config = Config {

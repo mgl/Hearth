@@ -191,7 +191,10 @@ mod tests {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     files(&path, found);
-                } else if !path.ends_with("i18n.rs") && !path.ends_with("text.rs") {
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.ends_with("i18n.rs")
+                    && !path.ends_with("text.rs")
+                {
                     // on Windows, Git may end the lines with \r\n
                     let source = std::fs::read_to_string(path).unwrap();
                     found.push(source.replace("\r\n", "\n"));

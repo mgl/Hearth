@@ -18,6 +18,8 @@ pub(super) enum FileSlot {
     Transfer {
         done: u64,
         total: u64,
+        /// When it started.
+        since: u64,
     },
     Ready {
         /// To save it: a desktop app saves files from the client instead.
@@ -124,7 +126,7 @@ pub(super) fn image_format(mime: &str) -> Option<gpui::ImageFormat> {
 
 /// The size of an image's preview: at most [`PREVIEW_W`] x [`PREVIEW_H`],
 /// never enlarged.
-fn preview_size((w, h): (u32, u32)) -> (f32, f32) {
+pub(super) fn preview_size((w, h): (u32, u32)) -> (f32, f32) {
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
     let k = (PREVIEW_W / w).min(PREVIEW_H / h).min(1.);
     ((w * k).max(24.), (h * k).max(24.))
@@ -278,7 +280,7 @@ impl HearthApp {
         let (conv, id) = (m.conv, m.id);
         if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
             let total = m.attachment.as_ref().map_or(0, |a| a.size);
-            self.files.insert(id, FileSlot::Transfer { done: 0, total });
+            self.transfer(id, 0, total, cx);
             self.remeasure(id);
         }
         self.client.send(Command::SaveFile { conv, id, to });
@@ -302,7 +304,7 @@ impl HearthApp {
             }
             _ => {
                 self.save_when_ready.insert(m.id);
-                self.fetch(m);
+                self.fetch(m, cx);
             }
         }
     }
@@ -329,10 +331,22 @@ impl HearthApp {
         }
     }
 
-    pub(super) fn fetch(&mut self, m: &MessageView) {
-        let total = m.attachment.as_ref().map_or(0, |a| a.size);
+    /// A file comes or leaves. How far it is shows once it is slow.
+    pub(super) fn transfer(&mut self, id: MsgId, done: u64, total: u64, cx: &mut Context<Self>) {
+        let since = match self.files.get(&id) {
+            Some(FileSlot::Transfer { since, .. }) => *since,
+            _ => {
+                self.draw_once_slow(cx);
+                now_ms()
+            }
+        };
         self.files
-            .insert(m.id, FileSlot::Transfer { done: 0, total });
+            .insert(id, FileSlot::Transfer { done, total, since });
+    }
+
+    pub(super) fn fetch(&mut self, m: &MessageView, cx: &mut Context<Self>) {
+        let total = m.attachment.as_ref().map_or(0, |a| a.size);
+        self.transfer(m.id, 0, total, cx);
         self.client.send(Command::FetchFile {
             conv: m.conv,
             id: m.id,
@@ -344,7 +358,7 @@ impl HearthApp {
         let still = (cx.entity_id(), m.id);
         cx.default_global::<Stills>().aside.remove(&still);
         self.asked.insert(m.id);
-        self.fetch(m);
+        self.fetch(m, cx);
     }
 
     /// The picture seen on its own.
@@ -410,10 +424,15 @@ impl HearthApp {
             image.remove_asset(cx);
         }
         self.files.remove(id);
+        self.unplayable.remove(id);
+        if self.media_of(id, cx).is_some() {
+            self.stop_media(cx);
+        }
     }
 
     fn cancel_transfer(&mut self, m: &MessageView) {
         self.save_when_ready.remove(&m.id);
+        self.to_play.take_if(|id| *id == m.id);
         self.client.send(Command::CancelFile {
             conv: m.conv,
             id: m.id,
@@ -459,6 +478,10 @@ impl HearthApp {
         }
         if image.is_some() {
             tracing::debug!("ui: picture shown");
+        }
+        if self.to_play == Some(id) {
+            let name = att.map_or_default(|a| a.name);
+            self.play_media(id, name, data.clone(), window, cx);
         }
         if room {
             let slot = FileSlot::Ready {
@@ -529,6 +552,9 @@ impl HearthApp {
         if let Some(total) = a.duration_ms.filter(|_| a.is_voice()) {
             return self.render_voice(m, total, p);
         }
+        if let Some(media) = self.media_of(&m.id, cx) {
+            return self.render_media(media, p, cx);
+        }
         let inline = shows_inline(a);
         let still = (cx.entity_id(), m.id);
         let stills = cx.default_global::<Stills>();
@@ -540,7 +566,7 @@ impl HearthApp {
         }
         let wanted = self.shows_picture(m, a) && !aside;
         if wanted && !self.files.contains_key(&m.id) {
-            self.fetch(m);
+            self.fetch(m, cx);
         }
         let slot = self.files.get(&m.id);
         // not over a menu, nor over the picture itself
@@ -551,15 +577,15 @@ impl HearthApp {
                 Some(FileSlot::Ready {
                     image: Some(image), ..
                 }) => return picture(m, a, image, frame, named, cx),
-                Some(FileSlot::Transfer { done, total }) => {
-                    let pct = percent(*done, *total);
+                Some(FileSlot::Transfer { done, total, since }) => {
+                    let part = is_slow(*since).then(|| format!("{}%", percent(*done, *total)));
                     return frame
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_xs()
                         .text_color(p.muted_fg)
-                        .child(format!("{pct}%"))
+                        .children(part)
                         .into_any_element();
                 }
                 // failed, or not displayable: the file card
@@ -572,7 +598,16 @@ impl HearthApp {
             && slot.is_none()
             && expired.is_none()
             && m.status != MessageStatus::Failed;
-        file_card(m, a, slot, expired, offered, p, cx)
+        let failed = m.status == MessageStatus::Failed || expired.is_some();
+        if self.graphics_card && a.mime.starts_with("video/") && media::plays(a) {
+            hearth_client::player::prepare();
+        }
+        let offers = match media::plays(a) && !failed {
+            true => Offers::Play(self.unplayable.get(&m.id).cloned()),
+            false if offered => Offers::Show,
+            false => Offers::Nothing,
+        };
+        file_card(m, a, slot, expired, offers, p, cx)
     }
 
     /// When the relay deleted the file of a message, unless it is here.
@@ -599,7 +634,7 @@ fn percent(done: u64, total: u64) -> u64 {
 }
 
 /// Where a picture shows, once it is there.
-fn picture_frame((w, h): (f32, f32), p: Pal) -> Div {
+pub(super) fn picture_frame((w, h): (f32, f32), p: Pal) -> Div {
     div()
         .w(px(w))
         .max_w_full()
@@ -654,6 +689,15 @@ fn picture(
         .into_any_element()
 }
 
+/// What a file can do in the conversation, besides being saved.
+pub(super) enum Offers {
+    Nothing,
+    /// Its picture, which waits to be asked for.
+    Show,
+    /// A video or a sound, unless this is why it cannot.
+    Play(Option<Cow<'static, str>>),
+}
+
 /// A file in the conversation: its name, its size or how its transfer goes,
 /// and a button that saves it, after one that shows it if it is a picture
 /// `offered` to be.
@@ -662,17 +706,18 @@ pub(super) fn file_card(
     a: &AttachmentView,
     slot: Option<&FileSlot>,
     expired: Option<u64>,
-    offered: bool,
+    offers: Offers,
     p: Pal,
     cx: &mut Context<HearthApp>,
 ) -> AnyElement {
     let mut moving = false;
     let (status, status_color) = match slot {
-        Some(FileSlot::Transfer { done, total }) if done < total => {
+        Some(FileSlot::Transfer { done, total, since }) if done < total => {
             moving = true;
             let pct = percent(*done, *total);
             let size = fmt_size(a.size);
             let how = match m.outgoing && m.status == MessageStatus::Pending {
+                _ if !is_slow(*since) => size.into(),
                 true => t!("%{size} · Uploading %{pct}%", size = size, pct = pct),
                 false => t!("%{size} · Downloading %{pct}%", size = size, pct = pct),
             };
@@ -691,8 +736,12 @@ pub(super) fn file_card(
             t!("%{size} · Saved", size = fmt_size(a.size)).into(),
             p.muted_fg,
         ),
+        _ if let Offers::Play(Some(why)) = &offers => {
+            (format!("{} · {why}", fmt_size(a.size)).into(), p.muted_fg)
+        }
         _ => (fmt_size(a.size).into(), p.muted_fg),
     };
+    let refused = matches!(offers, Offers::Play(Some(_)));
     let msg = m.clone();
     h_flex()
         .w(px(340.))
@@ -709,6 +758,10 @@ pub(super) fn file_card(
         .child(icon(
             if a.mime.starts_with("image/") {
                 I::FileImage
+            } else if a.mime.starts_with("video/") {
+                I::Film
+            } else if a.mime.starts_with("audio/") {
+                I::Music
             } else {
                 I::FileText
             },
@@ -731,11 +784,26 @@ pub(super) fn file_card(
                     div()
                         .text_xs()
                         .text_color(status_color)
-                        .truncate()
+                        // why it is not played is to be read whole
+                        .when(!refused, |d| d.truncate())
                         .child(status),
                 ),
         )
-        .when(offered, |d| {
+        .when(matches!(offers, Offers::Play(None)) && !moving, |d| {
+            let msg = m.clone();
+            d.child(
+                Button::new(SharedString::from(format!("play-{}", hex(&m.id))))
+                    .icon(I::Play)
+                    .quiet(p)
+                    .tooltip(t!("Play"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.start_media(&msg, window, cx);
+                        this.remeasure(msg.id);
+                        cx.notify();
+                    })),
+            )
+        })
+        .when(matches!(offers, Offers::Show), |d| {
             let msg = m.clone();
             d.child(
                 Button::new(SharedString::from(format!("show-{}", hex(&m.id))))

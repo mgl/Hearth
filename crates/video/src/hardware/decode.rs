@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 /// Pixels from which the card is worth it. Smaller videos cost the processor
 /// little, and a card has room for a few decoders, not for one per member.
-const WORTH_IT: u32 = 960 * 540;
+pub const WORTH_IT: u32 = 960 * 540;
 
 /// One way to decode with a card, one size of picture.
 pub trait DecodeWith {

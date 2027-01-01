@@ -66,7 +66,7 @@ impl Relays {
         if self.locked(cx) {
             return None;
         }
-        let busy = self.apps(cx).iter().any(|a| a.read(cx).listens());
+        let busy = self.apps(cx).iter().any(|a| a.read(cx).listens(cx));
         let left = self.idle.left(after, busy, hearth_client::now_millis());
         if left.is_none() {
             self.lock(window, cx);

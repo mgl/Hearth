@@ -24,6 +24,8 @@ const net = require('net');
   const page = await ctx.newPage();
   const log = [];
   const errors = [];
+  const asked = new Set();
+  ctx.on('request', (r) => r.url().startsWith(base) && asked.add(r.url().split(/[?#]/)[0]));
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
     const t = m.text();
@@ -86,6 +88,29 @@ const net = require('net');
   await press('Enter');
   await page.waitForTimeout(3000);
   await page.screenshot({ path: `${out}/web-ws.png` });
+
+  // an app among others: the browser finds nothing that prevents installing
+  // it, and it opens without a network, from the copy it keeps of itself
+  const cdp = await ctx.newCDPSession(page);
+  const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
+  // (this context is like a private window, which installs nothing)
+  const wrong = installabilityErrors.filter((e) => e.errorId !== 'in-incognito');
+  if (wrong.length) errors.push(`cannot be installed: ${JSON.stringify(wrong)}`);
+  await page.waitForFunction(() => caches.match('./'), null, { timeout: 30000 });
+  const left = await page.evaluate(async (urls) => {
+    const had = await Promise.all(urls.map((u) => caches.match(u)));
+    return urls.filter((_, i) => !had[i]);
+  }, [...asked].filter((u) => !u.endsWith('/sw.js')));
+  if (left.length) errors.push(`not in the copy kept for when there is no network: ${left}`);
+  at = log.length;
+  await ctx.setOffline(true);
+  await page.reload();
+  await waitLog(/ui: conversation open/, 'the page without a network', at, 60000);
+  await page.waitForTimeout(2000);
+  await page.screenshot({ path: `${out}/web-offline.png` });
+  at = log.length;
+  await ctx.setOffline(false);
+  await waitLog(/connected over a WebSocket/, 'the relay once the network is back', at, 60000);
   await browser.close();
   fwd.close();
   if (errors.length) {

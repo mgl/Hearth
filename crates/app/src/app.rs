@@ -24,7 +24,9 @@ use gpui_kit_assets::IconName as I;
 use hearth_client::*;
 use rust_i18n::t;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 mod about;
@@ -44,6 +46,7 @@ mod invites;
 mod kept;
 mod keys;
 mod lock;
+mod media;
 mod mention;
 mod menus;
 mod messages;
@@ -81,12 +84,13 @@ use calls::{SPEAKING, volume_slider};
 use conversation::COLUMN_W;
 use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
-use files::FileSlot;
+use files::{FileSlot, Offers};
+use gpui_component::scroll::ScrollableElement;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use kept::Kept;
 use lock::Lock;
 use menus::OnMenu;
-use messages::Composing;
+use messages::{Composing, is_slow};
 use panes::Panes;
 use parts::*;
 use picker::Picking;
@@ -342,6 +346,8 @@ pub struct HearthApp {
     /// Messages that match the search.
     found: Vec<MessageView>,
     list: ListState,
+    /// Its width when it was last drawn.
+    list_width: Rc<Cell<Option<Pixels>>>,
     composer: Entity<TextareaState>,
     /// What the composer is for, other than a new message.
     composing: Option<Composing>,
@@ -371,6 +377,8 @@ pub struct HearthApp {
     reacting: Option<MsgId>,
     /// The message under the pointer, which shows what can be done with it.
     hovered: Option<MsgId>,
+    /// The one whose actions are under the pointer, over another message.
+    handled: Option<MsgId>,
     /// The emoji being picked, for the composer or as a reaction.
     picking: Option<Picking>,
     picker_settings: PickerSettings,
@@ -392,8 +400,6 @@ pub struct HearthApp {
     titled: bool,
     /// Which of the two shows then.
     listing: bool,
-    /// The message that just came, to fade it in.
-    arrived: Option<MsgId>,
     call: Option<CallView>,
     stage: stage::Stage,
     /// Link quality of the call in progress, once it has been measured.
@@ -415,6 +421,11 @@ pub struct HearthApp {
     /// The voice message being recorded, and the one being played.
     recording: Option<RecordingView>,
     playing: Option<PlayingView>,
+    /// The video or the sound being played, the one that will be once it is
+    /// there, and why others are not.
+    media: Option<Entity<media::Media>>,
+    to_play: Option<MsgId>,
+    unplayable: HashMap<MsgId, Cow<'static, str>>,
     focus: FocusHandle,
     /// What listens to the core and to clicks on notifications.
     _pumps: Vec<Task<()>>,
@@ -567,6 +578,7 @@ impl HearthApp {
             search,
             found: Vec::new(),
             list,
+            list_width: Rc::default(),
             composer,
             composing: None,
             fresh: None,
@@ -583,6 +595,7 @@ impl HearthApp {
             keep_files: None,
             reacting: None,
             hovered: None,
+            handled: None,
             picking: None,
             picker_settings: PickerSettings::default(),
             menu: None,
@@ -594,11 +607,13 @@ impl HearthApp {
             narrow: is_narrow(window),
             titled: crate::frame::has_title_bar(window),
             listing: false,
-            arrived: None,
             call: None,
             stage: stage::Stage::default(),
             recording: None,
             playing: None,
+            media: None,
+            to_play: None,
+            unplayable: HashMap::new(),
             quality: None,
             incoming: Vec::new(),
             levels: HashMap::new(),
@@ -688,7 +703,7 @@ impl Render for HearthApp {
         let call = self.call.as_ref().filter(|_| no_sidebar);
         let call = call.map(|c| self.render_call_bar(c, p, cx));
         let body = match settings {
-            Some(settings) => appear("settings", settings).into_any_element(),
+            Some(settings) => settings.into_any_element(),
             None => self
                 .panes
                 .render(self.narrow.then(|| self.lists()), window)

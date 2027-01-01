@@ -51,8 +51,11 @@ impl Lock {
 impl HearthApp {
     /// Whether the user is busy with something that needs neither the mouse
     /// nor the keyboard.
-    pub(super) fn listens(&self) -> bool {
-        self.call.is_some() || self.recording.is_some() || self.playing.is_some()
+    pub(super) fn listens(&self, cx: &App) -> bool {
+        self.call.is_some()
+            || self.recording.is_some()
+            || self.playing.is_some()
+            || self.media_plays(cx)
     }
 
     /// The user did something. Tell the core, which looks after the absences
@@ -81,6 +84,7 @@ impl HearthApp {
             return;
         }
         self.client.send(Command::Lock);
+        self.stop_media(cx);
         self.close_modal(window, cx);
         window.close_all_dialogs(cx);
         window.clear_notifications(cx);

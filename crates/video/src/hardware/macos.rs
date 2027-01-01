@@ -8,7 +8,7 @@ mod encode;
 pub use encode::encoders;
 
 use super::decode::from_nv12;
-use super::{DecodeWith, OpenDecoder, Sequence, nal};
+use super::{DecodeFilm, DecodeWith, OpenDecoder, OpenFilm, Sequence, nal};
 use crate::Codec;
 use crate::picture::I420;
 use objc2_core_foundation::{
@@ -34,9 +34,10 @@ use objc2_video_toolbox::{
     VTDecompressionSession, VTIsHardwareDecodeSupported,
     kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder,
 };
+use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::ptr::{NonNull, null, null_mut};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::ptr::{NonNull, null, null_mut, without_provenance_mut};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Video of this codec, as the system calls it.
 fn codec_type(codec: Codec) -> u32 {
@@ -56,6 +57,15 @@ pub fn decoders(codec: Codec) -> Vec<(String, OpenDecoder)> {
     vec![("VideoToolbox".into(), Arc::new(open) as OpenDecoder)]
 }
 
+pub fn films(codec: Codec) -> Vec<(String, OpenFilm)> {
+    // SAFETY: a plain call.
+    if !unsafe { VTIsHardwareDecodeSupported(codec_type(codec)) } {
+        return Vec::new();
+    }
+    let open = |s: &Sequence| Ok(Box::new(Session::open(s)?) as Box<dyn DecodeFilm>);
+    vec![("VideoToolbox".into(), Arc::new(open) as OpenFilm)]
+}
+
 struct Session {
     session: CFRetained<VTDecompressionSession>,
     format: CFRetained<CMFormatDescription>,
@@ -66,11 +76,14 @@ struct Session {
     /// Where the callback puts pictures, from whichever thread the system
     /// calls it: at an address of its own, which the session has.
     made: Box<Mutex<Made>>,
+    /// Of a film: the picture whose time was told.
+    next: Option<(CFRetained<CVPixelBuffer>, u64)>,
 }
 
 #[derive(Default)]
 struct Made {
-    pictures: Vec<CFRetained<CVPixelBuffer>>,
+    /// The oldest first, each with what came with its frame.
+    pictures: VecDeque<(CFRetained<CVPixelBuffer>, u64)>,
     error: Option<i32>,
 }
 
@@ -204,6 +217,7 @@ impl Session {
             pixels,
             size: (s.width, s.height),
             made: made_in,
+            next: None,
         })
     }
 
@@ -278,7 +292,7 @@ impl Session {
 /// Called by a session of [`Session::open`].
 unsafe extern "C-unwind" fn take(
     to: *mut c_void,
-    _: *mut c_void,
+    with: *mut c_void,
     status: i32,
     _: VTDecodeInfoFlags,
     picture: *mut CVImageBuffer,
@@ -293,29 +307,75 @@ unsafe extern "C-unwind" fn take(
     let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
     match NonNull::new(picture) {
         // SAFETY: a picture that is ours only once retained.
-        Some(p) if status == 0 => to.pictures.push(unsafe { CFRetained::retain(p) }),
+        Some(p) if status == 0 => {
+            let p = unsafe { CFRetained::retain(p) };
+            to.pictures.push_back((p, with.addr() as u64));
+        }
         _ => to.error = Some(status),
     }
 }
 
-impl DecodeWith for Session {
-    fn decode(&mut self, frame: &[u8], to: &mut I420) -> Result<(), String> {
+impl Session {
+    /// Decode a frame. Its picture is in `made` once this returns, with
+    /// `with`.
+    fn put(&mut self, frame: &[u8], with: u64) -> Result<(), String> {
         let sample = match self.codec {
             // files have no temporal delimiters: they say that a frame starts
             Codec::Av1 => self.sample(frame.strip_prefix(&[0x12, 0]).unwrap_or(frame)),
             other => self.sample(&nal::with_lengths(other, frame)),
         }?;
-        // SAFETY: without flags, it calls back before it returns.
+        // a number, which the callback gets as it is
+        let with = without_provenance_mut(with as usize);
+        // SAFETY: without flags, it calls back before it returns; nothing
+        // reads what `with` would point to.
         let status = unsafe {
-            (self.session).decode_frame(&sample, VTDecodeFrameFlags(0), null_mut(), null_mut())
+            (self.session).decode_frame(&sample, VTDecodeFrameFlags(0), with, null_mut())
         };
-        let made = std::mem::take(&mut *self.made.lock().unwrap_or_else(PoisonError::into_inner));
         done("frame", status)?;
-        done("picture", made.error.unwrap_or(0))?;
-        match &made.pictures[..] {
-            [p] => self.read(p, to),
-            all => Err(format!("{} pictures for a frame", all.len())),
+        done("picture", self.made().error.take().unwrap_or(0))
+    }
+
+    fn made(&self) -> MutexGuard<'_, Made> {
+        self.made.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl DecodeWith for Session {
+    fn decode(&mut self, frame: &[u8], to: &mut I420) -> Result<(), String> {
+        self.put(frame, 0)?;
+        let made = std::mem::take(&mut self.made().pictures);
+        match made.len() {
+            1 => self.read(&made[0].0, to),
+            n => Err(format!("{n} pictures for a frame")),
         }
+    }
+}
+
+/// Its pictures come in the order of the frames.
+impl DecodeFilm for Session {
+    fn give(&mut self, frame: &[u8], at: u64) -> Result<(), String> {
+        self.put(frame, at)
+    }
+
+    fn next(&mut self) -> Result<Option<u64>, String> {
+        let next = self.made().pictures.pop_front();
+        self.next = next;
+        Ok(self.next.as_ref().map(|(_, at)| *at))
+    }
+
+    fn copy(&mut self, to: &mut I420) -> Result<(), String> {
+        let (p, _) = self.next.take().ok_or("no picture")?;
+        self.read(&p, to)
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        self.next = None;
+        *self.made() = Made::default();
+        Ok(())
     }
 }
 

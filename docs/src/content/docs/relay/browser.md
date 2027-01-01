@@ -3,7 +3,8 @@ title: Host the browser client
 description: "Serve Hearth to browsers: hosting, URL parameters and certificates."
 ---
 
-The browser client runs in recent Chromium browsers. It needs HTTPS, since
+The browser client runs in recent Chromium browsers, in Firefox, and in
+Safari from version 26.4. It needs HTTPS, since
 browsers only allow the microphone in a secure context.
 
 ## Hosted for you
@@ -17,10 +18,20 @@ GitHub serves the code of that page but sees nothing of your conversations:
 they go to your relay, and your identity stays in the browser's storage. To
 depend on nobody for the code, host the page yourself.
 
+## Like an app
+
+Chrome and Edge can install the page, from the icon in the address bar of a
+computer or *Add to Home screen* in the menu of a phone. It then has an icon and
+a window of its own.
+
+Installed or not, it opens without a network once it has run for a few seconds:
+your conversations are there, and what you write leaves when the relay is back.
+With a network, the page comes from its host each time, so an update needs
+nothing from you. The copy it keeps takes about 40 MB.
+
 ## On a phone
 
-The page works in Chrome on Android: conversations, files and calls. In the
-menu of Chrome, *Add to Home screen* makes it open like an app.
+The page works in Chrome on Android: conversations, files and calls.
 
 Android puts it to sleep a few minutes after you leave it. To hear of messages
 and calls then, turn on **Notify me when Hearth is closed** in **Settings ›
@@ -30,6 +41,12 @@ the notification only says that something came, for muted conversations too
 
 A phone cannot share its screen from a browser. A long press does what a right
 click does on a computer.
+
+On an iPhone or iPad, it needs iOS 26.4. Add it to the home screen before
+anything else, as the page proposes: what is on the home screen has a profile of
+its own, apart from that of Safari, and only there can Hearth notify you. Expect a call to
+stop when you leave the app. Hearth was tried in
+Safari's engine on a computer, not yet on a real iPhone.
 
 ## Hosting
 

@@ -11,6 +11,8 @@ use gpui_component::TITLE_BAR_HEIGHT;
 
 /// Kept free around a picture that fits, for the buttons.
 const MARGIN: f32 = 56.;
+/// The buttons above it.
+const BAR: f32 = 48.;
 /// How much larger than itself a picture can be.
 const LARGEST: f32 = 8.;
 /// What a click or a key changes.
@@ -118,11 +120,13 @@ pub(super) struct Viewer {
 }
 
 enum Shown {
+    Film(Entity<media::Media>),
     Still(Arc<gpui::Image>),
     Moving(Entity<Moving>),
 }
 
-/// What there is between the title bar and the edges of the window.
+/// What there is between the title bar, the relays and the edges of the
+/// window.
 fn room(window: &Window) -> gpui::Bounds<Pixels> {
     let (around, covered) = (window_paddings(window), covered(window));
     let mut room = gpui::Bounds::from_corners(
@@ -135,6 +139,11 @@ fn room(window: &Window) -> gpui::Bounds<Pixels> {
     if crate::frame::has_title_bar(window) {
         room.origin.y += TITLE_BAR_HEIGHT;
         room.size.height -= TITLE_BAR_HEIGHT;
+    }
+    // a narrow window shows them with the conversations only
+    if !is_narrow(window) {
+        room.origin.x += px(relays::RAIL_W);
+        room.size.width -= px(relays::RAIL_W);
     }
     room
 }
@@ -152,14 +161,19 @@ impl HearthApp {
     pub(super) fn open_viewer(&mut self, id: MsgId, window: &mut Window, cx: &mut Context<Self>) {
         let message = self.visible.iter().rev().find(|m| m.id == id);
         let dims = message.and_then(|m| m.attachment.as_ref()?.dims);
-        let (Some(dims), Some(picture)) = (dims, self.picture_of(&id)) else {
+        let film = self.media_of(&id, cx).cloned();
+        let dims = film.as_ref().map_or(dims, |f| f.read(cx).size());
+        let picture = self.picture_of(&id);
+        let (Some(dims), true) = (dims, film.is_some() || picture.is_some()) else {
             return;
         };
         let place = Place::new(dims, room_size(window));
-        let picture = match picture {
-            Picture::Still(image) => Shown::Still(image.clone()),
+        let picture = match (film, picture) {
+            (Some(film), _) => Shown::Film(film),
+            (_, None) => return,
+            (_, Some(Picture::Still(image))) => Shown::Still(image.clone()),
             // its frames are decoded at the size they show
-            Picture::Moving(small) => {
+            (_, Some(Picture::Moving(small))) => {
                 let scale = window.scale_factor();
                 let size = place.size().map(|side| (side * scale).ceil() as u32);
                 let large = small.read(cx).at((size.width, size.height));
@@ -288,9 +302,18 @@ impl HearthApp {
             let about = format!("{} · {}", a.name, fmt_size(a.size));
             div().min_w_0().truncate().text_sm().child(about)
         });
-        let (corner, size) = (v.place.corner(), v.place.size());
+        // a video fills the room, and a click there plays it or stops it
+        let film = matches!(v.picture, Shown::Film(_));
+        let (corner, size) = match film {
+            true => {
+                let height = (room.height - BAR).max(1.);
+                (point(0., BAR), gpui::size(room.width, height))
+            }
+            false => (v.place.corner(), v.place.size()),
+        };
         let picture = match &v.picture {
             Shown::Still(image) => gpui::img(image.clone()).size_full().into_any_element(),
+            Shown::Film(film) => film.clone().into_any_element(),
             Shown::Moving(moving) => moving.clone().into_any_element(),
         };
         let picture = div()
@@ -310,21 +333,21 @@ impl HearthApp {
                 .tooltip(tip)
         };
         let back = gpui::black().opacity(0.6);
-        let bar =
-            h_flex()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w_full()
-                .h(px(48.))
-                .pl_4()
-                .pr_2()
-                .gap_1()
-                .bg(back)
-                .text_color(white)
-                .occlude()
-                .child(div().flex_1().min_w_0().children(title))
-                .child(
+        let bar = h_flex()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(px(BAR))
+            .pl_4()
+            .pr_2()
+            .gap_1()
+            .bg(back)
+            .text_color(white)
+            .occlude()
+            .child(div().flex_1().min_w_0().children(title))
+            .when(!film, |d| {
+                d.child(
                     button("zoom-out", I::ZoomOut, t!("Smaller"))
                         .disabled(v.place.zoom.is_none())
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -333,7 +356,8 @@ impl HearthApp {
                 )
                 .child(button("zoom-in", I::ZoomIn, t!("Larger")).on_click(
                     cx.listener(|this, _: &ClickEvent, _, cx| this.zoom_viewed(STEP, cx)),
-                ));
+                ))
+            });
         #[cfg(not(target_arch = "wasm32"))]
         let bar = bar.when(self.copies_picture(&id), |d| {
             d.child(

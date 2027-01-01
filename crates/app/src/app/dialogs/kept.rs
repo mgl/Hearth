@@ -193,7 +193,7 @@ impl HearthApp {
                 continue;
             };
             if self.shows_picture(m, a) && !self.files.contains_key(&m.id) {
-                self.fetch(m);
+                self.fetch(m, cx);
             }
             tiles.push(self.media_tile(m, a, p, cx));
         }
@@ -287,7 +287,15 @@ impl HearthApp {
                 continue;
             };
             let from = self.kept_from(m, p, cx);
-            let card = file_card(m, a, self.files.get(&m.id), self.expired(m), false, p, cx);
+            let card = file_card(
+                m,
+                a,
+                self.files.get(&m.id),
+                self.expired(m),
+                Offers::Nothing,
+                p,
+                cx,
+            );
             lines.push(v_flex().gap_1().child(from).child(card));
         }
         v_flex().gap_3().children(lines)

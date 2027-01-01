@@ -95,6 +95,14 @@ extern "C" {
         width: u32,
         height: u32,
     ) -> Result<(), JsValue>;
+    #[wasm_bindgen(method, catch, js_name = getImageData)]
+    pub fn pixels(
+        this: &Canvas2d,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<web_sys::ImageData, JsValue>;
 }
 
 /// Of 8 bits, up to 4096 × 2304.

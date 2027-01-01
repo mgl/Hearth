@@ -330,7 +330,7 @@ impl HearthApp {
                 let list = v_flex()
                     .id("to-send")
                     .max_h(px(PREVIEW_H))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .text_sm()
                     .gap_2()
                     .children(names.into_iter().enumerate().map(|(i, name)| {

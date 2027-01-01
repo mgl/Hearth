@@ -43,18 +43,20 @@ impl Global for Chosen {}
 
 fn apply_tweaks(cx: &mut App) {
     let size = cx.default_global::<Chosen>().text_size;
-    let t = Theme::global_mut(cx);
-    t.font_size = px(16. * f32::from(size) / 100.);
-    t.radius = px(8.);
-    t.radius_lg = px(12.);
-    t.shadow = true;
-    // that there is more below has to show
-    t.scrollbar_mode = ScrollbarMode::Always;
-    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
-    {
-        t.font_family = SANS.into();
-    }
-    t.mono_font_family = MONO.into();
+    // `update`, not `global_mut`: the scroll bars read a copy of the theme
+    Theme::update(cx, |t| {
+        t.font_size = px(16. * f32::from(size) / 100.);
+        t.radius = px(8.);
+        t.radius_lg = px(12.);
+        t.shadow = true;
+        // that there is more below has to show
+        t.scrollbar_mode = ScrollbarMode::Always;
+        #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+        {
+            t.font_family = SANS.into();
+        }
+        t.mono_font_family = MONO.into();
+    });
 }
 
 fn apply(window: &mut Window, cx: &mut App) {

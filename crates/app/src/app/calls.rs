@@ -200,7 +200,7 @@ impl HearthApp {
                     div()
                         .id("in-call")
                         .max_h(px(134.))
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .child(h_flex().flex_wrap().gap_1().children(people)),
                 )
             })

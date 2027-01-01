@@ -151,7 +151,13 @@ impl HearthApp {
             Event::IncomingCallCancelled { call } => self.call_answered(call, cx),
             Event::Call(c) => self.on_call(c, window, cx),
             Event::CallQuality(q) => self.quality = Some(q),
-            Event::Levels(l) => self.levels.extend(l),
+            Event::Levels(levels) => {
+                for (who, level) in levels {
+                    let shown = self.levels.entry(who).or_default();
+                    // it falls slowly: a voice has silences between its words
+                    *shown = level.max(*shown * 0.75);
+                }
+            }
             Event::Trial(trial) => {
                 tracing::debug!("ui: microphone trial {trial:?}");
                 self.trial = trial;
@@ -202,7 +208,7 @@ impl HearthApp {
                 id, done, total, ..
             } => {
                 if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
-                    self.files.insert(id, FileSlot::Transfer { done, total });
+                    self.transfer(id, done, total, cx);
                     self.remeasure(id);
                 }
             }
@@ -227,6 +233,7 @@ impl HearthApp {
                 if self.save_when_ready.remove(&id) {
                     window.push_notification(Notification::error(say(&reason)), cx);
                 }
+                self.to_play.take_if(|play| *play == id);
                 self.forget_file(&id, cx);
                 self.asked.remove(&id);
                 self.files.insert(id, FileSlot::Failed(reason));
@@ -236,6 +243,9 @@ impl HearthApp {
                 if self.recording.is_none() && r.is_some() {
                     tracing::debug!("ui: recording");
                 }
+                if r.is_some() {
+                    self.pause_media(cx);
+                }
                 self.recording = r;
             }
             Event::Playing(p) => {
@@ -244,6 +254,9 @@ impl HearthApp {
                     && !self.playing.is_some_and(|o| o.id == v.id && o.total_ms > 0)
                 {
                     tracing::debug!("ui: voice message playing, {} ms", v.total_ms);
+                }
+                if p.is_some() {
+                    self.pause_media(cx);
                 }
                 self.playing = p;
             }
@@ -398,7 +411,7 @@ impl HearthApp {
     pub(crate) fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_settings(window, cx);
         self.talk(Held::Here, false);
-        (self.picking, self.hovered) = (None, None);
+        (self.picking, self.hovered, self.handled) = (None, None, None);
         self.start.shown = false;
     }
 
@@ -449,9 +462,9 @@ impl HearthApp {
         if is_current {
             let n = self.visible.len();
             self.visible.push(m.clone());
-            self.arrived = Some(m.id);
             self.list.splice(n..n, 1);
             if m.outgoing {
+                self.draw_once_slow(cx);
                 self.list.scroll_to_end();
             } else {
                 self.mark_read(window, cx);

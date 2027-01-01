@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["audio", "video"]
+default = ["audio", "video", "player"]
 ## Voice in calls (libopus 1.6 with DRED/OSCE), through a microphone and a
 ## speaker that the app opens itself and lends (`lent`): the phone apps, whose
 ## system cancels the echo and the noise.
@@ -18,6 +18,9 @@ audio = ["voice", "dep:cpal", "dep:hearth-dsp"]
 ## Cameras, screens and AV1 on desktop, on the graphics card where it can. The
 ## browser build has them from Web APIs.
 video = ["hearth-video/capture", "hearth-video/codec", "hearth-video/hardware"]
+## Videos and sounds of messages, played on desktop. The browser plays them
+## itself.
+player = ["audio", "video", "dep:symphonia", "dep:openh264"]
 
 [dependencies]
 hearth-proto.workspace = true
@@ -68,6 +71,9 @@ hearth-voice = { path = "../voice", optional = true }
 hearth-dsp = { path = "../dsp", optional = true }
 cpal = { version = "0.18", optional = true }
 rtrb = { version = "0.4", optional = true }
+# reads the files of messages: containers and sounds in Rust, H.264 in C++
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "adpcm", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"], optional = true }
+openh264 = { version = "0.9.10", default-features = false, features = ["source"], optional = true }
 
 # Linux targets Wayland desktops, which all run PipeWire: talk to it
 # directly (named devices, routing by the session manager) instead of
@@ -124,6 +130,8 @@ web-sys = { version = "0.3", features = [
     "AudioWorkletNodeOptions", "ChannelCountMode", "MediaStreamAudioSourceNode",
     "OffscreenCanvas", "MessagePort", "MessageChannel", "MessageEvent", "Worker", "WorkerOptions", "WorkerType",
     "DedicatedWorkerGlobalScope", "WorkerGlobalScope", "WebSocket", "BinaryType",
+    "Document", "Element", "HtmlElement", "HtmlMediaElement", "MediaError", "HtmlVideoElement", "HtmlCanvasElement",
+    "CanvasRenderingContext2d", "ImageData", "Blob", "Url",
 ] }
 log = "0.4"
 gloo-timers = { version = "0.4", features = ["futures"] }
@@ -138,6 +146,10 @@ tracing-subscriber.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # paused time for retry delays
 tokio = { workspace = true, features = ["test-util"] }
+
+[[example]]
+name = "film"
+required-features = ["player"]
 
 [[bench]]
 name = "micro"

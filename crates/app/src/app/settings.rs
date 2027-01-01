@@ -228,8 +228,10 @@ pub(super) fn wide(
     field(title, control, p).when(!help.is_empty(), |d| d.child(small(help, p)))
 }
 
-/// What a theme looks like: a sidebar and two messages.
-fn miniature(dark: bool) -> Div {
+/// What a theme looks like: a sidebar and two messages. `left` and `right`
+/// round its corners where it touches those of its frame: what hides the
+/// overflow cuts square, and a corner would show through.
+fn miniature(dark: bool, left: Option<Pixels>, right: Option<Pixels>) -> Div {
     // as in theme.json
     let (bg, side, line) = match dark {
         true => (0x111213, 0x0b0b0c, 0x3a3c41),
@@ -245,7 +247,15 @@ fn miniature(dark: bool) -> Div {
         .h_full()
         .overflow_hidden()
         .bg(bg)
-        .child(lines([14., 18., 12.]).flex_none().h_full().bg(side))
+        .when_some(left, |d, r| d.rounded_l(r))
+        .when_some(right, |d, r| d.rounded_r(r))
+        .child(
+            lines([14., 18., 12.])
+                .flex_none()
+                .h_full()
+                .bg(side)
+                .when_some(left, |d, r| d.rounded_l(r)),
+        )
         .child(lines([26., 38., 20.]))
 }
 
@@ -369,6 +379,9 @@ impl HearthApp {
                 set(&mut this.loudness, v.end() as u8);
                 if this.loudness != before {
                     this.client.send(Command::SetLoudness(this.loudness));
+                    if let Some(media) = &this.media {
+                        media.read(cx).set_volume(this.loudness.speakers);
+                    }
                 }
                 cx.notify();
             }));
@@ -708,7 +721,7 @@ impl HearthApp {
                     .aria_label(t!("Settings"))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .px_2()
                     .pb_2()
                     .gap_0p5()
@@ -748,7 +761,7 @@ impl HearthApp {
                     .id(("part-shown", part as usize))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .items_center()
                     .px(px(if self.narrow { 16. } else { 32. }))
                     .py(px(if self.narrow { 16. } else { 28. }))
@@ -865,7 +878,12 @@ impl HearthApp {
                         .border_2()
                         .border_color(border)
                         .hover(move |s| s.border_color(p.primary))
-                        .children(looks.iter().map(|&dark| miniature(dark))),
+                        .children(looks.iter().enumerate().map(|(i, &dark)| {
+                            // inside the frame's border
+                            let inner = Some(p.radius - px(2.));
+                            let (first, last) = (i == 0, i + 1 == looks.len());
+                            miniature(dark, inner.filter(|_| first), inner.filter(|_| last))
+                        })),
                 )
                 .child(
                     h_flex()
