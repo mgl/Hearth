@@ -298,4 +298,9 @@ exclude_re = [
     "replace Reader::(next|rest) -> .* with Some\\(vec!\\[\\]\\)",
     # sends one command, which the engine's tests cover: only the relay sees it
     "replace Client::never_wake with",
+    # what is due is then never taken out: the same round goes on for ever
+    "replace == with != in Engine::grant_wishes",
+    "replace <= with > in Engine::grant_wishes",
+    # the program of a bot then starts again for ever
+    "replace Keeper::tell -> bool with false",
 ]

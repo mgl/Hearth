@@ -81,7 +81,10 @@ async fn a_bot_gives_the_roles_left_to_it_alone() {
     assert!(!c.all[BOB].e.wishes.has_more());
     let ann = &mut c.all[ANN].e;
     ann.dirty = false;
+    // nothing else is under way
+    let online = std::mem::take(&mut ann.anon_connected);
     assert!(ann.wishes.has_more() && ann.is_busy());
+    ann.anon_connected = online;
     c.all[ANN].e.grant_wishes(Instant::now());
     assert!(!has(&c, ANN, PLAYER, EVE), "more may come");
     grants(&mut c, ANN).await;
