@@ -8,10 +8,10 @@
 AppId={{49F7BF77-B15B-4E10-AD62-85886923F95E}
 AppName=Hearth
 AppVersion={#Version}
-AppPublisher=Hearth
+AppPublisher=Clos
 AppPublisherURL=https://github.com/mgl/hearth
 AppSupportURL=https://github.com/mgl/hearth/issues
-VersionInfoDescription=Hearth installer
+VersionInfoDescription=Clos installer
 DefaultDirName={autopf}\Hearth
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -25,7 +25,7 @@ DisableFinishedPage=yes
 WizardStyle=modern dynamic
 SetupIconFile=..\crates\app\icons\hearth.ico
 UninstallDisplayIcon={app}\hearth.exe
-UninstallDisplayName=Hearth
+UninstallDisplayName=Clos
 Compression=lzma2/ultra64
 SolidCompression=yes
 ; an update closes the app, and starts it at the end
@@ -56,11 +56,11 @@ Name: "{autoprograms}\Hearth"; Filename: "{app}\hearth.exe"
 
 [Registry]
 ; hearth:// invite links open the app
-Root: HKCU; Subkey: "Software\Classes\hearth"; ValueType: string; ValueData: "URL:Hearth"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\hearth"; ValueType: string; ValueData: "URL:Clos"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\hearth"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\hearth\shell\open\command"; ValueType: string; ValueData: """{app}\hearth.exe"" ""%1"""
 ; the choice to start with Windows, which the app writes
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Hearth"; Flags: uninsdeletevalue dontcreatekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Clos"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
 ; not when an administrator deploys it quietly, but when the app updates itself

@@ -1464,7 +1464,7 @@ impl VideoQuality {
     }
 }
 
-/// How loud our microphone is for the others, and all that Hearth plays is for
+/// How loud our microphone is for the others, and all that Clos plays is for
 /// us, in percent, up to [`MAX_VOLUME`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Loudness {

@@ -15,11 +15,11 @@ use the relay stay, and nobody else comes in until you say so.
 
 ## How someone joins
 
-1. They give the address of the relay to Hearth, or open an invite link from
-   someone there. Hearth says that the relay is private.
-2. They write who they are and, if they like, how you know them. Hearth shows
+1. They give the address of the relay to Clos, or open an invite link from
+   someone there. Clos says that the relay is private.
+2. They write who they are and, if they like, how you know them. Clos shows
    them a code of eight characters.
-3. You get the request, and accept or refuse it. They can close Hearth
+3. You get the request, and accept or refuse it. They can close Clos
    meanwhile: they are let in as soon as you accept.
 
 A name proves nothing. When in doubt, ask the person for their code, by phone
@@ -53,7 +53,7 @@ Let your own request in from the server, as an **operator**:
 hearth-server accept 3FA9-C27B --operator
 ```
 
-Hearth then tells you when someone asks to join. **Settings › Who uses the
+Clos then tells you when someone asks to join. **Settings › Who uses the
 relay** has the requests and the members: accept, refuse, remove someone, or let
 another member answer requests too.
 

@@ -65,7 +65,7 @@ fn allowed() -> Result<(), String> {
         }
     };
     yes.then_some(()).ok_or_else(|| {
-        "Hearth may not use the camera: allow it in System Settings, Privacy & Security, Camera."
+        "Clos may not use the camera: allow it in System Settings, Privacy & Security, Camera."
             .into()
     })
 }

@@ -242,7 +242,7 @@ impl HearthApp {
         } else {
             t!(
                 "Without a passphrase, anyone who can read this device's files can open your profile. \
-             With one, Hearth asks for it at each start. Nobody can recover a forgotten \
+             With one, Clos asks for it at each start. Nobody can recover a forgotten \
              passphrase: not even the relay."
             )
         };

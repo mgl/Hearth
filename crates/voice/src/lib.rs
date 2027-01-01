@@ -1,4 +1,4 @@
-//! Hearth voice pipeline, shared by the desktop client (audio threads) and the
+//! Clos voice pipeline, shared by the desktop client (audio threads) and the
 //! browser (a Web Worker): libopus 1.6 with DRED and OSCE, the encoder
 //! settings, and the per-talker jitter buffer and mixer.
 
@@ -11,7 +11,7 @@ mod wasm_libc;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-/// Opus `OPUS_SET_*` requests used by Hearth.
+/// Opus `OPUS_SET_*` requests used by Clos.
 pub mod ctl {
     pub const BITRATE: i32 = 4002;
     pub const VBR: i32 = 4006;

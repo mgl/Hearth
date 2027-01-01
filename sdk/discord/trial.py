@@ -1,4 +1,4 @@
-"""Plays Hearth to a bot written for Discord, and checks what it does there.
+"""Plays Clos to a bot written for Discord, and checks what it does there.
 
 trial.py <hearth-bot> <program>...
 """
@@ -21,7 +21,7 @@ BOT = {"id": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN", "name": "Dice"}
 Json = dict[str, Any]
 
 
-class Hearth:
+class Clos:
     def __init__(self, hearth_bot: str, program: list[str]) -> None:
         self.folder = tempfile.TemporaryDirectory()
         self.run = subprocess.Popen(
@@ -94,7 +94,7 @@ class Hearth:
         return act
 
 
-def play(h: Hearth) -> None:
+def play(h: Clos) -> None:
     people = [ANN | {"admin": True}, BOB | {"admin": False}, BOT | {"admin": False}]
     channels = [{"in": GENERAL, "name": "general"}]
     h.tell(event="ready", bot=BOT, groups=[{
@@ -197,7 +197,7 @@ def play(h: Hearth) -> None:
     assert h.asked.empty()
 
 
-hearth = Hearth(sys.argv[1], sys.argv[2:])
+hearth = Clos(sys.argv[1], sys.argv[2:])
 try:
     play(hearth)
 finally:

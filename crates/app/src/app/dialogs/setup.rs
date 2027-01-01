@@ -123,7 +123,7 @@ impl HearthApp {
 
     /// Whether to start with the computer.
     fn login_switch(on: bool, cx: &mut Context<Self>) -> Div {
-        let label = t!("Start Hearth when I log in");
+        let label = t!("Start Clos when I log in");
         let switch = Switch::new("setup-login")
             .checked(on)
             .accessibility_label(label.clone())
@@ -322,7 +322,7 @@ impl HearthApp {
             .small()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_proxy(window, cx)));
         dialog
-            .titled(t!("Welcome to Hearth"))
+            .titled(t!("Welcome to Clos"))
             // nothing works without a name and a relay
             .close_button(false)
             .overlay_closable(false)
@@ -350,7 +350,7 @@ impl HearthApp {
                     })
                     .when(self.is_new(), |v| {
                         v.child(div().h_px().bg(p.border)).child(field(
-                            t!("Already on Hearth?"),
+                            t!("Already on Clos?"),
                             h_flex().flex_wrap().gap_2().child(link).child(restore),
                             p,
                         ))

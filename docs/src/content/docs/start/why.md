@@ -1,9 +1,9 @@
 ---
-title: Why Hearth
-description: What Hearth does differently, and what it does not do yet.
+title: Why Clos
+description: What Clos does differently, and what it does not do yet.
 ---
 
-Hearth has the channels, voice rooms and screen sharing of Discord, for friends,
+Clos has the channels, voice rooms and screen sharing of Discord, for friends,
 a team or a club. It needs no account, and whoever runs the server cannot read
 what you say.
 
@@ -38,7 +38,7 @@ friends' disks, encrypted on the way, and goes on after a cut or a restart.
 ## Calls on bad networks
 
 Voice goes from 48 down to 6 kb/s with the network, and lost packets are
-rebuilt. When a network blocks UDP, Hearth goes through TCP.
+rebuilt. When a network blocks UDP, Clos goes through TCP.
 [Bad networks](../../internals/bad-networks/) says what a call survives.
 
 ## A native app

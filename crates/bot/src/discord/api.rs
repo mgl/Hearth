@@ -1,4 +1,4 @@
-//! What programs ask of Discord over HTTP, done on Hearth.
+//! What programs ask of Discord over HTTP, done on Clos.
 
 use super::words::{items, number, str_of, written};
 use super::world::{Act, HIDDEN, Here, World};
@@ -345,7 +345,7 @@ impl Bridge {
                     world.commands.remove(id);
                     Value::Null
                 }
-                _ => return Err(No(400, 0, "Hearth has no such thing for commands".into())),
+                _ => return Err(No(400, 0, "Clos has no such thing for commands".into())),
             }
         };
         let told = self.world().commands.told();
@@ -431,7 +431,7 @@ impl Bridge {
             let n = n.ok_or_else(|| No(404, 10008, "Unknown Message".into()))?;
             let old = world.messages.get(&n).map(|k| &k.json);
             let mut whole = json!({});
-            // Hearth replaces all of it
+            // Clos replaces all of it
             for part in ["content", "embeds", "components"] {
                 let new = body.get(part).or(old.and_then(|o| o.get(part)));
                 whole[part] = new.cloned().unwrap_or(Value::Null);
@@ -505,7 +505,7 @@ impl Bridge {
             (method @ ("PUT" | "DELETE"), ["messages", n, "reactions", emoji, "@me"]) => {
                 let message = self.message(n)?;
                 if emoji.contains(':') {
-                    return Err(No(400, 10014, "Hearth has no emoji of a server".into()));
+                    return Err(No(400, 10014, "Clos has no emoji of a server".into()));
                 }
                 let on = method == "PUT";
                 let ask = json!({ "do": "react", "message": message, "emoji": emoji, "on": on });
@@ -629,7 +629,7 @@ impl Bridge {
                 self.say(&act.place, Some(&act.to), &body, Vec::new())
                     .await?;
             }
-            _ => return Err(No(400, 50035, "Hearth has no such answer".into())),
+            _ => return Err(No(400, 50035, "Clos has no such answer".into())),
         }
         if !whole {
             return Ok(Value::Null);
@@ -677,7 +677,7 @@ impl Bridge {
                 self.world().wrote(None, &act.place, body, None)
             }
             (true, None) => {
-                // Hearth answers a command in front of all, or in private
+                // Clos answers a command in front of all, or in private
                 let private = format!("person:{}", act.who);
                 let to = (act.place == private).then_some(act.to.as_str());
                 match self.say(&private, to, body, files).await {
@@ -828,7 +828,7 @@ fn denied(no: No) -> No {
     }
 }
 
-/// What Hearth does not have. The log says which, without what it is about.
+/// What Clos does not have. The log says which, without what it is about.
 fn no(c: &Call<'_>) -> Done {
     let plain = |p: &&str| match p.len() < 20
         && p.bytes()
@@ -838,7 +838,7 @@ fn no(c: &Call<'_>) -> Done {
         false => "…".into(),
     };
     let path = c.path.iter().map(plain).collect::<Vec<_>>().join("/");
-    let why = format!("Hearth has nothing for {} /{path}", c.method);
+    let why = format!("Clos has nothing for {} /{path}", c.method);
     tracing::warn!("{why}");
     Err(No(400, 0, why))
 }

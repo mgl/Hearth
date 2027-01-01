@@ -1,4 +1,4 @@
-//! Hearth desktop client (GPUI + gpui-component, GPU-rendered).
+//! Clos desktop client (GPUI + gpui-component, GPU-rendered).
 
 // else Windows opens a terminal with the app, and closing it stops the app
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -114,7 +114,7 @@ fn main() {
     let hidden = arg.as_deref() == Some(autostart::ARGUMENT);
     let launch = Launch::new(arg.filter(|_| !hidden), passphrase).unwrap_or_else(|e| {
         desktop::use_terminal();
-        eprintln!("Hearth: {e}");
+        eprintln!("Clos: {e}");
         std::process::exit(2);
     });
     if hidden && instance::runs(&launch.cfg.data_dir) {
@@ -191,7 +191,7 @@ fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("Hearth".into()),
+            title: Some("Clos".into()),
             ..TitleBar::title_bar_options()
         }),
         window_decorations: Some(WindowDecorations::Client),

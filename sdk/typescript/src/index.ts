@@ -1,4 +1,4 @@
-/** Write bots for Hearth: see `Bot`. */
+/** Write bots for Clos: see `Bot`. */
 
 export { Bot, type Events } from "./bot.ts";
 export {

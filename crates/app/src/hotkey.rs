@@ -38,7 +38,7 @@ mod imp {
         let trigger = super::trigger(key, "LOGO", keysym(&key.key)?);
         Some(Hotkey(cx.background_spawn(async move {
             if let Err(e) = run(&trigger, tx).await {
-                tracing::info!("push-to-talk only while Hearth has the focus: {e}");
+                tracing::info!("push-to-talk only while Clos has the focus: {e}");
             }
         })))
     }
@@ -146,7 +146,7 @@ mod imp {
                 Some(Hotkey(keys))
             }
             Err(e) => {
-                tracing::info!("push-to-talk only while Hearth has the focus: {e}");
+                tracing::info!("push-to-talk only while Clos has the focus: {e}");
                 None
             }
         }

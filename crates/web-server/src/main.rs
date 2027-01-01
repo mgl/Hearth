@@ -1,4 +1,4 @@
-//! `hearth-web`: precompress Hearth's browser build, and serve it.
+//! `hearth-web`: precompress Clos's browser build, and serve it.
 //!
 //!   hearth-web compress web/pkg web     # at build time (scripts/build-web.sh)
 //!   hearth-web serve --root web --relay relay.example.org:7443
@@ -15,7 +15,7 @@ use std::sync::Arc;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[derive(Parser)]
-#[command(version, about = "Precompress and serve Hearth's browser build")]
+#[command(version, about = "Precompress and serve Clos's browser build")]
 struct Args {
     #[command(subcommand)]
     command: Command,

@@ -226,7 +226,7 @@ fn settings(name: &str, lang: Lang, owner: Option<&str>) -> String {
         .replace("hearth://add/...", owner.unwrap_or("hearth://add/..."))
 }
 
-/// A manifest out of the workspace of Hearth.
+/// A manifest out of the workspace of Clos.
 fn alone(to: &str, text: &str) -> String {
     if to != "kit/Cargo.toml" {
         return text.into();

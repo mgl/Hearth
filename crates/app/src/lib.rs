@@ -1,4 +1,4 @@
-//! Hearth user interface (GPUI + gpui-component), shared by the desktop
+//! Clos user interface (GPUI + gpui-component), shared by the desktop
 //! application and the browser build.
 
 mod app;
@@ -49,7 +49,7 @@ pub fn init(language: Option<String>, cx: &mut App) {
     }
     gpui_component::init(cx);
     // notifications bear this name; Windows also wants an identifier
-    cx.set_app_identity("app.hearth.Hearth", "Hearth");
+    cx.set_app_identity("app.hearth.Hearth", "Clos");
     app::bind_keys(cx);
 }
 

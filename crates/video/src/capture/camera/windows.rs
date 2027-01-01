@@ -208,7 +208,7 @@ impl Camera {
             .filter_map(|t| Shape::of(&t).map(|s| (t, s)))
             .collect();
         let modes: Vec<Mode> = types.iter().map(|(_, s)| s.mode).collect();
-        let mut last = "The camera gives no picture that Hearth reads.".into();
+        let mut last = "The camera gives no picture that Clos reads.".into();
         for i in ranked(&modes, f) {
             let (kind, shape) = &types[i];
             // SAFETY: a type that the reader gave.

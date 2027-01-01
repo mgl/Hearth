@@ -72,7 +72,7 @@ impl HearthApp {
     /// The user asks for it, on all the relays.
     pub(super) fn lock_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.passphrase {
-            let text = t!("Set a passphrase first: it is what opens Hearth again.");
+            let text = t!("Set a passphrase first: it is what opens Clos again.");
             window.push_notification(Notification::info(text), cx);
         } else {
             cx.emit(Asked::Lock);

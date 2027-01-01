@@ -1,4 +1,4 @@
-# Bots for Hearth, in Rust
+# Bots for Clos, in Rust
 
 On `tokio` and `serde`.
 
@@ -23,7 +23,7 @@ async fn main() -> Result {
 }
 ```
 
-`hearth-bot` starts the program and connects it to Hearth: `hearth-bot new my-bot
+`hearth-bot` starts the program and connects it to Clos: `hearth-bot new my-bot
 --lang rust` makes a folder that is ready to run, with this kit in it.
 
 - [Create a bot](https://mgl.github.io/Hearth/bots/create/)

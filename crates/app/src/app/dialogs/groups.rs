@@ -12,7 +12,7 @@ use gpui_component::switch::Switch;
 const LIFETIMES: [Option<u32>; 5] = [None, Some(3600), Some(DAY), Some(7 * DAY), Some(30 * DAY)];
 const DAY: u32 = 24 * 3600;
 
-/// Another version of Hearth may offer others.
+/// Another version of Clos may offer others.
 pub(in crate::app) fn fmt_lifetime(secs: u32) -> SharedString {
     match secs % DAY {
         0 => counted("1 day", "%{count} days", (secs / DAY).into()),

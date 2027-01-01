@@ -1,4 +1,4 @@
-# Deploying Hearth
+# Deploying Clos
 
 | What | Where |
 |---|---|
@@ -21,7 +21,7 @@ GRAFANA_ADMIN_PASSWORD=change-me docker compose up -d
 ```
 
 This starts the relay, an OpenTelemetry Collector, Prometheus (with the
-alert rules) and Grafana (with the **Hearth relay** dashboard as its home
+alert rules) and Grafana (with the **Clos relay** dashboard as its home
 page). Grafana and Prometheus listen on localhost only:
 <http://localhost:3000> and <http://localhost:9090>. Add
 `--profile web` to also serve the browser client on port 8080 (put a TLS
@@ -103,7 +103,7 @@ shows addresses.
 | `hearth_relay_connection_limit` | gauge | |
 | `hearth_relay_handshakes_total` | counter | `transport`, `result` (`ok`, `failed`) |
 | `hearth_relay_connections_rejected_total` | counter | `transport`, `reason` (`limit`, `ip_limit`, `tls`, `protocol`, `timeout`) |
-| `hearth_relay_connections_misbehaved_total` | counter | connections closed for doing what no Hearth app does |
+| `hearth_relay_connections_misbehaved_total` | counter | connections closed for doing what no Clos app does |
 | `hearth_relay_messages_total` | counter | `delivery` (`online`, `queued`) |
 | `hearth_relay_message_bytes_total` | counter | |
 | `hearth_relay_refusals_total` | counter | `code` |

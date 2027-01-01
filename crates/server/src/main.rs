@@ -13,7 +13,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// How often the configuration and the certificate files are read again.
 const RELOAD_EVERY: Duration = Duration::from_secs(5);
 
-/// Hearth relay server (untrusted, account-less, E2E-only).
+/// Clos relay server (untrusted, account-less, E2E-only).
 ///
 /// Without options it runs with the defaults, which `hearth-server config
 /// --default` prints and documents.

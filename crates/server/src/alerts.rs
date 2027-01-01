@@ -42,7 +42,7 @@ pub(crate) fn tell(shared: &Arc<Shared>, text: impl Into<String>) {
 /// An operator may have several relays.
 pub fn signed(name: &str, text: &str) -> String {
     match name {
-        "" => format!("Hearth relay: {text}"),
+        "" => format!("Clos relay: {text}"),
         name => format!("{name}: {text}"),
     }
 }

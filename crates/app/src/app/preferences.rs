@@ -192,7 +192,7 @@ impl HearthApp {
                 t!("Scan files before saving them"),
                 t!(
                     "The antivirus of this computer looks at each file from others that you save. \
-                     Hearth sends it to nobody."
+                     Clos sends it to nobody."
                 ),
             );
             let set = |this: &mut Self, on| {
@@ -236,7 +236,7 @@ impl HearthApp {
         let folder = self.preferences.downloads.as_ref();
         let help = match folder {
             Some(folder) => folder.display().to_string().into(),
-            None => t!("Hearth asks where to save each file."),
+            None => t!("Clos asks where to save each file."),
         };
         let buttons = h_flex()
             .gap_1()
@@ -399,7 +399,7 @@ impl HearthApp {
             t!(
                 "In a call, once nobody has used this device for that long, videos stop arriving \
                  and your camera is paused. All comes back with you. Voices go on, and so does a \
-                 screen you share. While you watch someone's screen, Hearth waits for an hour."
+                 screen you share. While you watch someone's screen, Clos waits for an hour."
             ),
             choices,
             p,
@@ -433,7 +433,7 @@ impl HearthApp {
     pub(super) fn mailbox_row(&self, p: Pal) -> Option<Div> {
         let keep = kept_for(self.keep_messages?);
         let help = t!(
-            "While you are away, this relay keeps them for %{time}. Open Hearth before that, or \
+            "While you are away, this relay keeps them for %{time}. Open Clos before that, or \
              the oldest are lost.",
             time = keep
         );

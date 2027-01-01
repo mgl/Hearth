@@ -387,7 +387,7 @@ async fn forward_media(shared: Arc<Shared>, conn: Wire, conn_id: u64, room: Curr
                 Ok(refused) => refused,
                 Err(e) => {
                     tracing::debug!("closed: {e:#}");
-                    return conn.close(1, b"not a Hearth app");
+                    return conn.close(1, b"not a Clos app");
                 }
             };
         }

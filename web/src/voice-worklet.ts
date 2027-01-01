@@ -1,4 +1,4 @@
-// Hearth voice I/O on the audio rendering thread: cut the microphone into
+// Clos voice I/O on the audio rendering thread: cut the microphone into
 // 20 ms frames for the voice worker and play the frames it returns, with a
 // small playout buffer. No allocation besides one frame per 20 ms.
 //

@@ -30,7 +30,7 @@ pub fn get(url: &str, max: u64, proxy: &ProxySettings) -> Result<Vec<u8>> {
 pub fn page(url: &str, max: u64, kind: &str, proxy: &ProxySettings) -> Result<(Vec<u8>, String)> {
     let limits = ureq::Agent::config_builder()
         .https_only(!cfg!(test))
-        .user_agent("Mozilla/5.0 (compatible; Hearth link preview)")
+        .user_agent("Mozilla/5.0 (compatible; Clos link preview)")
         .max_redirects(5)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(20)));

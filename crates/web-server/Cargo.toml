@@ -4,7 +4,7 @@ version.workspace = true
 publish = false
 edition.workspace = true
 license.workspace = true
-description = "Static server and precompressor for Hearth's browser build."
+description = "Static server and precompressor for Clos's browser build."
 
 [[bin]]
 name = "hearth-web"

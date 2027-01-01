@@ -78,7 +78,7 @@ class Sound(context: Context) {
             try {
                 AudioRecord(source, RATE, mono, pcm, room).also { it.startRecording() }
             } catch (e: RuntimeException) {
-                Log.w("Hearth", "no microphone", e)
+                Log.w("Clos", "no microphone", e)
                 return
             }
         val sound = ByteArray(FRAME)

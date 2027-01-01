@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Container images, distroless and non-root:
-#   relay: the Hearth relay (QUIC/WebTransport on UDP 7443, TLS/TCP fallback
+#   relay: the Clos relay (QUIC/WebTransport on UDP 7443, TLS/TCP fallback
 #          on TCP 7443), with OpenTelemetry export
 #   web:   the browser build behind `hearth-web serve` (HTTP 8080; put TLS
 #          in front). Build the site first: scripts/build-web.sh
@@ -70,8 +70,8 @@ RUN test -f /site/pkg/hearth_app_bg.wasm && test -f /site/boot.js \
     || { echo "the browser build is missing: run scripts/build-web.sh first" >&2; exit 1; }
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS relay
-LABEL org.opencontainers.image.title="Hearth relay" \
-      org.opencontainers.image.description="Untrusted, account-less relay for Hearth's end-to-end encrypted chat and calls" \
+LABEL org.opencontainers.image.title="Clos relay" \
+      org.opencontainers.image.description="Untrusted, account-less relay for Clos's end-to-end encrypted chat and calls" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/mgl/hearth"
 COPY --from=binaries /out/hearth-server /usr/local/bin/hearth-server
@@ -83,8 +83,8 @@ USER nonroot
 ENTRYPOINT ["/usr/local/bin/hearth-server"]
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS web
-LABEL org.opencontainers.image.title="Hearth web client" \
-      org.opencontainers.image.description="Hearth's browser build (WebAssembly), precompressed, with a strict CSP" \
+LABEL org.opencontainers.image.title="Clos web client" \
+      org.opencontainers.image.description="Clos's browser build (WebAssembly), precompressed, with a strict CSP" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/mgl/hearth"
 COPY --from=binaries /out/hearth-web /usr/local/bin/hearth-web

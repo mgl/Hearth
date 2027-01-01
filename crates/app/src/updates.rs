@@ -158,14 +158,14 @@ pub(crate) fn told(found: &Found) -> (Cow<'static, str>, Cow<'static, str>) {
     match found {
         Found::Ready(version) => (
             t!(
-                "Hearth %{version} is ready, and installs at the next start.",
+                "Clos %{version} is ready, and installs at the next start.",
                 version = version
             ),
             t!("Restart now"),
         ),
         Found::ByHand(version, why) => (
             t!(
-                "Hearth %{version} is available. %{why}",
+                "Clos %{version} is available. %{why}",
                 version = version,
                 why = say(why)
             ),

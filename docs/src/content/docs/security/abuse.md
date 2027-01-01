@@ -40,8 +40,8 @@ to join from those it has not let in, and keeps most of its room for the others.
 No relay can tell a modified app from the original: the code is public, and a
 modified one can answer whatever the original would. Services that try ask the
 maker of the phone or of the system to vouch for the app, which would tell them
-who uses Hearth, and would shut out Linux, browsers, bots and whoever builds
-Hearth themselves. So the relay checks what a client does, not what it is
+who uses Clos, and would shut out Linux, browsers, bots and whoever builds
+Clos themselves. So the relay checks what a client does, not what it is
 (`connections.check_clients`, on by default). It:
 
 - closes a connection that keeps asking for what no app asks for. A few such

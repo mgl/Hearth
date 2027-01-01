@@ -1,4 +1,4 @@
-//! Starting Hearth when the user logs in (desktop). The system holds the
+//! Starting Clos when the user logs in (desktop). The system holds the
 //! choice, where the user can change it too: it is read there each time.
 
 use anyhow::Result;
@@ -72,7 +72,7 @@ mod desktop_entry {
         let try_exec = program.replace('\\', "\\\\");
         let exec = quoted(&program);
         let text = format!(
-            "[Desktop Entry]\nType=Application\nName=Hearth\nIcon=app.hearth.Hearth\n\
+            "[Desktop Entry]\nType=Application\nName=Clos\nIcon=app.hearth.Hearth\n\
              TryExec={try_exec}\nExec={exec} {ARGUMENT}\nTerminal=false\n"
         );
         super::write(file, &text)

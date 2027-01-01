@@ -15,12 +15,12 @@ use tracing::Level;
 use tracing_subscriber::layer::{Context, Layer};
 
 pub(crate) struct Metrics {
-    /// Connections open now (past the Hearth handshake, signed in or
+    /// Connections open now (past the Clos handshake, signed in or
     /// anonymous: a client holds one of each), by transport.
     pub connections: UpDownCounter<i64>,
     /// Handshakes, by transport and result (`ok`, `failed`).
     pub handshakes: Counter<u64>,
-    /// Connections turned away before the Hearth handshake, by transport and
+    /// Connections turned away before the Clos handshake, by transport and
     /// reason (`limit`, `ip_limit`, `tls`, `protocol`,
     /// `websocket`, `timeout`).
     pub rejected: Counter<u64>,
@@ -81,7 +81,7 @@ pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
             .build(),
         rejected: m
             .u64_counter("hearth.relay.connections.rejected")
-            .with_description("Connections turned away before the Hearth handshake, by reason")
+            .with_description("Connections turned away before the Clos handshake, by reason")
             .build(),
         messages: m
             .u64_counter("hearth.relay.messages")
@@ -102,7 +102,7 @@ pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
             .build(),
         misbehaved: m
             .u64_counter("hearth.relay.connections.misbehaved")
-            .with_description("Connections closed for doing what no Hearth app does")
+            .with_description("Connections closed for doing what no Clos app does")
             .build(),
         datagrams_in: m
             .u64_counter("hearth.relay.datagrams.received")
@@ -348,7 +348,7 @@ pub(crate) fn transport(web: bool, tcp: bool) -> KeyValue {
     )
 }
 
-/// Count a connection turned away before the Hearth handshake.
+/// Count a connection turned away before the Clos handshake.
 pub(crate) fn rejected(transport: &'static str, reason: &'static str) {
     METRICS.rejected.add(
         1,

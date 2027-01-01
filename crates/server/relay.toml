@@ -1,4 +1,4 @@
-# Hearth relay configuration, with the default of every setting.
+# Clos relay configuration, with the default of every setting.
 #
 # Keep only what you change, and start the relay with `--config relay.toml`.
 # A setting can also come from the environment (HEARTH_FILES_MAX_SIZE for
@@ -36,7 +36,7 @@ max = 50_000
 per_ip = 32
 # New identities per day from one of these. Each device of a person is one.
 new_per_ip = 100
-# Hold clients to what Hearth's apps do, for new connections: close those that
+# Hold clients to what Clos's apps do, for new connections: close those that
 # keep asking for what no app asks for, and limit how much sound and video one
 # person sends in a call, and how fast they can make others work. It does not
 # tell which program is at the other end: nothing can. Bots and other programs

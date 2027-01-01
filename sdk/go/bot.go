@@ -1,4 +1,4 @@
-// Package hearthbot writes bots for Hearth.
+// Package hearthbot writes bots for Clos.
 //
 //	func main() {
 //		bot := hearthbot.New()

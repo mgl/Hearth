@@ -123,7 +123,7 @@ class AppTest {
 
         compose.onNode(hasSetTextAction()).performTextInput("https://example.org")
         compose.onNodeWithText("Link").performClick()
-        see("This is not the code of a Hearth device")
+        see("This is not the code of a Clos device")
 
         // what the scanner does with the code on the computer's screen
         val link = desk.inputStream.bufferedReader().readLine()

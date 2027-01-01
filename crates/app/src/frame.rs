@@ -40,7 +40,7 @@ impl Render for Frame {
                     .flex_none()
                     .text_color(fg),
             )
-            .child("Hearth");
+            .child("Clos");
         let bar = TitleBar::new()
             .bg(bg)
             .text_color(fg)

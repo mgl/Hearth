@@ -1,4 +1,4 @@
-//! The libopus symbols Hearth uses. Desktop: `opusic-sys`. Browser: the same
+//! The libopus symbols Clos uses. Desktop: `opusic-sys`. Browser: the same
 //! libopus compiled by `build.rs`, declared here, with the variadic
 //! `opus_*_ctl` calls wrapped in C (`csrc/shim.c`).
 

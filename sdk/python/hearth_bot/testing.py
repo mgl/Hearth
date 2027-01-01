@@ -1,4 +1,4 @@
-"""Test a bot without Hearth.
+"""Test a bot without Clos.
 
 from hearth_bot.testing import Trial
 from dice import bot

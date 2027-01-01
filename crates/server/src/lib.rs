@@ -1,4 +1,4 @@
-//! Hearth relay server.
+//! Clos relay server.
 //!
 //! An untrusted, account-less relay: it authenticates connections by Ed25519
 //! identity (proof of possession bound to the TLS session), stores prekey

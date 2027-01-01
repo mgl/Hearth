@@ -1,7 +1,7 @@
 {
   "uid": "hearth-relay",
-  "title": "Hearth relay",
-  "description": "Connections, calls, media forwarding and end-to-end message delivery of Hearth relays (OpenTelemetry metrics in Prometheus)",
+  "title": "Clos relay",
+  "description": "Connections, calls, media forwarding and end-to-end message delivery of Clos relays (OpenTelemetry metrics in Prometheus)",
   "tags": [
     "hearth"
   ],
@@ -683,7 +683,7 @@
     {
       "type": "timeseries",
       "title": "Handshake failure ratio",
-      "description": "Share of Hearth handshakes (after TLS) that failed: bad signatures, unknown versions",
+      "description": "Share of Clos handshakes (after TLS) that failed: bad signatures, unknown versions",
       "id": 12,
       "datasource": {
         "type": "prometheus",

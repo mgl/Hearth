@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Hearth for the current user (~/.local), or elsewhere: PREFIX=/usr/local
+# Install Clos for the current user (~/.local), or elsewhere: PREFIX=/usr/local
 # The app runs it too, to update itself.
 set -eu
 cd "$(dirname "$0")"
@@ -19,4 +19,4 @@ fi
 if command -v xdg-mime >/dev/null; then
   xdg-mime default app.hearth.Hearth.desktop x-scheme-handler/hearth || true
 fi
-echo "Hearth installed in $prefix/bin"
+echo "Clos installed in $prefix/bin"

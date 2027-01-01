@@ -73,7 +73,7 @@ fn stream(
         "node.autoconnect" => "false",
         "node.dont-reconnect" => "true",
     };
-    let stream = StreamRc::new(core.clone(), "Hearth screen sound", properties).map_err(text)?;
+    let stream = StreamRc::new(core.clone(), "Clos screen sound", properties).map_err(text)?;
     let ended = main.clone();
     let _listener = stream
         .add_local_listener_with_user_data((to, Vec::new()))

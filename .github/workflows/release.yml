@@ -344,7 +344,7 @@ jobs:
           flags=()
           [[ "${{ needs.version.outputs.prerelease }}" == true ]] && flags+=(--prerelease)
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --title "Hearth $VERSION" --notes-file notes.md "${flags[@]}"
+            --title "Clos $VERSION" --notes-file notes.md "${flags[@]}"
 
   # No key is kept for these: each registry trusts this workflow, run in the
   # environment `packages` (OpenID Connect). A version published there is there

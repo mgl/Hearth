@@ -1,4 +1,4 @@
-# Bots for Hearth, in Python
+# Bots for Clos, in Python
 
 No dependency, and typed. Python 3.10 or later.
 
@@ -17,7 +17,7 @@ async def hello(message: Message, word: str = "Hello") -> None:
 bot.run()
 ```
 
-`hearth-bot` starts the program and connects it to Hearth: `hearth-bot new my-bot
+`hearth-bot` starts the program and connects it to Clos: `hearth-bot new my-bot
 --lang python` makes a folder that is ready to run, with this kit in it.
 
 - [Create a bot](https://mgl.github.io/Hearth/bots/create/)

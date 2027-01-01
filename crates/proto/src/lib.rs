@@ -1,4 +1,4 @@
-//! Wire protocol shared by the Hearth relay server and clients.
+//! Wire protocol shared by the Clos relay server and clients.
 //!
 //! The server is an *untrusted* relay: everything it routes is end-to-end
 //! encrypted by the clients, then sealed again so that the relay sees

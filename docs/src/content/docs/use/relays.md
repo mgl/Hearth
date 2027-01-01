@@ -14,7 +14,7 @@ and calls ring from those that are not on screen too.
 - **A number** counts the unread messages there. Other marks tell that you are in
   a call on that relay, that it is unreachable, or that its profile is locked.
 - **+** adds one: its address, or an invite link from someone there. A link opened
-  in Hearth goes to the right relay by itself, and offers to add it if you are
+  in Clos goes to the right relay by itself, and offers to add it if you are
   not on it.
 - **A right click** renames a relay for you, moves it, or removes it. Settings,
   **Connection** has the same list.
@@ -24,17 +24,17 @@ opens the list of your relays, with their unread messages, and adds one. Setting
 **Connection** can keep the bar always shown, or always hidden.
 
 A relay can [announce its name](../../relay/configuration/), and you can give it one
-that only you see, when you add it or later. Without either, Hearth shows its
+that only you see, when you add it or later. Without either, Clos shows its
 address.
 
 ## Private relays
 
-Some relays only open to the people that their operator lets in. Hearth then asks
+Some relays only open to the people that their operator lets in. Clos then asks
 who you are: write your name, and how they know you. They see that and a short
-code, which Hearth shows you too, so that you can tell it to them. Nothing else
+code, which Clos shows you too, so that you can tell it to them. Nothing else
 of you reaches them.
 
-You can close Hearth while you wait. Once they accept, you are in, and so is each
+You can close Clos while you wait. Once they accept, you are in, and so is each
 device that you [link](../devices/) later. If they refuse, you can ask again after
 30 days.
 
@@ -58,7 +58,7 @@ run two relays cannot tell from it that you are the same person. This also means
   ([what else a relay sees](../../security/overview/#what-the-relay-sees)).
 
 The settings and the passphrase are the same for all of them, and
-[the lock](../settings/#lock-hearth) closes them all at once. Only what is about
+[the lock](../settings/#lock-clos) closes them all at once. Only what is about
 the people of a relay is set on each one: who can reach you, who sees when you
 are online, read receipts, the typing indicator, and whom you blocked. You are in
 one call at a time: entering another one, on any relay, leaves the first.

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name" translatable="false">Hearth</string>
+    <string name="app_name" translatable="false">Clos</string>
     <!-- of these texts, for those that the core writes (crates/app/locales) -->
     <string name="language">en</string>
     <string name="messages">Messages</string>
@@ -16,24 +16,24 @@
     <string name="call_them">Call</string>
     <string name="join_voice">Join voice</string>
     <string name="video_elsewhere">Someone shows a video: you can see it on your computer.</string>
-    <string name="microphone_refused">Hearth needs the microphone for calls. You can allow it in the phone’s settings.</string>
+    <string name="microphone_refused">Clos needs the microphone for calls. You can allow it in the phone’s settings.</string>
     <string name="notifications">Notifications</string>
     <string name="notify_me">Notify me of messages and calls</string>
-    <string name="how_waking_works">When Hearth is closed, your relay wakes this phone through the push service of its system, usually Google’s. That service learns when, not who writes or what.</string>
+    <string name="how_waking_works">When Clos is closed, your relay wakes this phone through the push service of its system, usually Google’s. That service learns when, not who writes or what.</string>
     <string name="turn_on">Turn on</string>
     <string name="not_now">Not now</string>
     <string name="close">Close</string>
-    <string name="not_allowed">Allow the notifications of Hearth in the settings of Android first.</string>
-    <string name="relay_wakes_nobody">Your relay cannot wake this phone: you only hear of messages for a few minutes after you leave Hearth.</string>
-    <string name="no_push_service">This phone has no push service: you only hear of messages for a few minutes after you leave Hearth.</string>
-    <string name="push_service_failed">The push service of this phone does not answer. Hearth tries again when you next open it.</string>
+    <string name="not_allowed">Allow the notifications of Clos in the settings of Android first.</string>
+    <string name="relay_wakes_nobody">Your relay cannot wake this phone: you only hear of messages for a few minutes after you leave Clos.</string>
+    <string name="no_push_service">This phone has no push service: you only hear of messages for a few minutes after you leave Clos.</string>
+    <string name="push_service_failed">The push service of this phone does not answer. Clos tries again when you next open it.</string>
     <string name="does_not_open">This profile does not open</string>
     <string name="removed">This phone was removed</string>
-    <string name="removed_how">Your main device took it off your identity. What it had stays here until you uninstall Hearth.</string>
+    <string name="removed_how">Your main device took it off your identity. What it had stays here until you uninstall Clos.</string>
     <string name="connecting">Connecting…</string>
     <string name="offline">Offline: %1$s</string>
-    <string name="not_let_in">This relay is private, and has not let you in yet. Look at Hearth on your computer.</string>
-    <string name="refused">This relay does not let you in any more. Look at Hearth on your computer.</string>
+    <string name="not_let_in">This relay is private, and has not let you in yet. Look at Clos on your computer.</string>
+    <string name="refused">This relay does not let you in any more. Look at Clos on your computer.</string>
     <string name="no_conversations">No conversations yet. Add a contact on your computer.</string>
     <string name="wants_to_reach_you">Wants to reach you: answer on your computer</string>
     <string name="compare">Your computer shows a number too. Go on only if it is this one: otherwise someone else is answering.</string>
@@ -42,12 +42,12 @@
     <string name="copying">Copying your profile…</string>
     <string name="accept_on_computer">Now accept this phone on your computer.</string>
     <string name="link_this_phone">Link this phone</string>
-    <string name="link_how">On your computer, open Hearth, then Settings, Devices and Add a device. Scan the code it shows.</string>
+    <string name="link_how">On your computer, open Clos, then Settings, Devices and Add a device. Scan the code it shows.</string>
     <string name="scan">Scan the code</string>
     <string name="paste">Or paste its link</string>
     <string name="link">Link</string>
-    <string name="not_a_code">This is not the code of a Hearth device.</string>
-    <string name="camera_refused">Hearth needs the camera to read the code. You can allow it in the phone’s settings, or paste the link instead.</string>
+    <string name="not_a_code">This is not the code of a Clos device.</string>
+    <string name="camera_refused">Clos needs the camera to read the code. You can allow it in the phone’s settings, or paste the link instead.</string>
     <string name="point_the_camera">Point the camera at the code on your computer.</string>
     <string name="back">Back</string>
     <string name="reply">Reply</string>

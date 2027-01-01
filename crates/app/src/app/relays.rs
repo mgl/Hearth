@@ -336,7 +336,7 @@ impl Relays {
             Err(e) => {
                 tracing::error!("hearth: could not start: {e:#}");
                 let e = format!("{e:#}");
-                self.failed = Some(t!("Hearth could not start: %{error}", error = e).into());
+                self.failed = Some(t!("Clos could not start: %{error}", error = e).into());
             }
         }
         cx.notify();
@@ -449,8 +449,8 @@ impl Relays {
         let unread = self.spaces.iter().map(|s| s.seen.unread).sum();
         if std::mem::replace(&mut self.unread, unread) != unread {
             window.set_window_title(&match unread {
-                0 => "Hearth".into(),
-                n => format!("({n}) Hearth"),
+                0 => "Clos".into(),
+                n => format!("({n}) Clos"),
             });
         }
         if changed {
@@ -681,7 +681,7 @@ impl Relays {
 
     fn full(window: &mut Window, cx: &mut Context<Self>) {
         let full = t!(
-            "Hearth stays on %{max} relays at most. Remove one first.",
+            "Clos stays on %{max} relays at most. Remove one first.",
             max = MAX_RELAYS
         );
         window.push_notification(Notification::warning(full), cx);
@@ -1034,7 +1034,7 @@ impl Relays {
         let Some(app) = space.app(cx) else {
             return vec![match space.seen.state {
                 State::Failed => t!("This profile does not open.").into(),
-                State::Locked => t!("Hearth is locked").into(),
+                State::Locked => t!("Clos is locked").into(),
                 _ => t!("Opening profile…").into(),
             }];
         };

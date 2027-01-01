@@ -1,6 +1,6 @@
 ---
 title: Bots written for Discord
-description: Run a discord.py or discord.js bot on Hearth without changing its code, and what does not work.
+description: Run a discord.py or discord.js bot on Clos without changing its code, and what does not work.
 ---
 
 Put `hearth-bot discord` before the program of the bot in `bot.toml`:
@@ -18,8 +18,8 @@ and to a group. Its code stays as it is.
 `hearth-bot` answers the bot in the place of Discord, on the same machine. Nothing
 goes to Discord: no account there is needed, and the token is not used.
 
-This is a best effort. For a new bot, use [the kits of Hearth](../create/): they have
-all that Hearth can do, and less to install.
+This is a best effort. For a new bot, use [the kits of Clos](../create/): they have
+all that Clos can do, and less to install.
 
 ## Libraries
 
@@ -34,7 +34,7 @@ If a program of its own declares the commands, run it before the bot:
 
 ## What works
 
-| On Discord | On Hearth |
+| On Discord | On Clos |
 |---|---|
 | Servers, text channels, direct messages | Groups, channels, conversations |
 | Slash commands, their options and choices | The same. `/role give` becomes `/role-give`. |

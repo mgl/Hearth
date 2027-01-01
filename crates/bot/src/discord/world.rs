@@ -32,7 +32,7 @@ pub type Event = (&'static str, Value);
 /// A message, as Discord has it.
 pub struct Kept {
     pub json: Value,
-    /// As Hearth has them.
+    /// As Clos has them.
     reactions: Value,
 }
 
@@ -438,7 +438,7 @@ impl World {
         made
     }
 
-    /// What the bot wrote: `address` is where Hearth has it, if it is there.
+    /// What the bot wrote: `address` is where Clos has it, if it is there.
     pub fn wrote(
         &mut self,
         address: Option<&str>,

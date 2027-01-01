@@ -293,7 +293,7 @@ async function phone(url, peer, out) {
 
   // Files: send one with the attach button, through the browser's picker.
   // The peer downloads it and logs its size and FNV-1a checksum.
-  const file = Buffer.from('Hearth file test\n'.repeat(6000)); // 2 chunks
+  const file = Buffer.from('Clos file test\n'.repeat(6000)); // 2 chunks
   const checksum = data => {
     let fnv = 0xcbf29ce484222325n;
     for (const b of data) fnv = ((fnv ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;

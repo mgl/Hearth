@@ -1,4 +1,4 @@
-//! Hearth over one TLS/TCP stream, for networks that block UDP.
+//! Clos over one TLS/TCP stream, for networks that block UDP.
 //!
 //! The control stream and the media datagrams share the stream as
 //! [`records`](crate::record). Datagrams wait in a bounded queue and

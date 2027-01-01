@@ -72,7 +72,7 @@ Admins and moderators can:
 Moderators can do nothing against admins or each other, and admins nothing
 against those named before them.
 
-A ban holds for one ID, and anyone can make another: Hearth has no accounts. If
+A ban holds for one ID, and anyone can make another: Clos has no accounts. If
 someone comes back that way, replace the invite link and give the new one only to
 people you know. A group remembers its last 500 bans.
 

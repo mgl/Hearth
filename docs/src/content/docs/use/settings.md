@@ -16,19 +16,19 @@ description: Every part of the settings, and every keyboard shortcut.
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser; the size of texts, a 12-hour clock, fewer animations |
 | **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, whether your links show what they lead to, the folder of saved files, how many messages each conversation keeps |
 | **Voice and video** | microphone, speakers, their volumes, a trial of the microphone, camera, voice processing, push to talk, the quality of your videos |
-| **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume, whether Hearth goes on without its window and starts when you log in; in a browser, whether to be told of messages when Hearth is closed |
+| **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume, whether Clos goes on without its window and starts when you log in; in a browser, whether to be told of messages when Clos is closed |
 | **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |
 | **Keyboard shortcuts** | the list below, also with <kbd>Ctrl</kbd>+<kbd>/</kbd> |
 | **About** | the version, whether there is a newer one, where to report a problem, and the [log](../../start/install/#when-something-goes-wrong) |
 
 What you change applies at once, to the call in progress too. With
 [several relays](../relays/), the first two parts, who sees when you are
-online and being told when Hearth is closed are for the one on screen, and the rest is for all of them.
+online and being told when Clos is closed are for the one on screen, and the rest is for all of them.
 
 **Microphone** and **Speakers** are the devices for calls, or the system's
-default. Hearth switches back on its own when a device you chose is unplugged
+default. Clos switches back on its own when a device you chose is unplugged
 and plugged in again. Each has a volume, from nothing to twice as loud: that of
-the microphone is how loud the others hear you, and that of Hearth is for all
+the microphone is how loud the others hear you, and that of Clos is for all
 that it plays. **Try the microphone** listens to you for five seconds, shows how
 loud you are, then plays what the others would hear. Nothing of it is kept or
 sent.
@@ -58,12 +58,12 @@ Two more switches, in the desktop app, are about video:
 - **Share the sound of your screen** lets the others hear what your other
   programs play while you share a screen.
 
-In a narrow window, Hearth shows either the list of conversations or the open
+In a narrow window, Clos shows either the list of conversations or the open
 one; the arrow at the top left goes back to the list.
 
-## Lock Hearth
+## Lock Clos
 
-With a passphrase, Hearth can lock while it runs: **Settings ›
+With a passphrase, Clos can lock while it runs: **Settings ›
 Security**, **Lock when I am away**, after 1, 5 or 15 minutes, or an hour,
 without the mouse or the keyboard in its window. Off by default.
 <kbd>Ctrl</kbd>+<kbd>L</kbd> locks it at once.
@@ -99,7 +99,7 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | conversation details: safety number, members |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | settings |
 | <kbd>Ctrl</kbd>+<kbd>/</kbd> | this list, in the app |
-| <kbd>Ctrl</kbd>+<kbd>L</kbd> | lock Hearth, if it has a passphrase |
+| <kbd>Ctrl</kbd>+<kbd>L</kbd> | lock Clos, if it has a passphrase |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | quit |
 
 ## Without the mouse

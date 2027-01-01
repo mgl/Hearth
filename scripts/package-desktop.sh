@@ -77,9 +77,9 @@ case $platform in
 <plist version="1.0">
 <dict>
 <key>CFBundleName</key>
-<string>Hearth</string>
+<string>Clos</string>
 <key>CFBundleDisplayName</key>
-<string>Hearth</string>
+<string>Clos</string>
 <key>CFBundleIdentifier</key>
 <string>app.hearth.desktop</string>
 <key>CFBundleExecutable</key>
@@ -112,7 +112,7 @@ PLIST
     ln -s /Applications "$image/Applications"
     # the system's indexer sometimes holds the volume
     for try in 1 2 3; do
-      hdiutil create -quiet -ov -volname Hearth -srcfolder "$image" -format ULFO "$out/$app.dmg" && break
+      hdiutil create -quiet -ov -volname Clos -srcfolder "$image" -format ULFO "$out/$app.dmg" && break
       [[ $try != 3 ]] || exit 1
       sleep 5
     done

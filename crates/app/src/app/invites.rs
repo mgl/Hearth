@@ -72,7 +72,7 @@ impl HearthApp {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t!("Welcome to Hearth")))
+                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t!("Welcome to Clos")))
                             .child(div().text_sm().text_color(p.muted_fg).child(
                                 t!("No account, no email: your identity is a key generated on this device. \
                                  Messages, channels and calls are end-to-end encrypted."),

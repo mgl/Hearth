@@ -122,7 +122,7 @@ pub fn keep(data: &Path) {
         Err(e) => return tracing::warn!("no log file: {e}"),
     }
     tracing::info!(
-        "Hearth {} on {} {}",
+        "Clos {} on {} {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH

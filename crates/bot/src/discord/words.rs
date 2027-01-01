@@ -6,7 +6,7 @@ use std::fmt::Write;
 
 /// The names behind the numbers.
 pub trait Names {
-    /// `<@1>`, `<@&1>`, `<#1>`: what Hearth writes for it.
+    /// `<@1>`, `<@&1>`, `<#1>`: what Clos writes for it.
     fn named(&self, sign: &str, n: u64) -> Option<String>;
     /// What a menu of people, roles or channels has to choose from.
     fn choices(&self, kind: u64) -> Vec<Value>;
@@ -171,7 +171,7 @@ fn bare(names: &dyn Names, s: &str) -> String {
     plain(names, s).replace("**", "").replace('\n', " ")
 }
 
-/// Text with the signs of Hearth.
+/// Text with the signs of Clos.
 pub fn plain(names: &dyn Names, s: &str) -> String {
     let mut out = String::new();
     let mut code = false;

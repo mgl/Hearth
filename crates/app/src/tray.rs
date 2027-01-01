@@ -35,19 +35,19 @@ struct Said {
 
 impl Said {
     fn new(shown: Shown) -> Self {
-        let mut tip = "Hearth".to_string();
+        let mut tip = "Clos".to_string();
         if shown.unread > 0 {
             let n = u64::from(shown.unread);
             tip += " · ";
             tip += &counted("1 unread message", "%{count} unread messages", n);
         }
-        let mut menu = vec![(t!("Open Hearth").to_string(), Asked::Open(None))];
+        let mut menu = vec![(t!("Open Clos").to_string(), Asked::Open(None))];
         if let Some(muted) = shown.muted {
             let mute = if muted { t!("Unmute") } else { t!("Mute") };
             menu.push((mute.into(), Asked::Mute(!muted)));
             menu.push((t!("Hang up").into(), Asked::HangUp));
         }
-        menu.push((t!("Quit Hearth").into(), Asked::Quit));
+        menu.push((t!("Quit Clos").into(), Asked::Quit));
         Self {
             tip,
             news: shown.unread > 0,
@@ -204,7 +204,7 @@ mod imp {
         }
 
         fn title(&self) -> String {
-            "Hearth".into()
+            "Clos".into()
         }
 
         fn category(&self) -> Category {

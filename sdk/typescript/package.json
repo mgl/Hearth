@@ -1,7 +1,7 @@
 {
   "name": "hearth-bot",
   "version": "0.1.0",
-  "description": "Write bots for Hearth.",
+  "description": "Write bots for Clos.",
   "license": "Apache-2.0",
   "keywords": ["bot", "chat", "hearth", "end-to-end-encryption"],
   "homepage": "https://mgl.github.io/Hearth/bots/create/",

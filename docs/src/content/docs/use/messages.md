@@ -39,7 +39,7 @@ several. The hand at the bottom sets the skin tone. <kbd>Esc</kbd> or a click
 beside closes it.
 
 Messages to someone who is offline wait on the relay, encrypted, until they
-connect. If you are offline yourself, Hearth says so at the top of the
+connect. If you are offline yourself, Clos says so at the top of the
 conversation and sends your messages when you reconnect; a message that
 could not be sent is marked **Not sent**.
 
@@ -47,8 +47,8 @@ could not be sent is marked **Not sent**.
 
 The relay keeps what waits for you for 30 days, unless its owner chose
 otherwise: **Settings**, **Connection** says how long. If you come back later
-than that, Hearth tells you between which dates messages are missing. When too
-many messages already wait for someone, yours is refused and Hearth says so.
+than that, Clos tells you between which dates messages are missing. When too
+many messages already wait for someone, yours is refused and Clos says so.
 
 On your device, each conversation keeps its last 5,000 messages, or from 1,000
 to 50,000 in **Settings**, **Messages**. When older ones were deleted, a line at
@@ -69,7 +69,7 @@ they go from everyone's conversation, but those who have read them may have
 kept a copy. Someone else's message is deleted for you only.
 
 What you have not sent yet stays in the field of its conversation or channel,
-even after you close Hearth, on that device only.
+even after you close Clos, on that device only.
 
 ## Forward a message
 
@@ -88,7 +88,7 @@ is shown so, if it starts with `https://` and leads to the internet, not to your
 own network, and a link in a hidden passage never is. The browser version shows
 these cards but cannot make them.
 
-Before it opens a link that may lead elsewhere than it seems to, Hearth shows the
+Before it opens a link that may lead elsewhere than it seems to, Clos shows the
 site it really leads to, and asks. It does so when:
 
 - the link starts with the name of another site, as `https://bank.com@evil.io` and
@@ -96,7 +96,7 @@ site it really leads to, and asks. It does so when:
 - letters of the site pass for others, such as a Cyrillic `а` in place of an `a`;
 - the site is a number of the internet, without a name.
 
-The rest opens at once: Hearth keeps no list of dangerous sites, and asks nobody
+The rest opens at once: Clos keeps no list of dangerous sites, and asks nobody
 about the links you open. The links of a stranger open only once you accept their
 request.
 
@@ -195,14 +195,14 @@ field to say something with it.
 
 ### Photos
 
-A photo often hides where and when it was taken, and with which camera. Hearth
+A photo often hides where and when it was taken, and with which camera. Clos
 removes this before it sends a JPEG, PNG or WebP photo, and makes photos above
 1 MB smaller: 2,560 pixels on the longest side. A GIF loses its comments and the
 notes of the app that made it, and keeps its pixels. A window tells you so
 before the photo leaves. Tick **Send the original** there to send it exactly as it is,
 hidden information included.
 
-Hearth cannot do this for HEIC, AVIF, JPEG XL, TIFF and raw photos, for photos
+Clos cannot do this for HEIC, AVIF, JPEG XL, TIFF and raw photos, for photos
 above 100 MiB, nor for videos, which may hide a place too: it sends them as they
 are, and the window says so first. Other files are never changed.
 
@@ -217,7 +217,7 @@ picture: the desktop app asks where, or puts it in the folder you chose in
 **Settings**, **Messages**; the browser puts it in your downloads. The cross on
 a file stops its transfer.
 
-Hearth warns you before it saves a file from someone else that can run a program:
+Clos warns you before it saves a file from someone else that can run a program:
 a program or a script, but also a shortcut, the image of a disk or an Office document
 with macros. It says so too when the name passes for that of a
 document, as `bill.pdf.exe` does. On Windows, each file saved is marked as coming
@@ -229,8 +229,8 @@ saved: turn on **Scan files before saving them** in **Settings**, **Messages**. 
 is off by default. The file says that the scan is in progress, then what it found.
 A file with a virus is not saved, unless you choose **Save anyway** after the
 warning. Above 128 MiB an antivirus may not read the whole file: if it finds
-nothing, Hearth says that the scan is uncertain. Files above 256 MiB are saved
-without a scan, and Hearth says so. Hearth
+nothing, Clos says that the scan is uncertain. Files above 256 MiB are saved
+without a scan, and Clos says so. Clos
 sends the file to nobody; what your antivirus sends depends on its own settings.
 
 Everywhere, the warning before a program has a button, **Check on VirusTotal**: it
@@ -238,7 +238,7 @@ opens the page of this file on that site, which then knows your address and the
 fingerprint of the file, but does not get the file. Nothing is sent before you click.
 
 Transfers go on by themselves after a disconnection. In the desktop app, they
-also go on after you close Hearth and start it again, as long as you leave the
+also go on after you close Clos and start it again, as long as you leave the
 file you send where it is and as it is.
 
 In the browser, files are at most 100 MiB, sent or received. The desktop app
@@ -246,7 +246,7 @@ has no such limit.
 
 ## Videos and sounds
 
-Click the arrow on a video or a sound: Hearth downloads it, then plays it in the
+Click the arrow on a video or a sound: Clos downloads it, then plays it in the
 conversation. Nothing is downloaded before that click. The bar goes to another
 moment, and the frame at its right makes a video fill the window. One plays at a
 time, and it stops when you go to another conversation.

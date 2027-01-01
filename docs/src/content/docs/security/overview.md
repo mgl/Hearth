@@ -1,6 +1,6 @@
 ---
 title: Security model
-description: What Hearth protects, from whom, and where to read more.
+description: What Clos protects, from whom, and where to read more.
 ---
 
 The relay is not trusted. A malicious one can refuse service: it cannot read
@@ -20,7 +20,7 @@ The protocols are [proved in ProVerif, and part of the code in Lean](../proofs/)
 
 :::caution[Not audited]
 The cryptography has not been independently audited. Read the
-[known limits](../limits/) before you rely on Hearth.
+[known limits](../limits/) before you rely on Clos.
 :::
 
 ## What the relay sees

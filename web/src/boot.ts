@@ -30,7 +30,7 @@ const boot = document.getElementById('boot')!;
 if (window.top !== window) {
   // a page around this one could have its buttons clicked unseen; a host
   // that sends headers says so with `frame-ancestors`
-  boot.textContent = 'Hearth does not run inside another page.';
+  boot.textContent = 'Clos does not run inside another page.';
 } else if (missing()) {
   tell(boot);
 } else {

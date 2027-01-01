@@ -1,9 +1,9 @@
 ---
 title: Browser client
-description: How Hearth runs in Chromium, and how it differs from the desktop app.
+description: How Clos runs in Chromium, and how it differs from the desktop app.
 ---
 
-Hearth runs in recent Chromium browsers (Chrome, Edge, Brave), in Firefox
+Clos runs in recent Chromium browsers (Chrome, Edge, Brave), in Firefox
 and in Safari 26.4, from the same Rust
 code as the desktop app, compiled to WebAssembly. GPUI draws through WebGPU, or
 WebGL2 without it.
@@ -91,6 +91,6 @@ See [Video](../video/) for the rest.
   convert the pictures of a video: they go through a canvas, which costs more.
 - The tests in the CI run Chromium, a short one runs Firefox, and none Safari.
 - Without a passphrase, anyone with access to the browser profile can open the
-  Hearth profile it stores.
+  Clos profile it stores.
 - When UDP is blocked, the browser needs a relay with a CA certificate.
 - One tab per profile: a second one is refused.

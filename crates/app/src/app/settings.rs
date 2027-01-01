@@ -14,7 +14,7 @@ use gpui_component::{
 /// The browser decides for itself what the graphics card does, and does not
 /// share the sound of a screen.
 const DESKTOP: bool = cfg!(not(target_arch = "wasm32"));
-/// Where Hearth uses the graphics card for video.
+/// Where Clos uses the graphics card for video.
 const VIDEO_CARD: bool = cfg!(any(windows, target_os = "macos"));
 
 /// Lines longer than that are hard to read.
@@ -1021,7 +1021,7 @@ impl HearthApp {
                 [
                     list(t!("Speakers"), &s.speakers),
                     loud(
-                        t!("Volume of Hearth"),
+                        t!("Volume of Clos"),
                         t!("Of all that it plays. Click someone in a call for theirs alone."),
                         self.loudness.speakers,
                         speakers,
@@ -1131,7 +1131,7 @@ impl HearthApp {
             d.child(small(
                 t!(
                     "This desktop shows no such icon. On GNOME, the extension “AppIndicator and \
-                     KStatusNotifierItem Support” adds it. Without it, open Hearth again to see its \
+                     KStatusNotifierItem Support” adds it. Without it, open Clos again to see its \
                      window."
                 ),
                 p,
@@ -1143,7 +1143,7 @@ impl HearthApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn login_option(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let text = (
-            t!("Start Hearth when I log in"),
+            t!("Start Clos when I log in"),
             match self.background {
                 Some(false) => t!("Its window opens."),
                 _ => t!(

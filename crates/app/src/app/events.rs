@@ -92,7 +92,7 @@ impl HearthApp {
                 tracing::debug!("ui: passphrase {}", if on { "set" } else { "removed" });
                 window.push_notification(
                     Notification::success(if on {
-                        t!("Passphrase set: Hearth asks for it at each start.")
+                        t!("Passphrase set: Clos asks for it at each start.")
                     } else {
                         t!("Passphrase removed.")
                     }),

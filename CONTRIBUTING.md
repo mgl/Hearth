@@ -120,7 +120,7 @@ Also run what matches your change:
 
 [CHANGELOG.md](CHANGELOG.md) follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). It is written
-for the people who use Hearth or run a relay, not copied from the commits.
+for the people who use Clos or run a relay, not copied from the commits.
 
 - Add your entry under **Unreleased**, in one of `Added`, `Changed`,
   `Deprecated`, `Removed`, `Fixed` or `Security`. A kind without entries is
@@ -128,14 +128,14 @@ for the people who use Hearth or run a relay, not copied from the commits.
 - Start the entry of a breaking change with `- **Breaking:**`, and say what to
   do about it. Everything under `Removed` counts as breaking.
 - Until the first release, there is nothing to change or to break: Unreleased
-  only describes what Hearth has, under `Added`.
+  only describes what Clos has, under `Added`.
 - A `feat`, `fix` or `perf` pull request, or one marked `!`, must change
   Unreleased. If nobody would notice it, write why on a line of the
   description instead: `Changelog: none, only the tests change`.
 
 ## Versions
 
-Hearth follows [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html). The app,
+Clos follows [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html). The app,
 the relay, the images and the Helm chart share one version. It covers what
 people and other programs rely on:
 

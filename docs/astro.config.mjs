@@ -18,7 +18,7 @@ export default defineConfig({
 	markdown: { processor: satteri({ hastPlugins: [tableLabels] }) },
 	integrations: [
 		starlight({
-			title: 'Hearth',
+			title: 'Clos',
 			description: "Your group’s place. Nobody else’s. End-to-end encrypted, no account, no identity check.",
 			logo: { dark: './src/assets/hearth.svg', light: './src/assets/hearth-light.svg' },
 			favicon: '/favicon.svg',
@@ -47,7 +47,7 @@ export default defineConfig({
 					],
 				},
 				{
-					label: 'Use Hearth',
+					label: 'Use Clos',
 					items: [
 						'use/contacts',
 						'use/messages',

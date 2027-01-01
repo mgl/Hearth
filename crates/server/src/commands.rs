@@ -239,7 +239,7 @@ fn shown(s: &Status, now: u64) -> String {
         name => format!("{name}, "),
     };
     let up = span(Duration::from_secs(s.uptime));
-    let mut out = format!("{name}Hearth relay {}, up for {up}\n\n", s.version);
+    let mut out = format!("{name}Clos relay {}, up for {up}\n\n", s.version);
     for (what, is) in rows {
         let _ = writeln!(out, "  {what:<12} {is}");
     }
@@ -342,7 +342,7 @@ mod tests {
         let text = shown(&s, 0);
         assert_eq!(
             text,
-            "Hearth relay 1.2.3, up for 2 hours\n\n\
+            "Clos relay 1.2.3, up for 2 hours\n\n\
              \x20 connections  3 of 50\n\
              \x20 calls        1, with 2 people\n\
              \x20 messages     1.0 MiB of 1.0 GiB, 7 waiting\n\
@@ -358,7 +358,7 @@ mod tests {
         s.problems = vec!["the disk is nearly full".into()];
         let text = shown(&s, 0);
         for line in [
-            "Chess, Hearth relay 1.2.3, up",
+            "Chess, Clos relay 1.2.3, up",
             "  disk         2.0 GiB left of 3.0 GiB\n",
             "  processor    12 %\n",
             "  memory       1.0 MiB\n",

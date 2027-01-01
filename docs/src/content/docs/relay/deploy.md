@@ -1,6 +1,6 @@
 ---
 title: Deploy a relay
-description: Run a Hearth relay for people on other networks.
+description: Run a Clos relay for people on other networks.
 ---
 
 The relay carries messages and calls, keeps messages for people who are offline,
@@ -86,7 +86,7 @@ cannot pass itself off as the relay: the app checks the relay's certificate
 hash and refuses the connection.
 
 Port 443 is also the most discreet. To the network, the app then connects to
-`relay.example.org` as a browser does to a web site: nothing in clear names Hearth.
+`relay.example.org` as a browser does to a web site: nothing in clear names Clos.
 This does not hide the relay from [someone who looks for
 it](../../security/limits/#what-the-network-can-learn).
 

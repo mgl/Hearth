@@ -1,4 +1,4 @@
-name: Set up the Hearth build
+name: Set up the Clos build
 description: >-
   System packages (Linux), the pinned Rust toolchain, build caches, and with
   `node` the browser build's tools (wasm-bindgen, Node, pnpm, Playwright Chromium).

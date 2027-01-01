@@ -1,4 +1,4 @@
-//! What this version of Hearth is, whether there is a newer one, and where to
+//! What this version of Clos is, whether there is a newer one, and where to
 //! learn more or ask for help.
 
 use super::settings::{card, row};
@@ -45,9 +45,9 @@ impl HearthApp {
             return vec![row(title, help, see, p)];
         }
         let text = (
-            t!("Keep Hearth up to date"),
+            t!("Keep Clos up to date"),
             t!(
-                "Downloads new versions, and installs them when Hearth starts. Asks GitHub \
+                "Downloads new versions, and installs them when Clos starts. Asks GitHub \
                  once a day, which shows it your IP address, or that of your proxy."
             ),
         );
@@ -83,13 +83,13 @@ impl HearthApp {
             .small()
             .on_click(move |_, _, cx| cx.reveal_path(&file));
         let help = t!(
-            "What Hearth did and what went wrong, to show to someone who helps you. It can name \
+            "What Clos did and what went wrong, to show to someone who helps you. It can name \
              your relay and your devices, never a message, a contact or a key. It stays on this \
              computer."
         );
         let text = (
             t!("Detailed log"),
-            t!("Turn it on, then do again what fails. Until you quit Hearth."),
+            t!("Turn it on, then do again what fails. Until you quit Clos."),
         );
         let set = |_: &mut Self, on| logs::set_detailed(on);
         let detailed = self.option("detailed-log", text, logs::detailed(), set, p, cx);
@@ -110,7 +110,7 @@ fn name_and_version(p: Pal) -> Div {
                     .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.fg)
-                    .child("Hearth"),
+                    .child("Clos"),
             )
             .child(small(t!("Version %{version}", version = VERSION), p))
             .child(small(t!("Messages and calls encrypted end to end."), p)),
@@ -150,15 +150,10 @@ fn update_state(p: Pal) -> Div {
             check(t!("Check now")).loading(true),
             p,
         ),
-        Look::Done(_) => row(
-            t!("Hearth is up to date"),
-            checked,
-            check(t!("Check now")),
-            p,
-        ),
+        Look::Done(_) => row(t!("Clos is up to date"), checked, check(t!("Check now")), p),
         Look::Failed => row(
             t!("Could not look for a new version"),
-            t!("Hearth tries again by itself. Is this computer online?"),
+            t!("Clos tries again by itself. Is this computer online?"),
             check(t!("Try again")),
             p,
         ),
@@ -173,7 +168,7 @@ fn help() -> [Page; 3] {
         (
             I::Info,
             t!("User guide"),
-            t!("How to use Hearth, and what it protects you from."),
+            t!("How to use Clos, and what it protects you from."),
             SITE.into(),
         ),
         (
@@ -260,7 +255,7 @@ fn system(cx: &App) -> String {
 
 /// In English, whatever the language: others read it.
 fn details(window: &Window, cx: &App) -> String {
-    let mut text = format!("Hearth {VERSION}\nSystem: {}", system(cx));
+    let mut text = format!("Clos {VERSION}\nSystem: {}", system(cx));
     if let Some(gpu) = window.gpu_specs() {
         let (device, driver) = (gpu.device_name, gpu.driver_name);
         text += &format!("\nGraphics: {device} ({driver} {})", gpu.driver_info);

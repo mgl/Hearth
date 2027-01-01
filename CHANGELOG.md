@@ -8,13 +8,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-The first release. Hearth has:
+The first release. Clos has:
 
 - **Conversations** between two people, and groups with text channels, several
   administrators, invite links and pictures.
 - **Invite links** that open in any messenger, also as a QR code: they lead to a
   page that opens the app or the browser version, with the invitation filled in.
-  On first launch it leaves only a name to type. Without one, Hearth takes the
+  On first launch it leaves only a name to type. Without one, Clos takes the
   address of a relay, or shows how to set one up in five minutes.
 - **Roles and moderation** in groups: roles with a color, channels that only some
   read or write in, moderators who delete messages, remove and ban members. Who
@@ -69,7 +69,7 @@ The first release. Hearth has:
   another. Everyone who can hear a call is shown in it. Someone who enters an
   empty voice room is told to the others, without a sound.
 - **Discreet connections**: to the network, the app talks to its relay as a
-  browser does to a web site. Nothing in clear names Hearth.
+  browser does to a web site. Nothing in clear names Clos.
 - **Bots and webhooks**: a bot is a member that a program of yours runs, in any
   language, on your own machine. The app gives it only its commands, its mentions
   and the answers to it, unless an administrator lets it read everything, which
@@ -82,7 +82,7 @@ The first release. Hearth has:
   Discord.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
-  you choose, and Hearth reminds you when you have none or an old one. Each
+  you choose, and Clos reminds you when you have none or an old one. Each
   version opens the profiles and backups of those before it.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender
   keys and sealed envelopes. Encryption and signatures also hold against quantum
@@ -96,9 +96,9 @@ The first release. Hearth has:
   app says when its relay is slow, full or stopped for maintenance. Files leave
   room on the disk for messages.
 - **Protection against abuse**: limits for each network on the relay, which
-  also holds modified apps to what Hearth's apps do, a mailbox that strangers
+  also holds modified apps to what Clos's apps do, a mailbox that strangers
   cannot fill, and an app that neither a flood nor a message made to crash it
-  stops. Whoever sends or misses a message that a limit stopped is told. Hearth
+  stops. Whoever sends or misses a message that a limit stopped is told. Clos
   warns before it opens a link that passes for another site, or saves a file that
   can run a program.
 - **Antivirus check of files**, off by default: on Windows, the antivirus of the
@@ -108,13 +108,13 @@ The first release. Hearth has:
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
   names a whole group, and each member decides whether it counts. Browsers and
-  the Android app notify when Hearth is closed too, if you turn it on: the relay
+  the Android app notify when Clos is closed too, if you turn it on: the relay
   wakes them through their push service, which learns nothing of the messages.
-- **Its window closed**, Hearth goes on: calls are not cut, messages and calls
+- **Its window closed**, Clos goes on: calls are not cut, messages and calls
   still notify, and an icon near the clock, or in the menu bar of macOS, brings
   the window back as it was. On Windows, a small window shows who calls for as
-  long as it rings. Hearth then uses less memory and next to no processor time.
-  A setting makes closing quit instead, and another starts Hearth that way when
+  long as it rings. Clos then uses less memory and next to no processor time.
+  A setting makes closing quit instead, and another starts Clos that way when
   you log in.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,

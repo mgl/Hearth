@@ -81,7 +81,7 @@ self.addEventListener('push', (e) => {
     if (mayBeSilent && pages.some((page) => page.visibilityState === 'visible')) return;
     const says = new URL(self.location.href).searchParams.get('says') ?? '';
     const options = { body: says, tag: 'wake', renotify: true, icon: 'icon-192.png' };
-    await worker.registration.showNotification('Hearth', options);
+    await worker.registration.showNotification('Clos', options);
   };
   (e as Push).waitUntil(show());
 });

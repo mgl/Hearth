@@ -1,4 +1,4 @@
-//! The formats of profiles and backups. Each one that Hearth ever wrote from
+//! The formats of profiles and backups. Each one that Clos ever wrote from
 //! version 17 on opens for good, and the next save writes that of today.
 //! Those before are refused as those of another version.
 //!

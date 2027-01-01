@@ -1,4 +1,4 @@
-//! Hearth client core: everything except the UI.
+//! Clos client core: everything except the UI.
 
 // The browser build is single-threaded: shared state holds JS handles, which
 // are neither Send nor Sync, behind the same `Arc`s as on the desktop.

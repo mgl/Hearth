@@ -113,11 +113,11 @@ impl Render for ProxyForm {
         let help = match self.mode {
             ProxyMode::System => {
                 t!(
-                    "Hearth connects directly when it can, or else through the proxy set on this \
+                    "Clos connects directly when it can, or else through the proxy set on this \
                      computer."
                 )
             }
-            ProxyMode::Off => t!("Hearth connects directly, even if this computer has a proxy."),
+            ProxyMode::Off => t!("Clos connects directly, even if this computer has a proxy."),
             ProxyMode::Manual => {
                 t!(
                     "Everything goes through this proxy. Calls may lag more than with a direct \

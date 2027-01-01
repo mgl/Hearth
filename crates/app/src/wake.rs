@@ -1,4 +1,4 @@
-//! Waking this browser when Hearth is closed: the address that its push
+//! Waking this browser when Clos is closed: the address that its push
 //! service gives, for the key of one relay (Web Push). web/src/sw.ts then
 //! shows that there is something new.
 //!

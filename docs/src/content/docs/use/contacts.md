@@ -5,7 +5,7 @@ description: Your identity, invite links, contacts, requests, blocking and safet
 
 ## Your profile
 
-The first time Hearth starts, it creates your identity on this device and
+The first time Clos starts, it creates your identity on this device and
 asks for your name and a relay. You can change your name and add a picture in
 the settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>). Both are only sent, encrypted, to
 your contacts and to the members of your groups.
@@ -13,7 +13,7 @@ your contacts and to the members of your groups.
 The **relay** is the server that carries your encrypted messages and calls:
 `host:port`, for example `relay.example.org:7443`. You and your contacts must
 use the same one. If a friend sent you an invite link, open it, or paste it:
-Hearth takes their relay and adds them as a contact. Otherwise
+Clos takes their relay and adds them as a contact. Otherwise
 [set one up in five minutes](../../start/relay/). Change it in the settings; the browser version
 uses the relay of the page it was opened from.
 
@@ -32,24 +32,24 @@ key in your profile folder. If you lose it, only a
 | Browser | the site's storage (IndexedDB) |
 
 **Passphrase**: without one, anyone who can read the folder can open your
-profile. Set it in **Settings › Security**: Hearth then asks for it
-at each start, and can [lock](../settings/#lock-hearth) while it runs. Nobody can
+profile. Set it in **Settings › Security**: Clos then asks for it
+at each start, and can [lock](../settings/#lock-clos) while it runs. Nobody can
 recover a forgotten passphrase. On the desktop, `HEARTH_PASSPHRASE` gives it
-without the prompt; Hearth takes it out of its environment at start, so that
+without the prompt; Clos takes it out of its environment at start, so that
 the programs it opens, a browser for a link, do not get it.
 
 ## Invite a friend
 
 Click **Invite a friend**, next to your name at the bottom left, and send
 the link to your friend any way you like, or show them the QR code. The link
-leads to a page that opens Hearth. If your friend does not have it, the page says
+leads to a page that opens Clos. If your friend does not have it, the page says
 how to install it, and also opens the browser version. The invitation is then
 filled in:
 
-- on first launch, Hearth only asks for their name: they join your relay and have
+- on first launch, Clos only asks for their name: they join your relay and have
   you as a contact in one step;
 - later, it shows whom the link is about, and adds you once they agree. If they
-  use another relay, Hearth offers to [add yours](../relays/) beside it.
+  use another relay, Clos offers to [add yours](../relays/) beside it.
 
 A link can also be pasted, in the first window or in **Add contact**
 (<kbd>Ctrl</kbd>+<kbd>N</kbd>), which takes a bare ID and
@@ -71,7 +71,7 @@ launch hands its link to the open app and exits.
 ## Contacts
 
 **Add a contact**: <kbd>Ctrl</kbd>+<kbd>N</kbd>, paste their link or their ID, and
-give them a name. That name is yours alone. Without one, Hearth shows the name they
+give them a name. That name is yours alone. Without one, Clos shows the name they
 gave themselves, with a **(?)**, once they write: rename them to say that you know
 who it is.
 

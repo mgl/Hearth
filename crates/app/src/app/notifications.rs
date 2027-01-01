@@ -115,7 +115,7 @@ impl HearthApp {
                 t!("Notifications"),
                 match cfg!(target_arch = "wasm32") {
                     true => t!(
-                        "Only while Hearth is open in a tab: once it is closed, neither messages nor \
+                        "Only while Clos is open in a tab: once it is closed, neither messages nor \
                          calls reach you here. The app for computers goes on without its window."
                     ),
                     false => t!("Off, nothing shows outside the window. Calls still ring."),

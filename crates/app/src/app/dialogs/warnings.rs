@@ -113,7 +113,7 @@ impl HearthApp {
                     )
                     .child(note(
                         t!(
-                            "Hearth did not save this file. Tell %{name}: they may not know.",
+                            "Clos did not save this file. Tell %{name}: they may not know.",
                             name = self.name_of(&m.from)
                         ),
                         p,

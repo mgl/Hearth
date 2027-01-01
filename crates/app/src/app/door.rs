@@ -137,7 +137,7 @@ impl HearthApp {
                 I::Clock,
                 t!("Your request is sent"),
                 t!(
-                    "Whoever runs “%{relay}” has to answer it. You can close Hearth: you are let \
+                    "Whoever runs “%{relay}” has to answer it. You can close Clos: you are let \
                      in as soon as they accept.",
                     relay = relay
                 ),
@@ -155,7 +155,7 @@ impl HearthApp {
                 I::Clock,
                 t!("“%{relay}” takes no requests now", relay = relay),
                 t!(
-                    "It is a private relay, and too many people wait for an answer. Hearth tries \
+                    "It is a private relay, and too many people wait for an answer. Clos tries \
                      again by itself."
                 ),
             ),

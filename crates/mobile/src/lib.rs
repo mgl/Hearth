@@ -42,7 +42,7 @@ pub enum OpenError {
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum JoinError {
-    #[error("this is not the code of a Hearth device")]
+    #[error("this is not the code of a Clos device")]
     NotACode,
 }
 

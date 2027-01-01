@@ -1,6 +1,6 @@
 # Instructions for AI assistants
 
-This folder is a bot for Hearth, an end-to-end encrypted messenger with groups,
+This folder is a bot for Clos, an end-to-end encrypted messenger with groups,
 channels and roles. It is written in {language}.
 
 - `{program}` is the bot, and `{tests}` its tests: these are yours to change. They

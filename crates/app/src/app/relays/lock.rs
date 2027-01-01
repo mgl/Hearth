@@ -129,7 +129,7 @@ impl Relays {
     /// The user asks for it.
     pub(super) fn lock_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.in_call(cx).is_some() {
-            let text = t!("Hearth does not lock during a call.");
+            let text = t!("Clos does not lock during a call.");
             window.push_notification(Notification::info(text), cx);
         } else {
             self.lock(window, cx);

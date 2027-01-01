@@ -1,4 +1,4 @@
-//! Whether a client does what Hearth's apps do (`connections.check_clients`).
+//! Whether a client does what Clos's apps do (`connections.check_clients`).
 //!
 //! Nothing proves which program is at the other end of a connection: the code
 //! is public, and whatever an app would answer, a modified one can answer too.
@@ -60,7 +60,7 @@ impl Faults {
     pub fn check(&self) -> Result<()> {
         if self.too_many {
             METRICS.misbehaved.add(1, &[]);
-            bail!("asked too often for what no Hearth app asks for");
+            bail!("asked too often for what no Clos app asks for");
         }
         Ok(())
     }

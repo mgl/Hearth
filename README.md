@@ -2,7 +2,7 @@
 
 <img src="crates/app/icons/hearth.svg" width="96" alt="">
 
-# Hearth
+# Clos
 
 **Your group’s place. Nobody else’s.**
 
@@ -17,7 +17,7 @@ No account, no ID to show, and the server can be yours.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/src/assets/screenshot-light.png">
-  <img src="docs/src/assets/screenshot-dark.png" alt="Hearth: a group with its channels, friends in the voice room, and a conversation">
+  <img src="docs/src/assets/screenshot-dark.png" alt="Clos: a group with its channels, friends in the voice room, and a conversation">
 </picture>
 
 </div>
@@ -32,7 +32,7 @@ This starts a relay, a few simulated friends and the app, on Linux or macOS. You
 need [Rust and a few libraries](https://mgl.github.io/Hearth/contribute/build/#requirements),
 and about 20 minutes for the first build. There is no release to download yet.
 
-## Why Hearth
+## Why Clos
 
 - **Private.** Messages, files and calls are encrypted on your device, against
   quantum computers too. The protocols are [formally proved](formal/README.md).
@@ -68,5 +68,5 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the
 
 ---
 
-[Apache-2.0](LICENSE). Hearth is an independent project, not affiliated with
+[Apache-2.0](LICENSE). Clos is an independent project, not affiliated with
 Discord Inc.

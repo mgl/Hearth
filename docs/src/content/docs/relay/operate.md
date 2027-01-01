@@ -19,7 +19,7 @@ url = "https://ntfy.sh/a-name-nobody-can-guess"
 | [ntfy](https://ntfy.sh), on a phone | the address of your topic | `"text"` (the default) |
 | Discord | the address of a webhook of the channel | `"discord"` |
 | Slack, Mattermost, Rocket.Chat | the address of an incoming webhook | `"slack"` |
-| Hearth | the [webhook of a bot](../../bots/run/#webhooks), best on another relay | `"text"` |
+| Clos | the [webhook of a bot](../../bots/run/#webhooks), best on another relay | `"text"` |
 
 ```bash
 hearth-server try-alert --config relay.toml
@@ -44,7 +44,7 @@ kubectl exec hearth-relay-0 -- hearth-server status         # with the chart
 ```
 
 ```
-Chess club, Hearth relay 0.1.0, up for 12 days 4 hours
+Chess club, Clos relay 0.1.0, up for 12 days 4 hours
 
   connections  214 of 50000
   calls        3, with 11 people

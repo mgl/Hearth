@@ -1,6 +1,6 @@
 ---
 title: Known limits
-description: What Hearth does not protect, and what the relay still sees.
+description: What Clos does not protect, and what the relay still sees.
 ---
 
 The cryptography has **not been independently audited**. The limits below are
@@ -33,7 +33,7 @@ known; to report anything else, see
 
 - An internet provider, or whoever runs the network, sees that your device talks
   to the relay: its address, its host name, when, and how much. Nothing they
-  read names Hearth, but they can block the address or the name.
+  read names Clos, but they can block the address or the name.
 - The disguise is light. Someone who studies the traffic can tell it from a
   web site: a call sends small packets at a steady pace, and a relay that is
   probed answers with no page. A VPN hides the relay from the network, and
@@ -65,7 +65,7 @@ known; to report anything else, see
 ## The people you talk to
 
 - A message that disappears, or that its author deletes, goes from the devices
-  that run Hearth unmodified: someone who wants to keep it can.
+  that run Clos unmodified: someone who wants to keep it can.
 - A session proves who started it, to anyone the other side shows it to (see
   [what differs from Signal](../post-quantum/#what-differs-from-signal)).
 - On Windows and macOS, the desktop app has the graphics card decode the large

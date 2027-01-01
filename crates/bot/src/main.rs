@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-/// Run a Hearth bot: a program in any language, webhooks, or both.
+/// Run a Clos bot: a program in any language, webhooks, or both.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -93,7 +93,7 @@ async fn main() -> Result<()> {
         passphrase.filter(|p| !p.is_empty()),
     )
     .await?;
-    println!("Add this bot in Hearth with its link:\n\n  {}\n", bot.link);
+    println!("Add this bot in Clos with its link:\n\n  {}\n", bot.link);
     if let Some(addr) = bot.webhooks {
         println!("Webhooks: http://{addr}/<secret>");
     }

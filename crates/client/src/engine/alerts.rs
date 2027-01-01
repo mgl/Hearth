@@ -80,7 +80,7 @@ fn told_together(key: Option<ConvId>, n: u32, title: Text) -> (Text, Text) {
             )
         }
         None => (
-            "Hearth".to_string().into(),
+            "Clos".to_string().into(),
             Text::counted("1 new request", "%{count} new requests", n.into()),
         ),
     }
@@ -246,7 +246,7 @@ impl Engine {
         };
         burst.shown = vec![Instant::now()];
         if many > 1 {
-            a.title = "Hearth".to_string().into();
+            a.title = "Clos".to_string().into();
             a.body = Text::counted(
                 "New messages in 1 conversation",
                 "New messages in %{count} conversations",
@@ -559,7 +559,7 @@ mod tests {
         assert!(b.e.is_busy(), "the rest is to be told");
         b.later();
         assert!(!b.e.burst.has_more());
-        let rest = alert("Hearth", "New messages in 15 conversations");
+        let rest = alert("Clos", "New messages in 15 conversations");
         assert_eq!(b.alerts(), [rest]);
         b.later();
         assert_eq!(b.alerts(), []);
@@ -596,7 +596,7 @@ mod tests {
         }
         assert_eq!(b.alerts().len(), ALERTS_AT_ONCE);
         b.later();
-        assert_eq!(b.alerts(), [alert("Hearth", "New message")]);
+        assert_eq!(b.alerts(), [alert("Clos", "New message")]);
     }
 
     #[tokio::test]
@@ -840,7 +840,7 @@ mod tests {
             b.text(random(), "hello");
         }
         b.later();
-        assert_eq!(b.alerts(), [alert("Hearth", "3 new requests")]);
+        assert_eq!(b.alerts(), [alert("Clos", "3 new requests")]);
     }
 
     #[tokio::test]

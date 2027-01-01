@@ -1,4 +1,4 @@
-"""Write bots for Hearth.
+"""Write bots for Clos.
 
     from hearth_bot import Bot, Message
 

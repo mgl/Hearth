@@ -186,7 +186,7 @@ impl HearthApp {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.side_fg)
-                            .child("Hearth"),
+                            .child("Clos"),
                     ),
             })
             .child(self.render_search(cx))

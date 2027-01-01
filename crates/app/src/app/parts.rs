@@ -276,7 +276,7 @@ fn initials(name: &str, max: usize) -> String {
     }
 }
 
-/// Hearth's logo, in the color of the text beside it.
+/// Clos's logo, in the color of the text beside it.
 pub(super) fn mark(size: f32, color: Hsla) -> gpui::Svg {
     gpui::svg()
         .path(crate::assets::LOGO)

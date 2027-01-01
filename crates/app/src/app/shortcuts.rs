@@ -35,8 +35,8 @@ impl HearthApp {
             (c("1–9"), t!("Go to another relay")),
             (c(","), t!("Settings")),
             (c("/"), t!("Keyboard shortcuts")),
-            (c("L"), t!("Lock Hearth, if it has a passphrase")),
-            (c("Q"), t!("Quit Hearth")),
+            (c("L"), t!("Lock Clos, if it has a passphrase")),
+            (c("Q"), t!("Quit Clos")),
         ];
         // a page does not close its own window
         let web = cfg!(target_arch = "wasm32");

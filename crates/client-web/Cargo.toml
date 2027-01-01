@@ -4,7 +4,7 @@ version.workspace = true
 publish = false
 edition.workspace = true
 license.workspace = true
-description = "The browser's client worker: the Hearth client core as a wasm module for a Web Worker."
+description = "The browser's client worker: the Clos client core as a wasm module for a Web Worker."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
