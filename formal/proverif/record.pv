@@ -1,0 +1,197 @@
+(* The list of the devices of an identity, where the relay keeps it.
+
+   Code: crates/crypto/src/devices.rs (Root::record, blind, writer_slot,
+   verify_record, record_slot, seal_record, open_record, SignedDevices::
+   verify), crates/crypto/src/identity.rs (id_of, id_secret, verify_from),
+   crates/crypto/src/curve.rs (times, SigningKey), crates/proto/src/lib.rs
+   (Record::message), crates/server/src/cluster/front.rs (the relay keeps a
+   record at the slot that verify_record gives).
+
+   Alice's root has an ID, a point of the curve whose number she alone
+   knows (signature.pv). The key that writes her record is the ID
+   multiplied by a hash of itself, and the slot a hash of that key: whoever
+   has the ID computes both. She signs any list, seals it under a key made
+   from the ID, and signs the record with the writer key, by Ed25519 alone.
+   The relay keeps a record at the slot of the key that signed it. A reader
+   who has an ID opens whatever he is given as its record, by the attacker:
+   the relay is not trusted for that.
+
+     1. The relay keeps at the slot of Alice's ID only what she wrote
+        there, though everyone has her ID.
+     2. A reader takes a list as that of Alice's ID only if she signed it.
+     3. The ID is not found from what the relay sees (id-secret).
+   The model also asks that a list can be read and a record kept (4 and 5).
+
+   Variants:
+     quantum            a quantum computer finds the number behind any
+                        point, from the start. Expected: 1 fails (it writes
+                        at her slot), 2 holds: what it writes is a list
+                        that she signed, or nothing that anyone takes;
+     dsa-broken         ML-DSA is broken instead;
+     id-secret          the attacker is given neither the ID nor the public
+                        key, only what goes to the relay; a reader who has
+                        the ID reads. Property 3. In the other variants the
+                        ID is public, and 3 fails as it must;
+     id-secret-quantum  the same with a quantum computer. Expected: 3 holds,
+                        1 fails: the writer key travels with the record,
+                        and its number is enough to write;
+     related            ML-DSA is broken, and both Ed25519 keys that come
+                        from Alice's secret, that of her identity and the
+                        writer key, sign whatever the attacker asks, under
+                        a weaker Ed25519: a signature can be moved to the
+                        key that is the first plus a known number, as
+                        signatures that do not hash the public key can.
+                        Expected: 1 and 2 hold for what neither key was
+                        asked to sign as it is. What one key signs is of no
+                        use under the other.
+   Mutants:
+     m-slot-given       the record says where it goes, as the writer wants;
+     m-relay-no-sig     the relay does not check the signature of a record;
+     m-list-unsigned    the reader does not check that the root signed the
+                        list inside;
+     m-any-root         nor, in turn, that the key that signed it is that
+                        of the ID he asked for;
+     m-no-blind         the writer key is the ID itself;
+     m-fixed-blind      or the ID multiplied by a number that all know;
+     m-related-no-blind the writer key is the ID itself, in the variant
+                        related: a signature of the identity, moved by the
+                        number that makes its ID, is one of the writer.
+   (*@ m-no-blind: id-secret *)
+   (*@ m-fixed-blind: id-secret *)
+   (*@ m-related-no-blind: related *) *)
+
+(* two points added, or one taken from the other, by whoever has them *)
+reduc forall x: scalar, y: scalar; plus(pk(x), pk(y)) = pk(add(x, y)).
+reduc forall x: scalar, y: scalar; minus(pk(x), pk(y)) = pk(sub(x, y)).
+
+type dsakey.
+type dsapub.
+fun dsapk(dsakey): dsapub.
+fun dsasign(dsakey, bitstring): bitstring.
+reduc forall k: dsakey, m: bitstring; dsacheck(dsapk(k), m, dsasign(k, m)) = true.
+reduc forall k: dsakey; dsabreak(dsapk(k)) = k [private].
+
+(*+related
+reduc forall x: scalar, t: scalar, m: bitstring; shifted(edsign(x, m), t) = edsign(add(x, t), m).
+reduc forall x: scalar, t: scalar, m: bitstring; unshifted(edsign(x, m), t) = edsign(sub(x, t), m).
+*)
+(*+m-related-no-blind
+reduc forall x: scalar, t: scalar, m: bitstring; shifted(edsign(x, m), t) = edsign(add(x, t), m).
+reduc forall x: scalar, t: scalar, m: bitstring; unshifted(edsign(x, m), t) = edsign(sub(x, t), m).
+*)
+
+free edA: scalar [private].
+free dsaA: dsakey [private].
+const ctx_keys, ctx_id, ctx_point, ctx_sig, ctx_list, ctx_blind, ctx_slot, ctx_record,
+      info_record, none, nobody: bitstring.
+const fixed: scalar.
+
+(* an ID, a version, a list *)
+event Signed(point, bitstring, bitstring).
+event Read(point, bitstring, bitstring).
+(* a slot, a version, what is sealed *)
+event Wrote(bitstring, bitstring, bitstring).
+event Kept(bitstring, bitstring, bitstring).
+(* Alice's ID and her slot *)
+event Mine(point, bitstring).
+(* what the keys of the variant related signed as asked *)
+event WriterSigns(bitstring).
+event EdSigns(bitstring).
+
+query id: point, s: bitstring, v: bitstring, l: bitstring, x: bitstring;
+  event(Kept(s, v, x)) && event(Mine(id, s)) ==> event(Wrote(s, v, x)) || event(WriterSigns((ctx_record, v, x)));
+  event(Read(id, v, l)) && event(Mine(id, s)) ==> event(Signed(id, v, l)) || event(EdSigns((ctx_sig, id, (ctx_list, v, l))));
+  secret root;
+  event(Read(id, v, l));
+  event(Kept(s, v, x)) && event(Mine(id, s)).
+
+(* identity.rs: id_of, and what both algorithms sign *)
+letfun tweak(e: point, d: dsapub, owner: bitstring) =
+  number((ctx_point, e, hash((ctx_id, hash((ctx_keys, e, d)), owner)))).
+letfun id_of(e: point, d: dsapub, owner: bitstring) = moved(e, tweak(e, d, owner)).
+letfun signed(id: point, m: bitstring) = (ctx_sig, id, m).
+
+(* devices.rs: blind, the writer key of an ID, writer_slot, record_key *)
+letfun blind(id: point) = number((ctx_blind, id)).  (*-m-fixed-blind*)
+(*+m-fixed-blind
+letfun blind(id: point) = fixed.
+*)
+letfun writer_of(id: point) = times(id, blind(id)).  (*-m-no-blind*) (*-m-related-no-blind*)
+letfun writer_secret(n: scalar, id: point) = mul(n, blind(id)).  (*-m-no-blind*) (*-m-related-no-blind*)
+(*+m-no-blind
+letfun writer_of(id: point) = id.
+letfun writer_secret(n: scalar, id: point) = n.
+*)
+(*+m-related-no-blind
+letfun writer_of(id: point) = id.
+letfun writer_secret(n: scalar, id: point) = n.
+*)
+letfun slot_of(w: point) = hash((ctx_slot, w)).
+letfun record_key(id: point) = hkdf(none, point2b(id), info_record).
+
+(* Root::sign and Root::record, for any version and any list *)
+let Owner(id: point) =
+  let n = add(edA, tweak(pk(edA), dsapk(dsaA), nobody)) in
+  let w = writer_secret(n, id) in
+  let s = slot_of(pk(w)) in
+  event Mine(id, s);
+  (  (! in(c, (v: bitstring, l: bitstring));
+      event Signed(id, v, l);
+      let m = signed(id, (ctx_list, v, l)) in
+      let list = (v, l, pk(edA), dsapk(dsaA), edsign(edA, m), dsasign(dsaA, m)) in
+      let x = aead(record_key(id), s, list) in
+      event Wrote(s, v, x);
+      out(c, (pk(w), v, x, edsign(w, (ctx_record, v, x)))))
+(*+related
+   | (! in(c, m: bitstring); event WriterSigns(m); out(c, edsign(w, m)))
+   | (! in(c, m: bitstring); event EdSigns(m); out(c, edsign(edA, m)))
+*)
+(*+m-related-no-blind
+   | (! in(c, m: bitstring); event WriterSigns(m); out(c, edsign(w, m)))
+   | (! in(c, m: bitstring); event EdSigns(m); out(c, edsign(edA, m)))
+*)
+  ).
+
+(* verify_record, and the relay that keeps the record where it says *)
+let Relay =
+  ! in(c, (w: point, v: bitstring, x: bitstring, sig: bitstring));  (*-m-slot-given*)
+    let s = slot_of(w) in                                            (*-m-slot-given*)
+(*+m-slot-given
+  ! in(c, (s: bitstring, w: point, v: bitstring, x: bitstring, sig: bitstring));
+*)
+    if edcheck(w, (ctx_record, v, x), sig) = true then  (*-m-relay-no-sig*)
+    event Kept(s, v, x).
+
+(* record_slot and open_record: someone who has the ID r, and is given x as
+   what the relay keeps for it *)
+let Reader(r: point) =
+  in(c, x: bitstring);
+  let s = slot_of(writer_of(r)) in
+  let (v: bitstring, l: bitstring, e: point, d: dsapub, s1: bitstring, s2: bitstring) =
+    open(record_key(r), s, x) in
+  let id = id_of(e, d, nobody) in
+  if id = r then  (*-m-any-root*)
+  if edcheck(e, signed(id, (ctx_list, v, l)), s1) = true then  (*-m-list-unsigned*)
+  if dsacheck(d, signed(id, (ctx_list, v, l)), s2) = true then  (*-m-list-unsigned*)
+  event Read(r, v, l).
+
+process
+  let root = id_of(pk(edA), dsapk(dsaA), nobody) in
+  out(c, (root, pk(edA), dsapk(dsaA)));  (*-id-secret*) (*-id-secret-quantum*) (*-m-no-blind*) (*-m-fixed-blind*)
+  (  Owner(root) | Relay | (! Reader(root)) | (! in(c, r: point); Reader(r))
+(*+quantum
+   | EdQuantumComputer
+*)
+(*+id-secret-quantum
+   | EdQuantumComputer
+*)
+(*+dsa-broken
+   | (! in(c, d: dsapub); out(c, dsabreak(d)))
+*)
+(*+related
+   | (! in(c, d: dsapub); out(c, dsabreak(d)))
+*)
+(*+m-related-no-blind
+   | (! in(c, d: dsapub); out(c, dsabreak(d)))
+*)
+  )

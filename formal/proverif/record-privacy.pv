@@ -1,0 +1,91 @@
+(* Whose list a record on the relay is: nothing tells, as long as the relay
+   does not have the ID.
+
+   Code: crates/crypto/src/devices.rs (Root::record, blind, writer_slot,
+   seal_record), crates/crypto/src/identity.rs (id_of, owner_of, device_id).
+
+   Two people have a root each, and a device each that the relay knows: it
+   has the public key of a device, in which the owner is a hash of the root
+   and of the keys. One of the two roots writes records, of any version and
+   any list (record.pv). ProVerif proves an equivalence: the relay cannot
+   tell which of the two it is, so neither which device a record lists nor
+   whose it is.
+
+   Variants:
+     quantum        with a quantum computer, that finds the number behind
+                    any point: the writer key's, here;
+     guessed        the relay has the ID of one of the two (expected: it
+                    tells; whoever has an ID finds its slot, as a reader
+                    must, and opens the list);
+     m-no-blind     the writer key is the ID itself: the owner of a device
+                    is a hash of it;
+     m-fixed-blind  or the ID multiplied by a number that all know.
+
+   Unlike in the other models of the curve, the attacker does not add two
+   points here unless it knows the number of one (hearth.pvl): with that,
+   ProVerif does not finish. *)
+
+(* once it has found how the relay tells, ProVerif would look without end
+   for another process to prove *)
+set simplifyProcess = false.
+
+type dsakey.
+type dsapub.
+fun dsapk(dsakey): dsapub.
+fun dsasign(dsakey, bitstring): bitstring.
+reduc forall k: dsakey, m: bitstring; dsacheck(dsapk(k), m, dsasign(k, m)) = true.
+
+free edA, edB: scalar [private].       (* the roots *)
+free dsaA, dsaB: dsakey [private].
+free devA, devB: scalar [private].     (* a device of each *)
+free ddsaA, ddsaB: dsakey [private].
+const ctx_keys, ctx_id, ctx_point, ctx_owner, ctx_sig, ctx_list, ctx_blind, ctx_slot,
+      ctx_record, info_record, none, nobody: bitstring.
+const fixed: scalar.
+
+letfun keys_of(e: point, d: dsapub) = hash((ctx_keys, e, d)).
+letfun tweak(e: point, d: dsapub, owner: bitstring) =
+  number((ctx_point, e, hash((ctx_id, keys_of(e, d), owner)))).
+letfun id_of(e: point, d: dsapub, owner: bitstring) = moved(e, tweak(e, d, owner)).
+letfun owner_of(r: point, keys: bitstring) = hash((ctx_owner, r, keys)).
+letfun signed(id: point, m: bitstring) = (ctx_sig, id, m).
+
+letfun blind(id: point) = number((ctx_blind, id)).  (*-m-fixed-blind*)
+(*+m-fixed-blind
+letfun blind(id: point) = fixed.
+*)
+letfun writer_secret(n: scalar, id: point) = mul(n, blind(id)).  (*-m-no-blind*)
+(*+m-no-blind
+letfun writer_secret(n: scalar, id: point) = n.
+*)
+letfun slot_of(w: point) = hash((ctx_slot, w)).
+letfun record_key(id: point) = hkdf(none, point2b(id), info_record).
+
+(* what the relay has of a device of the root r: its public key *)
+let Device(r: point, e: scalar, d: dsakey) =
+  out(c, (pk(e), dsapk(d), owner_of(r, keys_of(pk(e), dsapk(d))))).
+
+(* Root::sign and Root::record *)
+let Owner(ed: scalar, dsa: dsakey) =
+  let id = id_of(pk(ed), dsapk(dsa), nobody) in
+  let n = add(ed, tweak(pk(ed), dsapk(dsa), nobody)) in
+  let w = writer_secret(n, id) in
+  let s = slot_of(pk(w)) in
+  ! in(c, (v: bitstring, l: bitstring));
+    let m = signed(id, (ctx_list, v, l)) in
+    let list = (v, l, pk(ed), dsapk(dsa), edsign(ed, m), dsasign(dsa, m)) in
+    let x = aead(record_key(id), s, list) in
+    out(c, (pk(w), v, x, edsign(w, (ctx_record, v, x)))).
+
+process
+  let idA = id_of(pk(edA), dsapk(dsaA), nobody) in
+  let idB = id_of(pk(edB), dsapk(dsaB), nobody) in
+  (*+guessed
+  out(c, idA);
+  *)
+  (  Device(idA, devA, ddsaA) | Device(idB, devB, ddsaB)
+   | Owner(choice[edA, edB], choice[dsaA, dsaB])
+(*+quantum
+   | EdQuantumComputer
+*)
+  )
