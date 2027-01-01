@@ -11,23 +11,30 @@ pub const AVAILABLE: bool = cfg!(windows);
 /// Largest file looked at: it is read whole, and the user waits.
 pub const MAX_SCAN: u64 = 256 << 20;
 
+/// Largest file whose clean answer is believed. Above it, the antivirus of
+/// Windows still finds a virus in an archive, but answers for other files
+/// faster than it could read them (measured on Windows; written nowhere).
+pub const MAX_SURE: u64 = 128 << 20;
+
 /// How the look at a file goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scan {
     Started,
     /// Nothing known was found in it.
     Clean,
-    /// Nobody looked at it, and it was saved.
+    /// Nobody looked at it, or maybe not at all of it, and it was saved.
     Missed(Why),
     /// The antivirus refused it: it was not saved there.
     Virus(PathBuf),
 }
 
-/// Why nobody looked at a file.
+/// Why nobody can say that a file is clean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Why {
     /// It is larger than [`MAX_SCAN`].
     Large,
+    /// Nothing was found, but it is larger than [`MAX_SURE`].
+    Unsure,
     /// No antivirus answered.
     NoAnswer,
 }
@@ -50,7 +57,7 @@ pub fn scan(path: &Path, name: &str) -> Answer {
         return answer;
     }
     match std::fs::read(path) {
-        Ok(data) => system::scan(&data, name),
+        Ok(data) => believed(system::scan(&data, name), len),
         Err(e) => unread(&e),
     }
 }
@@ -61,6 +68,14 @@ fn by_size(len: u64) -> Option<Answer> {
         0 => Some(Answer::Clean),
         1..=MAX_SCAN => None,
         _ => Some(Answer::Missed(Why::Large)),
+    }
+}
+
+/// What an answer is worth for a file of that size.
+fn believed(answer: Answer, len: u64) -> Answer {
+    match answer {
+        Answer::Clean if len > MAX_SURE => Answer::Missed(Why::Unsure),
+        answer => answer,
     }
 }
 
@@ -126,6 +141,16 @@ mod tests {
         ] {
             assert_eq!(unread(&std::io::Error::from_raw_os_error(code)), answer);
         }
+    }
+
+    #[test]
+    fn a_large_file_is_not_said_to_be_clean() {
+        let (most, unsure) = (128 << 20, Answer::Missed(Why::Unsure));
+        assert_eq!(believed(Answer::Clean, most), Answer::Clean);
+        assert_eq!(believed(Answer::Clean, most + 1), unsure);
+        assert_eq!(believed(Answer::Virus, most + 1), Answer::Virus);
+        let silent = Answer::Missed(Why::NoAnswer);
+        assert_eq!(believed(silent, most + 1), silent);
     }
 
     #[test]

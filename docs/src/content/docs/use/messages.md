@@ -228,7 +228,9 @@ On Windows, your antivirus can also look at each file from others before it is
 saved: turn on **Scan files before saving them** in **Settings**, **Messages**. It
 is off by default. The file says that the scan is in progress, then what it found.
 A file with a virus is not saved, unless you choose **Save anyway** after the
-warning. Files above 256 MiB are saved without a scan, and Hearth says so. Hearth
+warning. Above 128 MiB an antivirus may not read the whole file: if it finds
+nothing, Hearth says that the scan is uncertain. Files above 256 MiB are saved
+without a scan, and Hearth says so. Hearth
 sends the file to nobody; what your antivirus sends depends on its own settings.
 
 Everywhere, the warning before a program has a button, **Check on VirusTotal**: it
