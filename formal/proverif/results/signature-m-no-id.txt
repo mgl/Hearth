@@ -1,3 +1,5 @@
-RESULT event(Takes(vk(edA[]),dsapk(dsaA[]),id,m)) ==> event(Signs(id,m)) is false.
-RESULT event(Takes(vk(edA[]),d,id,m)) ==> event(Signs(id,m)) is false.
-RESULT not event(Takes(vk(edA[]),dsapk(dsaA[]),id,m)) is false.
+RESULT event(Takes(pk(edA[]),dsapk(dsaA[]),id,m)) ==> event(Signs(id,m)) is false.
+RESULT event(Takes(pk(edA[]),d,id,m)) ==> event(Signs(id,m)) is false.
+RESULT not event(Takes(pk(edA[]),dsapk(dsaA[]),id,m)) is false.
+RESULT event(Takes(e,d,id,m)) && event(Mine(id)) ==> event(Signs(id,m)) is true.
+RESULT not event(TwoKeys(id)) is true.
