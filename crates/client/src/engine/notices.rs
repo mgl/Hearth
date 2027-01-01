@@ -106,6 +106,14 @@ impl Engine {
         });
     }
 
+    /// `from` wrote where they may not: they lost the right to, and may not
+    /// know it yet.
+    pub(super) fn may_not_write(&mut self, conv: ConvId, from: IdentityKey, ts: u64) {
+        if self.takes(conv, from, 1.0, ts) {
+            self.left_out(conv);
+        }
+    }
+
     /// The user saw how many messages of `conv` were left out.
     pub(super) fn left_out_seen(&mut self, conv: ConvId) {
         if self.st.left_out.remove(&conv).is_some() {

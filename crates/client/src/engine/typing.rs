@@ -72,6 +72,15 @@ impl Engine {
         people
     }
 
+    /// Whether `by` may write there, and `who` read it.
+    fn may_see_typing(&self, who: &IdentityKey, by: &IdentityKey, place: &Place) -> bool {
+        let (ConvId::Group(g), Some(channel)) = place else {
+            return true;
+        };
+        let state = self.st.groups.get(g).map(|g| &g.state);
+        state.is_some_and(|s| s.writes(by, channel) && s.reads(who, channel))
+    }
+
     /// The user types there.
     pub(super) fn type_in(&mut self, conv: ConvId, channel: Option<String>) {
         let now = Instant::now();
@@ -80,7 +89,9 @@ impl Engine {
         if !self.typing.said.as_ref().is_none_or(again) {
             return;
         }
-        let people = self.typing_with(&conv);
+        let me = self.me();
+        let mut people = self.typing_with(&conv);
+        people.retain(|p| self.may_see_typing(p, &me, &place));
         if people.is_empty() || !self.connected || !self.anon_connected {
             return;
         }
@@ -145,16 +156,18 @@ impl Engine {
             Some((g, tag)) => {
                 let channels = self.st.groups.get(&g).map(|g| &g.state.channels);
                 let mut channels = channels.into_iter().flatten();
-                let Some(channel) = channels.find(|c| channel_tag(c) == tag) else {
+                let Some(channel) = channels.find(|c| channel_tag(&c.name) == tag) else {
                     return;
                 };
-                (ConvId::Group(g), Some(channel.clone()))
+                (ConvId::Group(g), Some(channel.name.clone()))
             }
         };
         let last = self.typing.last.get(&device).copied().unwrap_or(0);
         // the relay may hold back what it carries, or send it again
         let fresh = at > last && at.abs_diff(now_millis()) < FRESH_MS;
-        if !fresh || !self.typing_with(&place.0).contains(&from) {
+        let shown = self.typing_with(&place.0).contains(&from)
+            && self.may_see_typing(&self.me(), &from, &place);
+        if !fresh || !shown {
             return;
         }
         self.typing.last.insert(device, at);
@@ -344,6 +357,36 @@ mod tests {
         b.hears_typing(now + 5, Some((G, channel_tag("general"))));
         assert_eq!(b.seen_typing(), []);
         assert!(b.types(conv, Some("plans")).is_empty());
+    }
+
+    #[tokio::test]
+    async fn typing_shows_to_readers_of_the_channel_from_those_who_write_there() {
+        let mut b = bench("typing-rights");
+        let conv = ConvId::Group(G);
+        b.is_in_group_of(3);
+        let me = b.e.me();
+        let tag = channel_tag("plans");
+        let mut at = now_millis();
+        // who is an administrator, who may read and who may write there
+        let nobody = || Access::Only(Default::default());
+        let mut tries = |admin: IdentityKey, read: Access, write: Access| {
+            let state = &mut b.e.st.groups.get_mut(&G).unwrap().state;
+            state.admins = GroupState::new("Club".into(), admin, vec![]).admins;
+            let plans = state.channels.iter_mut().find(|c| c.name == "plans");
+            let plans = plans.unwrap();
+            (plans.read, plans.write) = (read, write);
+            b.e.typing = Typing::default();
+            b.seen_typing();
+            let told = b.types(conv, Some("plans")).len();
+            at += 1;
+            b.hears_typing(at, Some((G, tag)));
+            (told, b.seen_typing().len())
+        };
+        assert_eq!(tries(me, Access::Everyone, Access::Everyone), (1, 1));
+        assert_eq!(tries(me, Access::Everyone, nobody()), (1, 0));
+        assert_eq!(tries(*PEER, Access::Everyone, nobody()), (0, 1));
+        assert_eq!(tries(me, nobody(), nobody()), (0, 0));
+        assert_eq!(tries(*PEER, nobody(), nobody()), (0, 0));
     }
 
     #[test]

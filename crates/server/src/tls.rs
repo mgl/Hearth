@@ -1,15 +1,17 @@
 //! TLS identities of the relay.
 //!
-//! One UDP port, two kinds of clients, told apart by ALPN in the ClientHello:
+//! Two kinds of clients, which both say that they speak what browsers do, so
+//! that nothing in clear names the app. What tells them apart is that apps take
+//! Ed25519 signatures, and browsers do not:
 //!
-//! * `hearth/1` (native apps): a long-lived self-signed Ed25519 certificate that
-//!   clients pin on first use.
-//! * `h3` (browsers, WebTransport): either a CA-issued certificate given by the
-//!   operator, or — without one — short-lived ECDSA P-256 certificates that
-//!   browsers accept through `serverCertificateHashes` (the Web platform caps
-//!   their validity at 14 days). They rotate on fixed slots and the hashes of the
-//!   current and next one are handed to connected browsers, so a browser that
-//!   comes back at least every ~12 days never loses its pin.
+//! * Native apps get a long-lived self-signed Ed25519 certificate that they pin
+//!   on first use.
+//! * Browsers get either a CA-issued certificate given by the operator, or,
+//!   without one, short-lived ECDSA P-256 certificates that they accept through
+//!   `serverCertificateHashes` (the Web platform caps their validity at 14 days).
+//!   They rotate on fixed slots and the hashes of the current and next one are
+//!   handed to connected browsers, so a browser that comes back at least every
+//!   ~12 days never loses its pin.
 //!
 //! The relays of a cluster derive both from their secret: a client may reach
 //! any of them, and pins them as one.
@@ -21,8 +23,9 @@ use crate::ids::Ids;
 use crate::store::replace;
 use anyhow::{Context, Result, ensure};
 use hearth_crypto::prims::hkdf;
-use hearth_proto::{ALPN, WEB_ALPN, WebBinding, hex};
+use hearth_proto::{ALPN, TCP_ALPN, WebBinding, hex};
 use parking_lot::RwLock;
+use rustls::SignatureScheme;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -32,6 +35,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::net::TcpStream;
+use tokio_rustls::LazyConfigAcceptor;
+use tokio_rustls::server::TlsStream;
 use x509_parser::prelude::{FromDer, X509Certificate};
 
 /// Rotation period of the browser certificates.
@@ -51,7 +57,7 @@ pub fn load_or_create(dir: Option<&Path>) -> Result<(Vec<u8>, Vec<u8>)> {
         }
     }
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519)?;
-    let params = rcgen::CertificateParams::new(vec!["hearth".to_string()])?;
+    let params = rcgen::CertificateParams::new(vec!["localhost".to_string()])?;
     let cert = params.self_signed(&key)?;
     let (cert_der, key_der) = (cert.der().to_vec(), key.serialize_der());
     if let Some(dir) = dir {
@@ -78,7 +84,7 @@ fn shared_native(secret: &Secret) -> Result<(Vec<u8>, Vec<u8>)> {
     let seed = secret.key("native certificate", 0);
     let key = aws_lc_rs::signature::Ed25519KeyPair::from_seed_unchecked(&seed)?.to_pkcs8()?;
     let key = rcgen::KeyPair::try_from(key.as_ref())?;
-    let params = rcgen::CertificateParams::new(vec!["hearth".to_string()])?;
+    let params = rcgen::CertificateParams::new(vec!["localhost".to_string()])?;
     let cert = params.self_signed(&key)?;
     Ok((cert.der().to_vec(), key.serialize_der()))
 }
@@ -167,7 +173,7 @@ struct AutoState {
     mem: BTreeMap<i64, (Vec<u8>, Vec<u8>)>,
 }
 
-/// Certificates of the relay and the ALPN-based choice between them.
+/// Certificates of the relay and the choice between them.
 pub struct Certs {
     provider: Arc<CryptoProvider>,
     native: Arc<CertifiedKey>,
@@ -400,16 +406,19 @@ fn auto(
     })
 }
 
+fn is_app(hello: &ClientHello<'_>) -> bool {
+    let schemes = hello.signature_schemes();
+    schemes.contains(&SignatureScheme::ED25519)
+}
+
 impl ResolvesServerCert for Certs {
     fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let offers = |p| hello.alpn().is_some_and(|mut l| l.any(|a| a == p));
-        if offers(ALPN) || !(offers(WEB_ALPN) || offers(WS_ALPN)) {
+        if is_app(&hello) {
             return Some(self.native.clone());
         }
         match &*self.web.read() {
             Web::Pki { cert, .. } => Some(cert.clone()),
-            // browsers only trust a CA certificate over a WebSocket
-            Web::Auto(a) => offers(WEB_ALPN).then(|| a.serving.clone()),
+            Web::Auto(a) => Some(a.serving.clone()),
         }
     }
 }
@@ -434,8 +443,7 @@ fn slot_cert(
         mem.insert(k, (c.clone(), kd.clone()));
         return Ok((c, kd));
     }
-    let mut params =
-        rcgen::CertificateParams::new(vec!["localhost".to_string(), "hearth".to_string()])?;
+    let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()])?;
     let start = k * SLOT_SECS - SKEW_SECS;
     params.not_before = time::OffsetDateTime::from_unix_timestamp(start)?;
     params.not_after = time::OffsetDateTime::from_unix_timestamp(start + VALIDITY_SECS)?;
@@ -484,7 +492,7 @@ pub fn server_config(certs: Arc<Certs>, cluster: bool) -> Result<quinn::ServerCo
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
         .with_cert_resolver(certs);
-    tls.alpn_protocols = vec![ALPN.to_vec(), WEB_ALPN.to_vec()];
+    tls.alpn_protocols = vec![ALPN.to_vec()];
     if cluster {
         tls.alpn_protocols.push(crate::cluster::ALPN.to_vec());
     }
@@ -496,18 +504,39 @@ pub fn server_config(certs: Arc<Certs>, cluster: bool) -> Result<quinn::ServerCo
     Ok(sc)
 }
 
-/// What a browser's WebSocket offers: its TCP fallback, to [`WEB_PATH`].
-pub const WS_ALPN: &[u8] = b"http/1.1";
+/// TLS over TCP for clients whose network blocks UDP. Browsers only trust it
+/// with a CA certificate configured.
+#[derive(Clone)]
+pub struct Tcp {
+    app: Arc<rustls::ServerConfig>,
+    browser: Arc<rustls::ServerConfig>,
+}
 
-/// TLS over TCP for clients whose network blocks UDP: native clients get
-/// their certificate (the one they pin) and protocol name; browsers, with a
-/// CA certificate configured, get it and a WebSocket.
-pub fn tcp_config(certs: Arc<Certs>) -> Result<rustls::ServerConfig> {
+impl Tcp {
+    pub fn new(certs: &Arc<Certs>) -> Result<Self> {
+        Ok(Self {
+            app: Arc::new(tcp_config(certs.clone(), &TCP_ALPN)?),
+            // Firefox offers HTTP/2 for a WebSocket too, which we do not speak
+            browser: Arc::new(tcp_config(certs.clone(), &TCP_ALPN[1..])?),
+        })
+    }
+
+    pub async fn accept(&self, stream: TcpStream) -> std::io::Result<TlsStream<TcpStream>> {
+        let hello = LazyConfigAcceptor::new(Default::default(), stream).await?;
+        let config = match is_app(&hello.client_hello()) {
+            true => &self.app,
+            false => &self.browser,
+        };
+        hello.into_stream(config.clone()).await
+    }
+}
+
+fn tcp_config(certs: Arc<Certs>, speaks: &[&[u8]]) -> Result<rustls::ServerConfig> {
     let mut tls = rustls::ServerConfig::builder_with_provider(certs.provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
         .with_cert_resolver(certs);
-    tls.alpn_protocols = vec![ALPN.to_vec(), WS_ALPN.to_vec()];
+    tls.alpn_protocols = speaks.iter().map(|p| p.to_vec()).collect();
     tls.max_early_data_size = 0;
     Ok(tls)
 }
@@ -831,8 +860,8 @@ mod tests {
         assert!(!certs.binding_ok(&WebBinding::Host("example.org".into())));
         assert!(!certs.binding_ok(&WebBinding::CertHashes(vec![sha256(cert.der())])));
         // browsers get the CA certificate, native clients the pinned one
-        assert_eq!(served(&certs, &[WEB_ALPN]), cert.der().to_vec());
-        assert_eq!(served(&certs, &[ALPN]), certs.native_der);
+        assert_eq!(served(&certs, false), cert.der().to_vec());
+        assert_eq!(served(&certs, true), certs.native_der);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -872,22 +901,30 @@ mod tests {
         }
     }
 
-    /// The certificate a client offering `alpn` gets, over an in-memory TLS
-    /// handshake with the relay's certificate choice.
-    fn served(certs: &Arc<Certs>, alpn: &[&[u8]]) -> Vec<u8> {
+    /// The certificate a client gets, which takes Ed25519 (the apps) or not
+    /// (browsers), over an in-memory TLS handshake with the relay's choice.
+    fn served(certs: &Arc<Certs>, ed25519: bool) -> Vec<u8> {
+        let mut provider = (*certs.provider).clone();
+        if !ed25519 {
+            let all = provider.signature_verification_algorithms.mapping;
+            let browser = |s: &rustls::SignatureScheme| *s != rustls::SignatureScheme::ED25519;
+            let mapping: Vec<_> = all.iter().filter(|(s, _)| browser(s)).copied().collect();
+            provider.signature_verification_algorithms.mapping = mapping.leak();
+        }
+        let provider = Arc::new(provider);
         let mut sc = rustls::ServerConfig::builder_with_provider(certs.provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
             .with_no_client_auth()
             .with_cert_resolver(certs.clone());
-        sc.alpn_protocols = vec![ALPN.to_vec(), WEB_ALPN.to_vec()];
-        let mut cc = rustls::ClientConfig::builder_with_provider(certs.provider.clone())
+        sc.alpn_protocols = vec![ALPN.to_vec()];
+        let mut cc = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyCert(certs.provider.clone())))
+            .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
             .with_no_client_auth();
-        cc.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
+        cc.alpn_protocols = vec![ALPN.to_vec()];
         let mut client =
             rustls::ClientConnection::new(Arc::new(cc), "localhost".try_into().unwrap()).unwrap();
         let mut server = rustls::ServerConnection::new(Arc::new(sc)).unwrap();
@@ -908,16 +945,12 @@ mod tests {
     }
 
     #[test]
-    fn certificate_follows_the_protocol() {
+    fn certificate_follows_the_client() {
         let certs = Certs::new(None, &Browsers::default(), None).unwrap();
         let web = state(&certs, |a| a.serving.cert[0].to_vec());
-        assert_eq!(served(&certs, &[ALPN]), certs.native_der);
-        assert_eq!(served(&certs, &[WEB_ALPN]), web);
+        assert_eq!(served(&certs, true), certs.native_der);
+        assert_eq!(served(&certs, false), web);
         assert_eq!(sha256(&web), certs.web_hashes()[0]);
-        // offering both, or neither: the native certificate
-        assert_eq!(served(&certs, &[WEB_ALPN, ALPN]), certs.native_der);
-        assert_eq!(served(&certs, &[ALPN, WEB_ALPN]), certs.native_der);
-        assert_eq!(served(&certs, &[]), certs.native_der);
     }
 
     #[test]

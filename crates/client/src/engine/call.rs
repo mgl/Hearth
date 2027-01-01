@@ -28,6 +28,8 @@ pub(super) struct Call {
     /// Ours in the room, across connections.
     pub(super) seat: [u8; 16],
     pub(super) conv: ConvId,
+    /// That of a group's voice room.
+    pub(super) name: Option<String>,
     pub(super) phase: CallPhase,
     pub(super) allowed: BTreeSet<IdentityKey>,
     /// Who has our key, and so hears us.
@@ -58,6 +60,11 @@ pub(super) struct Call {
 }
 
 impl Call {
+    /// Whether it is in a voice room of this group.
+    pub(super) fn is_in(&self, g: &GroupId) -> bool {
+        self.conv == ConvId::Group(*g)
+    }
+
     /// Hear someone in the room with the key they gave us. Returns whether it
     /// is their first.
     fn hear(&mut self, media: &MediaShared, from: IdentityKey, epoch: u32, key: &MediaKey) -> bool {
@@ -77,20 +84,17 @@ pub(super) enum Talk {
     Released(Instant),
 }
 
-/// A group's calls: one at a time, which changes with the group's secret.
-pub(super) fn group_call(g: &GroupState) -> CallId {
-    sha256(&[b"hearth-group-call-v1", &g.secret, &g.id])
+/// The call in a voice room of a group, which changes with the group's secret.
+pub(super) fn group_call(g: &GroupState, room: &str) -> CallId {
+    sha256(&[b"hearth-group-call-v2", &g.secret, &g.id, room.as_bytes()])
 }
 
 impl Engine {
     /// A group's call follows its secret: move to the new one if we are in
     /// the old one.
     pub(super) fn follow_group_call(&mut self, g: GroupId) {
-        if self
-            .call
-            .as_ref()
-            .is_some_and(|c| c.conv == ConvId::Group(g))
-        {
+        let call = self.call.as_ref().filter(|c| c.is_in(&g));
+        if let Some(room) = call.and_then(|c| c.name.clone()) {
             // our videos go on in the new one
             let shown = Source::ALL.map(|s| (s, self.media.video.is_on(s)));
             let absence = self.absence.clone();
@@ -101,7 +105,7 @@ impl Engine {
                 self.audio_enabled,
             );
             let video = std::mem::replace(&mut self.video, nothing);
-            self.join_voice(g);
+            self.join_voice(g, &room);
             self.video = video;
             for (s, on) in shown {
                 if self.call.is_none() {
@@ -122,6 +126,7 @@ impl Engine {
         &mut self,
         id: CallId,
         conv: ConvId,
+        name: Option<String>,
         phase: CallPhase,
         allowed: BTreeSet<IdentityKey>,
     ) {
@@ -138,6 +143,7 @@ impl Engine {
             room: calls::room(&id),
             seat: random(),
             conv,
+            name,
             ours: phase == CallPhase::Outgoing,
             phase,
             allowed,
@@ -268,7 +274,7 @@ impl Engine {
                 self.log_call(peer, &c.id, now_millis(), c.ours, end);
             }
             ConvId::Group(g) => {
-                self.tell_presence(g, &c.allowed, false);
+                self.tell_presence(g, &c.allowed, None);
                 self.st.entered = None;
                 self.dirty = true;
                 if let Some(v) = self.st.in_voice.get_mut(&g).filter(|_| !self.mirroring) {
@@ -376,7 +382,7 @@ impl Engine {
         self.leave_call();
         self.ensure_contact(peer, true);
         let call: CallId = random();
-        self.enter_call(call, conv, CallPhase::Outgoing, [peer].into());
+        self.enter_call(call, conv, None, CallPhase::Outgoing, [peer].into());
         self.send_direct(peer, DirectContent::CallInvite { call }, None);
     }
 
@@ -384,7 +390,7 @@ impl Engine {
         if let Some((from, _)) = self.ringing.remove(&call) {
             self.leave_call();
             let conv = ConvId::Direct(from);
-            self.enter_call(call, conv, CallPhase::Active, [from].into());
+            self.enter_call(call, conv, None, CallPhase::Active, [from].into());
         }
     }
 
@@ -396,48 +402,116 @@ impl Engine {
         }
     }
 
-    /// Join the voice channel of a group.
-    pub(super) fn join_voice(&mut self, g: GroupId) {
+    /// Enter the first voice room of a group that we may.
+    pub(super) fn join_any_voice(&mut self, g: GroupId) {
         let me = self.me();
-        let Some(gr) = self.st.groups.get(&g) else {
+        let Some(state) = self.st.groups.get(&g).map(|gr| &gr.state) else {
             return;
         };
-        let call = group_call(&gr.state);
+        let first = state.rooms.iter().find(|r| state.enters(&me, &r.name));
+        if let Some(room) = first.map(|r| r.name.clone()) {
+            self.join_voice(g, &room);
+        }
+    }
+
+    /// Who may enter a voice room with us.
+    fn may_enter(&self, g: &GroupId, room: &str) -> BTreeSet<IdentityKey> {
+        let me = self.me();
+        let state = self.st.groups.get(g).map(|gr| &gr.state);
+        let members = state
+            .iter()
+            .flat_map(|s| s.members.iter().map(|m| (*s, *m)));
+        let may = members.filter(|(s, m)| *m != me && s.enters(m, room));
+        may.map(|(_, m)| m).collect()
+    }
+
+    /// Enter a voice room of a group.
+    pub(super) fn join_voice(&mut self, g: GroupId, room: &str) {
+        let me = self.me();
+        let group = self.st.groups.get(&g);
+        let Some(gr) = group.filter(|gr| gr.state.enters(&me, room)) else {
+            return;
+        };
+        let call = group_call(&gr.state, room);
         if self.call.as_ref().is_some_and(|c| c.id == call) {
             return;
         }
-        let members = gr.state.members.iter().copied();
-        let members: BTreeSet<IdentityKey> = members.filter(|m| *m != me).collect();
+        let members = self.may_enter(&g, room);
         self.leave_call();
-        self.enter_call(call, ConvId::Group(g), CallPhase::Active, members.clone());
-        self.tell_presence(g, &members, true);
-        self.st.in_voice.entry(g).or_default().insert(me);
+        let (conv, name) = (ConvId::Group(g), Some(room.to_string()));
+        self.enter_call(call, conv, name.clone(), CallPhase::Active, members.clone());
+        self.tell_presence(g, &members, name);
+        let there = self.st.in_voice.entry(g).or_default();
+        there.insert(me, room.to_string());
         self.st.entered = Some(g);
         self.dirty = true;
         self.emit_group(&g);
     }
 
-    /// Tell `members` that we join or leave the voice channel of their group.
-    fn tell_presence(&mut self, group: GroupId, members: &BTreeSet<IdentityKey>, joined: bool) {
+    /// A group changed: see to it that its call in progress has only those who
+    /// may be there.
+    pub(super) fn sort_out_call(&mut self, g: &GroupId) {
+        let me = self.me();
+        let Some(room) = (self.call.as_ref())
+            .filter(|c| c.is_in(g))
+            .and_then(|c| c.name.clone())
+        else {
+            return;
+        };
+        if !self.st.groups[g].state.enters(&me, &room) {
+            self.emit(Event::Notice(text!(
+                "You can no longer be in “%{room}”.",
+                room = room
+            )));
+            self.end_call();
+            return;
+        }
+        let may = self.may_enter(g, &room);
+        let Some(c) = self.call.as_mut() else { return };
+        let new: Vec<_> = may.difference(&c.allowed).copied().collect();
+        let out: Vec<_> = c.in_room.difference(&may).copied().collect();
+        c.allowed = may;
+        for p in &out {
+            c.in_room.remove(p);
+            c.keyed.remove(p);
+            self.media.receiver.lock().remove_sender(p);
+            self.media.video.remove(p);
+        }
+        for p in new {
+            self.tell_if_in_voice(p, *g);
+        }
+        if !out.is_empty() {
+            // they hear nothing more
+            self.change_media_key();
+            self.emit_call();
+        }
+    }
+
+    /// Tell `members` which voice room of their group we are in now.
+    fn tell_presence(
+        &mut self,
+        group: GroupId,
+        members: &BTreeSet<IdentityKey>,
+        room: Option<String>,
+    ) {
         for m in members {
-            let presence = DirectContent::VoicePresence { group, joined };
-            self.send_direct(*m, presence, None);
+            let room = room.clone();
+            self.send_direct(*m, DirectContent::VoicePresence { group, room }, None);
         }
-        self.tell_own(&Own::Voice { group, joined });
+        self.tell_own(&Own::Voice { group, room });
     }
 
-    /// Tell `to`, who may not know it, that we are in the voice channel of
-    /// their group, if we are.
+    /// Tell `to`, who may not know it, that we are in a voice room of their
+    /// group, if we are and they may enter it.
     pub(super) fn tell_if_in_voice(&mut self, to: IdentityKey, group: GroupId) {
-        let call = self.call.as_ref();
-        if call.is_some_and(|c| c.conv == ConvId::Group(group)) {
-            let joined = true;
-            let here = DirectContent::VoicePresence { group, joined };
-            self.send_direct(to, here, None);
+        let call = self.call.as_ref().filter(|c| c.is_in(&group));
+        if let Some(c) = call.filter(|c| c.allowed.contains(&to)) {
+            let room = c.name.clone();
+            self.send_direct(to, DirectContent::VoicePresence { group, room }, None);
         }
     }
 
-    /// The app starts: if it stopped without leaving a voice channel, say now
+    /// The app starts: if it stopped without leaving a voice room, say now
     /// that we are no longer there.
     pub(super) fn not_in_voice(&mut self) {
         let Some(g) = self.st.entered.take() else {
@@ -446,7 +520,7 @@ impl Engine {
         self.dirty = true;
         if let Some(gr) = self.st.groups.get(&g) {
             let members = gr.state.members.iter().copied().collect();
-            self.tell_presence(g, &members, false);
+            self.tell_presence(g, &members, None);
         }
         if let Some(v) = self.st.in_voice.get_mut(&g) {
             v.remove(&self.st.me);
@@ -534,25 +608,42 @@ impl Engine {
         }
     }
 
-    pub(super) fn peer_presence(&mut self, from: IdentityKey, ts: u64, g: GroupId, joined: bool) {
+    /// A member is in this voice room of the group, or in none, as they said
+    /// at `ts`.
+    pub(super) fn peer_presence(
+        &mut self,
+        from: IdentityKey,
+        ts: u64,
+        g: GroupId,
+        room: Option<String>,
+    ) {
+        let room = room.map(|r| clean(&r, MAX_CHANNEL_NAME, false));
+        // one delivered after being offline may be long over
+        let now = now_millis().saturating_sub(ts) <= RING_TIMEOUT.as_millis() as u64;
+        let me = self.me();
+        let opens = room.clone().filter(|r| {
+            let enters = |gr: &Group| gr.state.enters(&me, r) && gr.state.enters(&from, r);
+            now && self.st.groups.get(&g).is_some_and(enters) && self.in_voice(&g, r).is_empty()
+        });
+        self.is_in_voice(from, g, room);
+        if let Some(room) = opens {
+            self.alert_voice(&from, &g, &room);
+        }
+    }
+
+    /// A member is in this voice room of the group, or in none.
+    pub(super) fn is_in_voice(&mut self, who: IdentityKey, g: GroupId, room: Option<String>) {
         let group = self.st.groups.get(&g);
-        if !group.is_some_and(|gr| gr.state.members.contains(&from)) {
+        if !group.is_some_and(|gr| gr.state.members.contains(&who)) {
             return;
         }
         let v = self.st.in_voice.entry(g).or_default();
-        // one delivered after being offline may be long over
-        let now = now_millis().saturating_sub(ts) <= RING_TIMEOUT.as_millis() as u64;
-        let opens = joined && now && v.is_empty();
-        if joined {
-            v.insert(from);
-        } else {
-            v.remove(&from);
-        }
+        match room {
+            Some(room) => v.insert(who, room),
+            None => v.remove(&who),
+        };
         self.dirty = true;
         self.emit_group(&g);
-        if opens {
-            self.alert_voice(&from, &g);
-        }
     }
 
     /// Calls that rang for too long: theirs is missed, ours is given up.

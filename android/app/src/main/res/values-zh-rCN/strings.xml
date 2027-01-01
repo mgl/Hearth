@@ -58,5 +58,6 @@
     <string name="edited">已编辑</string>
     <string name="forwarded">已转发</string>
     <string name="message">消息</string>
+    <string name="read_only">只有部分成员可以在此频道发言。</string>
     <string name="send">发送</string>
 </resources>

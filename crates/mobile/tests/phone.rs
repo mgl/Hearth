@@ -238,9 +238,45 @@ async fn a_phone_joins_a_computer_and_writes() {
     })
     .await;
     call(&bob, main.me, &phone, &id).await;
+    enter(&bob, &main, &phone).await;
     phone.stop();
     soon("the end", async { while phone.next().await.is_some() {} }).await;
     let _ = std::fs::remove_dir_all(dirs);
+}
+
+/// The phone enters one of the voice rooms of a group.
+async fn enter(bob: &ClientHandle, main: &ClientHandle, phone: &Client) {
+    main.send(Command::CreateGroup {
+        name: "Club".into(),
+        members: vec![bob.me],
+    });
+    let group = event(main, "the group", |e| match e {
+        Event::Group(g) => Some(g.id),
+        _ => None,
+    })
+    .await;
+    let name = "Quiet".to_string();
+    main.send(Command::AddRoom { group, name });
+    let club = shows(phone, "two rooms", |c| {
+        let mut all = c.home().conversations.into_iter();
+        all.find(|c| c.rooms.len() == 2)
+    })
+    .await;
+    phone.enter(club.id.clone(), "Quiet".into());
+    event(bob, "the phone in the room", |e| match e {
+        Event::Group(g) => {
+            let quiet = g.rooms.iter().find(|r| r.name == "Quiet")?;
+            (quiet.people == [main.me]).then_some(())
+        }
+        _ => None,
+    })
+    .await;
+    let call = shows(phone, "the call", |c| c.home().in_call).await;
+    assert_eq!(
+        (call.title, call.conversation),
+        ("Club · Quiet".into(), club.id)
+    );
+    phone.hang_up();
 }
 
 /// Bob calls, twice, and sends back what he hears of the phone.

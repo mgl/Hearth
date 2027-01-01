@@ -10,6 +10,7 @@ use crate::group::{Group, GroupEdit, Person};
 use crate::media::MediaShared;
 use crate::net::{Net, NetEvent};
 use crate::picture::is_picture;
+use crate::rights::*;
 use crate::rt::{self, Instant};
 use crate::store::*;
 use crate::text::{Text, text};
@@ -48,8 +49,10 @@ mod lifetime;
 mod limits;
 mod linking;
 mod messages;
+mod moderation;
 mod notes;
 mod notices;
+mod past;
 mod people;
 mod privacy;
 mod reading;
@@ -880,7 +883,59 @@ impl Engine {
             Command::StartCall(peer) => self.start_call(peer),
             Command::AcceptCall(call) => self.accept_call(call),
             Command::DeclineCall(call) => self.decline_call(call),
-            Command::JoinVoice(g) => self.join_voice(g),
+            Command::JoinVoice(g) => self.join_any_voice(g),
+            Command::JoinRoom { group, room } => self.join_voice(group, &room),
+            Command::AddRoom { group, name } => self.add_room(group, &name),
+            Command::RemoveRoom { group, name } => {
+                self.edit_group(group, GroupEdit::RemoveRoom(name));
+            }
+            Command::SetRoomAccess { group, name, enter } => {
+                self.edit_group(group, GroupEdit::SetRoom(Room { name, enter }));
+            }
+            Command::SetChannelAccess {
+                group,
+                name,
+                read,
+                write,
+            } => self.set_channel(group, Channel { name, read, write }),
+            Command::SetRole {
+                group,
+                id,
+                name,
+                color,
+                moderates,
+            } => {
+                let role = Role {
+                    id: 0,
+                    name,
+                    color,
+                    moderates,
+                };
+                self.set_role(group, id, role);
+            }
+            Command::RemoveRole { group, id } => {
+                self.edit_group(group, GroupEdit::RemoveRole(id));
+            }
+            Command::GiveRole {
+                group,
+                id: role,
+                member,
+                on,
+            } => {
+                self.edit_group(group, GroupEdit::GiveRole { role, member, on });
+            }
+            Command::BanGroupMember {
+                group,
+                member,
+                messages,
+            } => self.ban(group, member, messages),
+            Command::UnbanGroupMember { group, member } => {
+                self.edit_group(group, GroupEdit::Unban(member));
+            }
+            Command::RemoveMessage { group, id } => self.remove_messages(group, &[id]),
+            Command::GivePast { group, on } => {
+                self.edit_group(group, GroupEdit::Past(on));
+            }
             Command::LeaveCall => self.end_call(),
             Command::SetMuted(m) => self.set_muted(m),
             Command::SetDeafened(d) => self.set_deafened(d),

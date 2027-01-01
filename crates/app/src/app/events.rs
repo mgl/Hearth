@@ -433,9 +433,9 @@ impl HearthApp {
         let current = self.current == Some(conv);
         if current
             && let Some(ch) = &self.channel
-            && !g.channels.contains(ch)
+            && g.channel(ch).is_none()
         {
-            let first = g.channels.first().cloned();
+            let first = g.first_channel();
             self.show(self.current, first, window, cx);
         }
         let taken = g.accepted && self.is_request(conv);

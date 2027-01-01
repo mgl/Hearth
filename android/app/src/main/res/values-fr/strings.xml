@@ -58,5 +58,6 @@
     <string name="edited">modifié</string>
     <string name="forwarded">Transféré</string>
     <string name="message">Message</string>
+    <string name="read_only">Seuls certains membres écrivent dans ce salon.</string>
     <string name="send">Envoyer</string>
 </resources>

@@ -31,7 +31,8 @@ above, so the relay never sees their headers:
   group's later envelopes nor find its calls. Members keep the last
   two secrets to open envelopes sent before they heard of the change.
 - All look like random bytes: the relay cannot tell a direct message from a
-  group message, except by the number of recipients. Sizes do tell the first
+  group message, except by the number of recipients. A channel that only some
+  members read has fewer: the relay sees how many, and which mailboxes. Sizes do tell the first
   messages of a session (10 kB, which other messages may have too) and a
   half of an ML-KEM exchange (1 kB more).
 - The relay does not tell a recipient who sent a message, and does not keep

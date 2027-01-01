@@ -523,7 +523,7 @@ fn media_and_framing_layouts_as_recorded() {
     lines.push((
         "constants".into(),
         format!(
-            "proto={PROTOCOL_VERSION} media={:?} alpn={}",
+            "proto={PROTOCOL_VERSION} media={:?} alpn={} {}",
             [
                 MediaKind::Voice,
                 MediaKind::Video,
@@ -531,7 +531,8 @@ fn media_and_framing_layouts_as_recorded() {
                 MediaKind::Sound
             ]
             .map(|k| k as u8),
-            String::from_utf8_lossy(ALPN)
+            String::from_utf8_lossy(ALPN),
+            String::from_utf8_lossy(&TCP_ALPN.join(&b','))
         ),
     ));
     golden("layouts.txt", &lines);

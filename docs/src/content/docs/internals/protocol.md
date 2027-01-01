@@ -11,14 +11,19 @@ A client opens one connection to the relay. On it:
   length, then a postcard-encoded message, at most 256 KiB.
 - **Unreliable datagrams** carry call media.
 
-Desktop apps use QUIC (ALPN `hearth/1`). Browsers use WebTransport (ALPN `h3`,
-path `/hearth`) on the same UDP port.
+Desktop apps use QUIC. Browsers use WebTransport (path `/hearth`) on the same UDP
+port. Both announce HTTP/3 (ALPN `h3`): the relay tells an app by the stream that
+it opens at once, where a browser first sends its settings.
 
 When a network blocks UDP, both turn to the TCP port of the same number: the
 desktop app with TLS, through the HTTP proxy of the system or of the settings if
 there is one, and the browser with a WebSocket (`wss://host:port/hearth`) if the
-relay has a CA certificate. The control stream and the datagrams then share the connection, as `[kind u8][len u16][payload]` records.
+relay has a CA certificate. There, both announce HTTP/1.1, and the app HTTP/2 as well, by which the relay knows it.
+The control stream and the datagrams then share the connection, as `[kind u8][len u16][payload]` records.
 Datagrams that do not fit in the queue are dropped, as on QUIC.
+
+What a TLS connection shows in clear is the host name of the relay and these
+protocols. Neither names the app.
 
 ## Authentication
 
@@ -52,8 +57,9 @@ relay refuses anything on the wrong one (`BadRequest`).
 3. **Groups** use **Sender Keys**: each device of a member has one hash chain
    per group, and a key for each reader that proves who writes, sent to the
    others over the pairwise sessions. The keys rotate whenever membership changes, so a removed member
-   cannot read later messages. The group itself (name, members, channels,
-   administrators) is a state that administrators send to everyone, ordered so
+   cannot read later messages. A channel that not everyone reads has
+   [chains of its own](../../security/encryption/#roles-and-channels). The group itself (name, members, channels,
+   roles, administrators) is a state that administrators send to everyone, ordered so
    that members agree without the relay's help
    ([how](../../security/encryption/#group-administrators)).
 4. The client seals the result ([sealed envelopes](../../security/metadata/#sealed-envelopes)):

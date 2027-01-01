@@ -85,6 +85,11 @@ and give `relay.example.org:443` as the address. A proxy that inspects TLS
 cannot pass itself off as the relay: the app checks the relay's certificate
 hash and refuses the connection.
 
+Port 443 is also the most discreet. To the network, the app then connects to
+`relay.example.org` as a browser does to a web site: nothing in clear names Hearth.
+This does not hide the relay from [someone who looks for
+it](../../security/limits/#what-the-network-can-learn).
+
 ## Browsers
 
 The browser client reaches the relay over WebTransport, which needs a

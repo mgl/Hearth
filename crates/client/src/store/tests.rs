@@ -335,6 +335,8 @@ fn message(id: u8, attachment: Option<AttachmentView>) -> MessageView {
         call: None,
         preview: None,
         forwarded: false,
+        removed: None,
+        given: None,
     }
 }
 
@@ -713,7 +715,8 @@ fn outgoing() -> Outgoing {
 #[test]
 fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     let (dir, mut s, mut st) = two_conversations();
-    st.in_voice.insert([1; 16], [st.me].into());
+    st.in_voice
+        .insert([1; 16], [(st.me, "general".into())].into());
     st.entered = Some([1; 16]);
     st.uploads.insert([1; 16], outgoing());
     st.saves.insert([1; 16], (A, "b".into()));
@@ -757,7 +760,9 @@ fn a_backup_made_by_someone_else_starts_nothing() {
     theirs.saves.insert([1; 16], (A, "/where/they/like".into()));
     theirs.preferences.downloads = Some("there".into());
     theirs.entered = Some([1; 16]);
-    theirs.in_voice.insert([1; 16], [theirs.me].into());
+    theirs
+        .in_voice
+        .insert([1; 16], [(theirs.me, "general".into())].into());
     theirs.proxy.mode = crate::api::ProxyMode::Manual;
     let file = postcard::to_allocvec(&(Pages::default(), &theirs)).unwrap();
     let sealer = super::seal::Sealer::create(Some("pass")).unwrap();
@@ -917,7 +922,8 @@ fn a_device_takes_the_whole_copy() {
     st.files.insert(m.id, file);
     st.push_history(m);
     st.mark_seen([7; 16]);
-    st.in_voice.insert([1; 16], [other.me].into());
+    st.in_voice
+        .insert([1; 16], [(other.me, "general".into())].into());
 
     let mut new = State::new(0);
     new.list_sent.insert(other.me, 1);

@@ -79,7 +79,9 @@ impl Engine {
     pub(super) fn group_message(&mut self, gm: GroupMessage, ts: u64) {
         // the relay's name for them is their device
         let from = self.owner(&gm.sender);
-        let group = self.st.groups.get(&gm.group);
+        // that of a channel, perhaps
+        let g = self.st.group_of_key(&gm.group).unwrap_or(gm.group);
+        let group = self.st.groups.get(&g);
         let member = |p: &IdentityKey| group.is_some_and(|g| g.state.members.contains(p));
         let from = from.filter(member);
         let (from, result) = match from {
@@ -92,15 +94,15 @@ impl Engine {
             Ok(plain) => {
                 if let Ok(content) = decode(&plain) {
                     if from != self.me() {
-                        self.pass_on_group(gm.group, &gm.sender, from, &content);
+                        self.pass_on_group(g, &gm.sender, from, &content);
                     }
-                    self.group_content(gm.group, from, ts, content);
+                    self.group_content(g, from, ts, content, &gm.group);
                 }
             }
             Err(CryptoError::NoSession) => {
                 // the sender key (or group invite) has not arrived yet
-                for g in self.st.keep_for_later(PendingGroup { msg: gm, ts }) {
-                    self.unopened(g);
+                for key in self.st.keep_for_later(PendingGroup { msg: gm, ts }) {
+                    self.unopened(self.st.group_of_key(&key).unwrap_or(key));
                 }
             }
             Err(e) => tracing::debug!("group message rejected: {e}"),
@@ -108,25 +110,41 @@ impl Engine {
     }
 
     /// `from`, a member, says `content` in `g`: we do too, from another
-    /// device.
+    /// device. `key` is the name of the sender key it came under.
     pub(super) fn group_content(
         &mut self,
         g: GroupId,
         from: IdentityKey,
         ts: u64,
         content: GroupContent,
+        key: &GroupId,
     ) {
         let conv = ConvId::Group(g);
         match content {
             GroupContent::Message { channel, message } => {
-                self.said_in(g, channel, from, ts, message, false);
+                self.said_in(g, channel, from, ts, (message, false), key);
             }
             GroupContent::Forwarded { channel, message } => {
-                self.said_in(g, channel, from, ts, message, true);
+                self.said_in(g, channel, from, ts, (message, true), key);
             }
             GroupContent::Change { id, change } => {
-                if self.takes(conv, from, 1.0, ts) {
+                if !self.takes(conv, from, 1.0, ts) {
+                    return;
+                }
+                let m = self.st.history.get(&conv).into_iter().flatten();
+                let channel = m.rev().find(|m| m.id == id).and_then(|m| m.channel.clone());
+                let state = &self.st.groups[&g].state;
+                let may = channel.is_some_and(|c| match change {
+                    Change::Pin { .. } => state.writes(&from, &c),
+                    _ => state.reads(&from, &c),
+                });
+                if may {
                     self.changed(conv, from, id, &change);
+                }
+            }
+            GroupContent::Remove { ids } => {
+                if self.takes(conv, from, 1.0, ts) {
+                    self.messages_removed(g, from, &ids);
                 }
             }
         }
@@ -138,15 +156,28 @@ impl Engine {
         channel: String,
         from: IdentityKey,
         ts: u64,
-        message: Message,
-        forwarded: bool,
+        (message, forwarded): (Message, bool),
+        key: &GroupId,
     ) {
         let conv = ConvId::Group(g);
-        let channels = &self.st.groups[&g].state.channels;
-        let there = channels.contains(&channel);
-        let channel = there.then_some(channel);
-        let channel = channel.unwrap_or_else(|| channels[0].clone());
-        if from == self.me() {
+        let me = self.me();
+        let state = &self.st.groups[&g].state;
+        // one we do not know: it was removed, or we have yet to hear of it
+        let open = || state.channels.iter().find(|c| c.read == Access::Everyone);
+        let Some(channel) = state.channel(&channel).or_else(open) else {
+            return;
+        };
+        // whoever wrote may not know yet that it is no longer for everyone,
+        // but the key of a channel is for no other
+        let sealed_for_it = *key == g || *key == state.key_of(channel);
+        let channel = channel.name.clone();
+        if !sealed_for_it || !state.reads(&me, &channel) {
+            return;
+        }
+        if !state.writes(&from, &channel) {
+            return self.may_not_write(conv, from, ts);
+        }
+        if from == me {
             self.said_elsewhere(conv, Some(channel), message, forwarded);
         } else {
             self.incoming(conv, Some(channel), from, ts, message, forwarded);
@@ -239,9 +270,11 @@ impl Engine {
             DirectContent::CallKey { call, epoch, key } => {
                 self.peer_media_key(from, call, epoch, &key)
             }
-            DirectContent::VoicePresence { group, joined } => {
-                self.peer_presence(from, ts, group, joined)
+            DirectContent::VoicePresence { group, room } => {
+                self.peer_presence(from, ts, group, room)
             }
+            DirectContent::Expel { group, member, ban } => self.expelled(from, group, member, ban),
+            DirectContent::Past { group, messages } => self.past(from, group, messages),
         }
     }
 }

@@ -77,8 +77,8 @@ impl HearthApp {
         let groups = self.groups.values().filter(|g| g.accepted);
         let channels = groups.flat_map(|g| {
             g.channels.iter().map(|ch| {
-                let name = format!("{} · #{ch}", g.name);
-                (ConvId::Group(g.id), Some(ch.clone()), name)
+                let name = format!("{} · #{}", g.name, ch.name);
+                (ConvId::Group(g.id), Some(ch.name.clone()), name)
             })
         });
         let words: Vec<_> = query.split_whitespace().collect();

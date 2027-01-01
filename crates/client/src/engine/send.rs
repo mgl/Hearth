@@ -128,9 +128,11 @@ impl Engine {
         self.request_keys(to);
     }
 
+    /// Say `content` to those who read `channel`.
     pub(super) fn group_send(
         &mut self,
         g: GroupId,
+        channel: &str,
         content: GroupContent,
         msg: Option<(ConvId, MsgId)>,
     ) {
@@ -138,18 +140,20 @@ impl Engine {
             return;
         }
         let me = self.me();
-        let Some((members, secret)) = self
-            .st
-            .groups
-            .get(&g)
-            .map(|gr| (gr.state.members.clone(), gr.state.secret))
-        else {
+        let Some(state) = self.st.groups.get(&g).map(|gr| &gr.state) else {
             return;
         };
+        let Some(key_name) = state.channel(channel).map(|c| state.key_of(c)) else {
+            return;
+        };
+        let secret = state.secret;
+        let members = state.members.iter().copied();
+        let mut readers: Vec<_> = members
+            .filter(|m| *m != me && state.reads(m, channel))
+            .collect();
         // who reads it: our other devices do as one more person
         let mut devices = self.other_devices();
         let several = !devices.is_empty();
-        let mut readers: Vec<_> = members.into_iter().filter(|m| *m != me).collect();
         // someone whose devices we do not know yet stands for them
         let mut unknown = Vec::new();
         let mut to: Vec<_> = devices.iter().map(|d| (*d, me)).collect();
@@ -165,15 +169,20 @@ impl Engine {
         if several {
             readers.push(me);
         }
-        let own = self.st.own_keys.entry(g).or_insert_with(|| OwnGroupKey {
-            key: OwnSenderKey::generate(),
-            sent_to: BTreeSet::new(),
-        });
+        let own = self
+            .st
+            .own_keys
+            .entry(key_name)
+            .or_insert_with(|| OwnGroupKey {
+                key: OwnSenderKey::generate(),
+                sent_to: BTreeSet::new(),
+            });
         let key = own.key.clone();
         to.retain(|(d, _)| own.sent_to.insert(*d));
         let mut people = unknown.clone();
         people.retain(|p| own.sent_to.insert(*p));
-        let given = |reader: &IdentityKey| DirectContent::SenderKey(key.distribution(g, reader));
+        let given =
+            |reader: &IdentityKey| DirectContent::SenderKey(key.distribution(key_name, reader));
         for (d, reader) in to {
             self.send_to_device(d, given(&reader), None);
         }
@@ -181,8 +190,8 @@ impl Engine {
             self.send_direct(p, given(&p), None);
         }
         let Ok(plain) = encode(&content) else { return };
-        let own = self.st.own_keys.get_mut(&g).unwrap();
-        let gm = own.key.encrypt(g, self.id.public, &readers, &plain);
+        let own = self.st.own_keys.get_mut(&key_name).unwrap();
+        let gm = own.key.encrypt(key_name, self.id.public, &readers, &plain);
         if devices.is_empty() && unknown.is_empty() {
             if let Some((conv, id)) = msg {
                 self.set_status(conv, id, MessageStatus::Sent);

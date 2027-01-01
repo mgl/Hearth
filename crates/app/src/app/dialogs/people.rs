@@ -57,7 +57,7 @@ impl HearthApp {
             Some(Link::Group(invite)) => {
                 let conv = ConvId::Group(invite.group);
                 let known = self.groups.get(&invite.group);
-                let channel = known.and_then(|g| g.channels.first().cloned());
+                let channel = known.and_then(|g| g.first_channel());
                 self.client.send(Command::JoinGroup(invite));
                 if channel.is_some() {
                     self.select(Some(conv), channel, window, cx);
@@ -266,7 +266,7 @@ impl HearthApp {
             .peekable();
         common.peek()?;
         let rows = common.map(|g| {
-            let (conv, channel) = (ConvId::Group(g.id), g.channels.first().cloned());
+            let (conv, channel) = (ConvId::Group(g.id), g.first_channel());
             nav_row(format!("common-{}", hex(&g.id)), g.name.clone(), false, p)
                 .role(Role::Button)
                 .child(self.group_face(&g.id, 24., p))

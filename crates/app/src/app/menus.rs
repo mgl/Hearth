@@ -212,12 +212,22 @@ impl HearthApp {
     ) -> E {
         e.on_menu(cx.listener(move |this, at: &Point<Pixels>, window, cx| {
             cx.stop_propagation();
-            let groups = this.about_person(who, cx);
+            let group = match this.current {
+                Some(ConvId::Group(g)) => Some(g),
+                _ => None,
+            };
+            let groups = this.about_person(who, group, cx);
             this.open_menu(*at, groups, window, cx);
         }))
     }
 
-    fn about_person(&self, who: IdentityKey, cx: &mut Context<Self>) -> Groups {
+    fn about_person(
+        &self,
+        who: IdentityKey,
+        group: Option<GroupId>,
+        cx: &mut Context<Self>,
+    ) -> Groups {
+        let member = group.map_or(Vec::new(), |g| self.about_member(g, who, cx));
         let profile = Self::acts(
             item(I::User, t!("Profile")),
             move |this, window, cx| this.open_profile(who, window, cx),
@@ -226,7 +236,7 @@ impl HearthApp {
         let id = identity_to_string(&who);
         if who == self.me {
             let id = copies(item(I::Copy, t!("Copy my ID")), id);
-            return vec![vec![profile], vec![id]];
+            return vec![vec![profile], vec![id], member];
         }
         let p = Pal::of(cx);
         let blocked = self.blocked.contains_key(&who);
@@ -262,7 +272,7 @@ impl HearthApp {
             true => self.sends_item(item(I::Ban, t!("Unblock")), Command::Unblock(who)),
             false => self.sends_item(danger(I::Ban, t!("Block"), p), Command::Block(who)),
         };
-        vec![first, second, vec![block]]
+        vec![first, second, member, vec![block]]
     }
 
     /// The menu of a member of a group: what concerns the group before what
@@ -275,10 +285,7 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut groups = self.about_person(who, cx);
-        let block = groups.pop();
-        groups.push(self.about_member(group, who, cx));
-        groups.extend(block);
+        let groups = self.about_person(who, Some(group), cx);
         self.open_menu(at, groups, window, cx);
     }
 
@@ -295,7 +302,8 @@ impl HearthApp {
         };
         // seen on its own, a picture is only looked at, copied or saved
         let acts = !self.is_request(m.conv) && self.viewer.is_none();
-        let answered = acts && m.call.is_none();
+        let answered = acts && m.call.is_none() && m.removed.is_none();
+        let writes = self.writes_in(m.conv);
         // only if it was on a link: another was elsewhere
         let link = self.aimed.borrow_mut().take();
         let link = link.filter(|(was, _)| *was == at).map(|(_, link)| link);
@@ -352,12 +360,14 @@ impl HearthApp {
         }
         let mut answers = Vec::new();
         if answered {
-            answers.push(Self::acts(
-                item(I::Reply, t!("Reply")),
-                move |this, window, cx| this.compose(Composing::Reply(id.into()), window, cx),
-                cx,
-            ));
-            if !quote.is_empty() {
+            if writes {
+                answers.push(Self::acts(
+                    item(I::Reply, t!("Reply")),
+                    move |this, window, cx| this.compose(Composing::Reply(id.into()), window, cx),
+                    cx,
+                ));
+            }
+            if writes && !quote.is_empty() {
                 answers.push(Self::acts(
                     item(I::Quote, label),
                     move |this, window, cx| this.quote(id, quote.clone(), window, cx),
@@ -381,7 +391,7 @@ impl HearthApp {
                     cx,
                 ));
             }
-            if m.outgoing {
+            if m.outgoing && writes {
                 answers.push(Self::acts(
                     item(I::Pencil, t!("Edit")),
                     move |this, window, cx| this.compose(Composing::Edit(id), window, cx),
@@ -390,7 +400,7 @@ impl HearthApp {
             }
         }
         let mut keep = Vec::new();
-        if answered && matches!(m.status, MessageStatus::Sent | MessageStatus::Received) {
+        if answered && writes && matches!(m.status, MessageStatus::Sent | MessageStatus::Received) {
             let on = !m.pinned();
             let pin = match on {
                 true => item(I::Pin, t!("Pin")),
@@ -409,15 +419,23 @@ impl HearthApp {
         }
         let mut delete = Vec::new();
         if acts {
-            let label = match m.outgoing && m.call.is_none() {
-                true => t!("Delete"),
-                false => t!("Delete for me"),
-            };
-            delete.push(Self::acts(
-                danger(I::Trash, label, Pal::of(cx)),
-                move |this, window, cx| this.delete_message(&m, window, cx),
-                cx,
-            ));
+            let (conv, ours) = (m.conv, m.outgoing && answered);
+            if !ours {
+                let forget = Command::DeleteMessage { conv, id };
+                let label = item(I::Eraser, t!("Delete for me"));
+                delete.push(self.sends_item(label, forget));
+            }
+            if ours || self.removes(&m) {
+                let label = match ours {
+                    true => t!("Delete"),
+                    false => t!("Delete for everyone…"),
+                };
+                delete.push(Self::acts(
+                    danger(I::Trash, label, Pal::of(cx)),
+                    move |this, window, cx| this.delete_message(&m, window, cx),
+                    cx,
+                ));
+            }
         }
         let groups = vec![links, file, texts, answers, keep, delete];
         self.open_menu(at, groups, window, cx);

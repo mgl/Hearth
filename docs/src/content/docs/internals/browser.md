@@ -76,7 +76,7 @@ See [Video](../video/) for the rest.
 
 | | Desktop | Browser |
 |---|---|---|
-| Transport | QUIC (`hearth/1`), TLS/TCP fallback | WebTransport over HTTP/3 |
+| Transport | QUIC, TLS/TCP fallback | WebTransport over HTTP/3 |
 | Cryptography | aws-lc-rs | RustCrypto (same protocol and wire format) |
 | Storage | Files encrypted with AES-256-GCM, crash-safe writes, OS file lock | IndexedDB, same encryption, Web Locks against a second tab |
 | Execution | Multi-threaded Tokio runtime | Client core in a Web Worker, UI on the page thread |

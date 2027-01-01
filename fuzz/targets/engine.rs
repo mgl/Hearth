@@ -5,11 +5,11 @@
 
 use hearth_client::fuzz::{
     Admin, Beat, Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
-    Part,
+    Part, Said,
 };
 use hearth_client::{
-    Audience, Callers, Command, ConvAlerts, ConvId, GroupId, GroupInvite, IdentityKey, Inviters,
-    Presence, Preview, Privacy, Reply, Sharing, Status, Tell,
+    Access, Audience, Callers, Channel, Command, ConvAlerts, ConvId, GroupId, GroupInvite,
+    IdentityKey, Inviters, Pin, Presence, Preview, Privacy, Reply, Role, Sharing, Status, Tell,
 };
 use hearth_crypto::media::{MediaKey, ProofKey};
 use hearth_crypto::sender_key::OwnSenderKey;
@@ -59,6 +59,15 @@ fn file(n: u8) -> FileRef {
     }
 }
 
+/// Everyone, or those with some of the first roles.
+fn access(n: u8) -> Access {
+    match n & 3 {
+        0 | 1 => Access::Everyone,
+        2 => Access::Only((0..u32::from(n >> 2 & 3)).collect()),
+        _ => Access::Only([number(n) as u32].into()),
+    }
+}
+
 fn change(n: u8, name: String) -> Change {
     let on = n & 1 == 0;
     match (n >> 1) % 6 {
@@ -69,13 +78,13 @@ fn change(n: u8, name: String) -> Change {
             on,
         },
         3 => Change::React { emoji: name, on },
-        4 => Change::Preview(Preview {
-            url: "https://example.org/".into(),
+        4 => Change::Pin { on, at: number(n) },
+        _ => Change::Preview(Preview {
+            url: name.clone(),
             title: name.clone(),
             text: name,
-            picture: on.then(|| vec![n; 64].into()),
+            picture: None,
         }),
-        _ => Change::Pin { on, at: number(n) },
     }
 }
 
@@ -111,14 +120,14 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     .or_insert_with(OwnSenderKey::generate);
                 bench.group_message(key.encrypt(group, from, &[me], &encode(&c).unwrap()));
             };
-            match what % 26 {
+            match what % 29 {
                 0 | 1 => {
                     let message = Message {
                         reply: (b % 2 == 0).then(|| Reply {
                             to: [a >> 2 & 3; 16],
                             quote: (b % 4 == 0).then(|| name.clone()),
                         }),
-                        file: (what % 26 == 1).then(|| file(b)),
+                        file: (what % 29 == 1).then(|| file(b)),
                         lifetime: (b % 3 == 0).then_some(b.into()),
                         ..Message::text(id, ts, name)
                     };
@@ -169,10 +178,28 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         picture: None,
                         link: (b % 5 == 0).then_some([a; 16]),
                         members: some,
-                        channels: vec![name.clone(); 1 + usize::from(b % 2)],
+                        channels: (0..=b % 2)
+                            .map(|i| Channel {
+                                read: access(a >> (4 * i)),
+                                write: access(b >> (4 * i)),
+                                name: NAMES[usize::from(b.wrapping_add(i) % 4)].into(),
+                            })
+                            .collect(),
+                        rooms: vec![name.as_str().into(); usize::from(a % 3)],
+                        roles: (0..b >> 6)
+                            .map(|i| Role {
+                                id: u32::from(i % 2),
+                                name: name.clone(),
+                                color: a,
+                                moderates: i == 0,
+                            })
+                            .collect(),
+                        holders: [(from, [0, 1].into()), (other, [u32::from(a % 3)].into())].into(),
+                        banned: vec![everyone[usize::from(b >> 4 & 3)]; usize::from(b >> 7)],
                         name,
                         secret: [who >> 6; 32],
                         lifetime: (b % 3 == 0).then_some(b.into()),
+                        past: a < 128,
                     };
                     match b % 8 {
                         5 => bench.own(Own::Group(state)),
@@ -193,15 +220,19 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         command: Box::new(command),
                         at,
                     };
-                    bench.own(match a >> 2 & 7 {
+                    bench.own(match a >> 2 & 15 {
+                        8 => Own::Expelled {
+                            group,
+                            member: other,
+                        },
                         0 => did(Command::MarkRead(conv)),
                         1 => did(Command::Block(other)),
                         2 => did(Command::LeaveGroup(group)),
                         3 => did(Command::AddContact { id: other, name }),
                         4 => Own::Call(call),
                         5 => {
-                            let joined = b & 4 == 0;
-                            Own::Voice { group, joined }
+                            let room = (b & 4 == 0).then_some(name);
+                            Own::Voice { group, room }
                         }
                         6 => Own::HeardGroup {
                             group,
@@ -237,21 +268,22 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 }
                 7 | 8 if b % 4 == 0 => {
                     let change = change(b >> 2, name);
-                    match what % 24 {
+                    match what % 29 {
                         7 => bench.direct(from, DirectContent::Change { id, change }),
                         _ => say(bench, GroupContent::Change { id, change }),
                     }
                 }
                 7 | 8 => {
                     let message = Message {
-                        file: (what % 24 == 8).then(|| file(b)),
+                        file: (what % 29 == 8).then(|| file(b)),
                         ..Message::text(id, ts, name.clone())
                     };
+                    let channel = name;
                     say(
                         bench,
-                        GroupContent::Message {
-                            channel: name,
-                            message,
+                        match b & 64 == 0 {
+                            true => GroupContent::Message { channel, message },
+                            false => GroupContent::Forwarded { channel, message },
                         },
                     )
                 }
@@ -303,8 +335,8 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     bench.direct(from, DirectContent::CallKey { call, epoch, key })
                 }
                 13 => {
-                    let joined = a % 2 == 0;
-                    bench.direct(from, DirectContent::VoicePresence { group, joined })
+                    let room = (a % 2 == 0).then_some(name);
+                    bench.direct(from, DirectContent::VoicePresence { group, room })
                 }
                 // what we do
                 14 => bench.command(Command::CreateGroup {
@@ -352,7 +384,12 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                             on,
                         },
                         Change::Pin { on, .. } => Command::PinMessage { conv, id, on },
-                        Change::Preview(p) => Command::SetLinkPreviews(p.picture.is_some()),
+                        Change::Preview(p) => Command::Forward {
+                            conv,
+                            id,
+                            to: ConvId::Group(group),
+                            channel: Some(p.title),
+                        },
                     });
                 }
                 24 => {
@@ -384,6 +421,94 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         reply: None,
                     })
                 }
+                // who moderates, and what they do
+                26 => match b % 4 {
+                    0 => say(
+                        bench,
+                        GroupContent::Remove {
+                            ids: vec![id, [b >> 2 & 3; 16]],
+                        },
+                    ),
+                    1 => bench.command(Command::RemoveMessage { group, id }),
+                    2 => bench.command(Command::BanGroupMember {
+                        group,
+                        member: other,
+                        messages: b < 128,
+                    }),
+                    _ => bench.direct(
+                        from,
+                        DirectContent::Expel {
+                            group,
+                            member: other,
+                            ban: b < 128,
+                        },
+                    ),
+                },
+                27 => {
+                    let said = Said {
+                        from: other,
+                        channel: name.clone(),
+                        message: Message {
+                            file: (a >= 128).then(|| file(b)),
+                            lifetime: (b % 3 == 0).then_some(b.into()),
+                            ..Message::text(id, ts, name.clone())
+                        },
+                        edited: a & 64 == 0,
+                        reactions: vec![(name.clone(), some)],
+                        pin: (b % 2 == 0).then_some(Pin {
+                            on: true,
+                            by: from,
+                            at: ts,
+                        }),
+                        preview: (b % 5 == 0).then(|| Preview {
+                            url: name.clone(),
+                            title: name.clone(),
+                            text: String::new(),
+                            picture: None,
+                        }),
+                        forwarded: b % 7 == 0,
+                    };
+                    let messages = vec![said; 1 + usize::from(a >> 5 & 1)];
+                    bench.direct(from, DirectContent::Past { group, messages })
+                }
+                // what an administrator settles
+                28 => bench.command(match a % 9 {
+                    0 => Command::AddRoom { group, name },
+                    1 => Command::RemoveRoom { group, name },
+                    2 => Command::SetRoomAccess {
+                        group,
+                        name,
+                        enter: access(b),
+                    },
+                    3 => Command::SetChannelAccess {
+                        group,
+                        name,
+                        read: access(b),
+                        write: access(b >> 4),
+                    },
+                    4 => Command::SetRole {
+                        group,
+                        id: (b < 128).then_some(u32::from(b >> 2 & 3)),
+                        name,
+                        color: b,
+                        moderates: a < 128,
+                    },
+                    5 => Command::RemoveRole {
+                        group,
+                        id: u32::from(b & 3),
+                    },
+                    6 => Command::GiveRole {
+                        group,
+                        id: u32::from(b & 3),
+                        member: from,
+                        on: b < 128,
+                    },
+                    7 => Command::UnbanGroupMember {
+                        group,
+                        member: from,
+                    },
+                    _ => Command::GivePast { group, on: b < 128 },
+                }),
                 21 if a % 2 == 0 => bench.command(Command::AddContact { id: from, name }),
                 21 => bench.command(Command::RemoveContact(from)),
                 23 if a % 4 == 0 => bench.command(Command::Block(from)),
@@ -408,7 +533,8 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         _ => Command::ClearHistory(conv),
                     });
                 }
-                22 if a % 4 < 2 => bench.command(Command::JoinVoice(group)),
+                22 if a % 4 == 0 => bench.command(Command::JoinRoom { group, room: name }),
+                22 if a % 4 == 1 => bench.command(Command::JoinVoice(group)),
                 22 => bench.command(Command::AcceptCall(call)),
                 _ => bench.command(Command::LeaveCall),
             }

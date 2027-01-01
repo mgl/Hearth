@@ -101,7 +101,10 @@ impl Engine {
         let shared = |g: &&Group| g.accepted && g.state.members.contains(&from);
         let groups: Vec<_> = self.st.groups.values().filter(shared).cloned().collect();
         for g in groups {
-            if let Some(own) = self.st.own_keys.get_mut(&g.state.id) {
+            for key in g.state.keys() {
+                let Some(own) = self.st.own_keys.get_mut(&key) else {
+                    continue;
+                };
                 // our key goes with our next message
                 own.sent_to.remove(&from);
                 for d in self
@@ -212,8 +215,8 @@ mod tests {
             .iter()
             .map(|c| match c {
                 DirectContent::GroupState(s) => format!("state of {}", s.name),
-                DirectContent::VoicePresence { group, joined } => {
-                    format!("in voice: {} {joined}", *group == theirs)
+                DirectContent::VoicePresence { group, room } => {
+                    format!("in voice: {} {}", *group == theirs, room.is_some())
                 }
                 DirectContent::Lifetime(secs) => format!("{secs:?}"),
                 DirectContent::Profile { name, .. } => name.clone(),

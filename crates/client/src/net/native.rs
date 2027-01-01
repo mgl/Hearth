@@ -79,6 +79,12 @@ impl Addresses {
 /// signature is bound to.
 type Opened = (NativeLink, NativeSend, NativeRecv, [u8; 32]);
 
+/// The host of `server`: its name goes in clear, as for a web site.
+fn host(server: &str) -> &str {
+    let host = server.rsplit_once(':').map_or(server, |(host, _)| host);
+    host.trim_matches(['[', ']'])
+}
+
 /// Why neither QUIC nor TCP worked.
 fn both(quic: &anyhow::Error, tcp: &anyhow::Error) -> anyhow::Error {
     use quinn::ConnectionError::ConnectionClosed;
@@ -130,7 +136,7 @@ impl Connector {
         if proxy.mode == ProxyMode::Manual {
             let routes = Route::find(proxy, server).await;
             let stream = dial(&routes, server, None).await?;
-            return open_tcp(stream, pins.clone()).await;
+            return open_tcp(stream, server, pins.clone()).await;
         }
         // At once, not when TCP starts: the system may have to fetch and run
         // a script first.
@@ -155,13 +161,13 @@ impl Connector {
                 }
                 tracing::info!("net: {e:#}, trying through the proxy");
                 let stream = dial(&routes, server, None).await?;
-                return open_tcp(stream, pins.clone()).await;
+                return open_tcp(stream, server, pins.clone()).await;
             }
         };
-        let quic = self.open_quic(addr, pins.clone());
+        let quic = self.open_quic(addr, server, pins.clone());
         let tcp = async {
             let stream = dial(&routes.await?, server, Some(addr)).await?;
-            open_tcp(stream, pins.clone()).await
+            open_tcp(stream, server, pins.clone()).await
         };
         tokio::pin!(quic, tcp);
         let delay = match self.udp {
@@ -190,7 +196,7 @@ impl Connector {
         // When a network comes back, whichever knocks again first wins. TCP
         // would then carry the calls for as long as the session lasts.
         if over_tcp(&opened) && self.udp == Some(true) {
-            let quic = self.open_quic(addr, pins.clone());
+            let quic = self.open_quic(addr, server, pins.clone());
             if let Ok(Ok(o)) = tokio::time::timeout(QUIC_AGAIN, quic).await {
                 opened = o;
             }
@@ -211,6 +217,7 @@ impl Connector {
     fn open_quic(
         &mut self,
         addr: SocketAddr,
+        server: &str,
         pins: Pins,
     ) -> impl Future<Output = Result<Opened>> + use<> {
         let endpoint = match self.endpoints.get(&addr.is_ipv6()) {
@@ -227,9 +234,10 @@ impl Connector {
             }
         };
         let config = quic_config(pins);
+        let host = host(server).to_owned();
         async move {
             let conn = endpoint?
-                .connect_with(config?, addr, "hearth")?
+                .connect_with(config?, addr, &host)?
                 .await
                 .context("connect")?;
             let mut binding = [0u8; 32];
@@ -268,11 +276,13 @@ async fn dial(routes: &[Route], server: &str, addr: Option<SocketAddr>) -> Resul
     Err(error)
 }
 
-async fn open_tcp(stream: TcpStream, pins: Pins) -> Result<Opened> {
+async fn open_tcp(stream: TcpStream, server: &str, pins: Pins) -> Result<Opened> {
     hearth_proto::tcp::tune(&stream);
-    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config(pins)?));
+    let mut config = tls_config(pins)?;
+    config.alpn_protocols = TCP_ALPN.map(<[u8]>::to_vec).into();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
     let tls = connector
-        .connect(ServerName::try_from("hearth")?, stream)
+        .connect(ServerName::try_from(host(server))?.to_owned(), stream)
         .await
         .context("tls")?;
     let mut binding = [0u8; 32];
@@ -386,6 +396,7 @@ impl ServerCertVerifier for PinVerifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 
     fn next(a: &mut Addresses, all: &[&str]) -> String {
@@ -501,6 +512,32 @@ mod tests {
             ..Default::default()
         };
         hearth_server::start(config).await.unwrap()
+    }
+
+    /// What anyone on the way can read of a connection.
+    #[tokio::test]
+    async fn nothing_in_clear_names_the_app() {
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("localhost:{}", tcp.local_addr().unwrap().port());
+        let stream = TcpStream::connect(tcp.local_addr().unwrap()).await.unwrap();
+        let client = tokio::spawn(async move { open_tcp(stream, &server, Pins::default()).await });
+        let (mut from, _) = tcp.accept().await.unwrap();
+        let mut hello = vec![0; 4096];
+        let n = from.read(&mut hello).await.unwrap();
+        let holds = |what: &[u8]| hello[..n].windows(what.len()).any(|w| w == what);
+        assert!(holds(b"localhost"), "the name of the relay");
+        assert!(holds(b"\x02h2\x08http/1.1"), "as browsers");
+        assert!(!holds(b"hearth"));
+        client.abort();
+
+        assert_eq!(tls_config(Pins::default()).unwrap().alpn_protocols, [b"h3"]);
+        for (server, name) in [
+            ("relay.example:443", "relay.example"),
+            ("[::1]:7443", "::1"),
+            ("10.0.0.1:7443", "10.0.0.1"),
+        ] {
+            assert_eq!(host(server), name);
+        }
     }
 
     /// A network that blocks UDP costs QUIC's head start once.

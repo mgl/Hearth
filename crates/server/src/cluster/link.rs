@@ -285,7 +285,7 @@ async fn connect(
         let conn = async {
             anyhow::Ok(
                 endpoint
-                    .connect_with(config.clone(), addr, "hearth")?
+                    .connect_with(config.clone(), addr, "localhost")?
                     .await?,
             )
         };
@@ -482,7 +482,7 @@ mod tests {
         let shared = &relays[1].shared;
         let config = client_config(shared.certs.native_der.clone()).unwrap();
         let endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
-        let conn = endpoint.connect_with(config, relays[0].addr, "hearth");
+        let conn = endpoint.connect_with(config, relays[0].addr, "localhost");
         let conn = conn.unwrap().await.unwrap();
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
         let hello = Hello {

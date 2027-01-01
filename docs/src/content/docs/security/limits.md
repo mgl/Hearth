@@ -28,6 +28,16 @@ known; to report anything else, see
   has just added you an old list of your devices, until your first message to
   them.
 
+## What the network can learn
+
+- An internet provider, or whoever runs the network, sees that your device talks
+  to the relay: its address, its host name, when, and how much. Nothing they
+  read names Hearth, but they can block the address or the name.
+- The disguise is light. Someone who studies the traffic can tell it from a
+  web site: a call sends small packets at a steady pace, and a relay that is
+  probed answers with no page. A VPN hides the relay from the network, and
+  you from the relay.
+
 ## Your devices
 
 - Without a passphrase, the key of the state is stored beside it: whoever

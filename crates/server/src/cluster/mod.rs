@@ -47,7 +47,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Protocol name of the links, on the port clients use.
-pub const ALPN: &[u8] = b"hearth-cluster/1";
+pub const ALPN: &[u8] = b"link/1";
 /// Relays that hold each queue, bundle and file.
 const COPIES: usize = 2;
 /// How long a relay that starts waits for the others before it takes clients:

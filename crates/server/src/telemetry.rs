@@ -20,7 +20,7 @@ pub(crate) struct Metrics {
     /// Handshakes, by transport and result (`ok`, `failed`).
     pub handshakes: Counter<u64>,
     /// Connections turned away before the Hearth handshake, by transport and
-    /// reason (`limit`, `ip_limit`, `tls`, `protocol`, `webtransport`,
+    /// reason (`limit`, `ip_limit`, `tls`, `protocol`,
     /// `websocket`, `timeout`).
     pub rejected: Counter<u64>,
     /// End-to-end messages accepted, per recipient, by delivery

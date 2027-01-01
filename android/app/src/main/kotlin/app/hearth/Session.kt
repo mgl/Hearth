@@ -164,7 +164,7 @@ class Session(
         scope.launch(core) { what(c) }
     }
 
-    fun open(c: Conversation, channel: String? = c.channels.firstOrNull()) =
+    fun open(c: Conversation, channel: String? = c.channels.firstOrNull()?.name) =
         open(Place(c.id, channel))
 
     fun open(at: Place) {
@@ -198,6 +198,9 @@ class Session(
     }
 
     fun call(conversation: String) = tell { it.call(conversation) }
+
+    /** A voice room of a group. */
+    fun enter(conversation: String, room: String) = tell { it.enter(conversation, room) }
 
     fun answer(call: String) {
         outside.ringingOver(call)

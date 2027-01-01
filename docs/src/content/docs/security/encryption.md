@@ -32,7 +32,8 @@ sessions.
   proof for each reader: 16 bytes of HMAC-SHA256, under a key that only the
   writer and that reader have. No member can pass for another.
 - **Who reads**: keys change whenever someone leaves or is removed, who then
-  reads nothing more. A newcomer cannot read the past.
+  reads nothing more. A newcomer has no key to the past; the group may have
+  whoever lets them in [give them the last messages](#roles-and-channels).
 - **Who decides**: only the group's [administrators](#group-administrators)
   change it.
 
@@ -97,6 +98,31 @@ of changes that two administrators make at once.
 - Any administrator can add members, and remove those who are not older
   administrators.
   Name only people you trust with that.
+
+### Roles and channels
+
+Roles, bans, and whom each channel is for are part of the group's state, so only
+administrators change them. Each member's app applies them to what it receives.
+
+- **Who reads a channel**: a channel that not everyone reads has its own Sender
+  Keys, sent only to its readers and renewed when one of them leaves or loses
+  access. The others get none of its messages. Its name is in the state, which
+  all members have.
+- **Who writes**: the readers' apps drop what comes from someone who may not
+  write there.
+- **Voice rooms**: each has its own call, and apps give their media key only to
+  members who may enter it. Its identifier comes from the group's secret: a
+  member with a modified app can see on the relay that a call goes on in a room
+  closed to them, but not hear it.
+- **Moderators** do not change the state. They tell every member what they do,
+  and each app checks that they may. One who removes a member is obeyed at once,
+  but the group's secret changes only when an administrator is online: until
+  then, that member can still open the outside of the group's envelopes, not the
+  messages, whose keys changed.
+- **The last messages, given to a newcomer**, are a copy made by the
+  administrator who lets them in. Nothing proves who wrote them, nor that none is
+  missing: the app says who gave them.
+- **A ban** names an ID. Its owner can make another one.
 
 ### Invite links
 

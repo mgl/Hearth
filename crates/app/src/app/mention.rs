@@ -93,7 +93,7 @@ impl HearthApp {
 
     /// What to write to name a member of the open group.
     pub(super) fn mentioned_as(&self, who: &IdentityKey) -> Option<String> {
-        let ConvId::Group(g) = self.current.filter(|c| !self.is_request(*c))? else {
+        let ConvId::Group(g) = self.current.filter(|c| self.writes_in(*c))? else {
             return None;
         };
         let member = self.groups.get(&g)?.members.contains(who);

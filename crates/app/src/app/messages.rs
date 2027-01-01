@@ -108,6 +108,7 @@ pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
     let body = plain(&m.body);
     let line = body.lines().find(holds).or(body.lines().next());
     match (&m.attachment, line) {
+        _ if m.removed.is_some() => t!("Deleted message").into(),
         (_, Some(line)) => near(line, words).chars().take(200).collect(),
         (Some(a), None) if a.is_voice() => t!("Voice message").into(),
         (Some(a), None) => a.name.clone(),
@@ -353,6 +354,9 @@ impl HearthApp {
         if self.composing.is_some() || !self.composer.read(cx).value().is_empty() {
             return false;
         }
+        if !self.current.is_some_and(|c| self.writes_in(c)) {
+            return false;
+        }
         let editable = |m: &&MessageView| m.outgoing && !m.body.is_empty();
         let Some(id) = self.visible.iter().rev().find(editable).map(|m| m.id) else {
             return false;
@@ -434,8 +438,10 @@ impl HearthApp {
         let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
         let new_day = prev.is_none_or(|q| !same_day(q.ts, m.ts));
         let fresh = self.fresh == Some(m.id);
+        let past = self.past_line(prev, &m, p);
         let grouped = !new_day
             && !fresh
+            && past.is_none()
             && m.reply.is_none()
             && prev.is_some_and(|q| {
                 q.call.is_none() && q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000
@@ -450,6 +456,7 @@ impl HearthApp {
         v_flex()
             .w_full()
             .when(ix == 0, |d| d.children(self.forgotten_line(p, cx)))
+            .children(past)
             .when(new_day, |d| d.child(day_line(ts, p)))
             .when(fresh, |d| d.child(reading::fresh_line(p)))
             .child(row)
@@ -579,6 +586,15 @@ impl HearthApp {
                                 .child(t!("Forwarded")),
                         )
                     })
+                    .children(m.removed.map(|by| {
+                        let text = t!("Deleted by %{name}", name = self.name_of(&by));
+                        h_flex()
+                            .gap_1p5()
+                            .text_sm()
+                            .text_color(p.muted_fg)
+                            .child(icon(I::Trash, 13., p.muted_fg).flex_none())
+                            .child(div().flex_1().min_w_0().italic().child(text))
+                    }))
                     .when(!m.body.is_empty(), |d| {
                         d.child(
                             div()
@@ -671,6 +687,7 @@ impl HearthApp {
                 .child(div().flex_1().min_w_0().child(body))
         } else {
             let name = self.name_of(&m.from);
+            let color = self.role_color(&m.conv, &m.from, p).unwrap_or(p.fg);
             row.pt_3()
                 .pb_0p5()
                 .child(div().pt_0p5().child(self.person_beside(
@@ -694,7 +711,7 @@ impl HearthApp {
                                         .min_w_0()
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.fg)
+                                        .text_color(color)
                                         .hover(|s| s.underline()),
                                 )
                                 .child(small(fmt_clock(m.ts), p).flex_none()),
@@ -783,11 +800,38 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) {
         let (conv, id) = (m.conv, m.id);
-        if m.outgoing && m.call.is_none() {
+        if m.outgoing && m.call.is_none() && m.removed.is_none() {
             self.open_modal(Modal::DeleteMessage(conv, id), window, cx);
+        } else if self.removes(m) {
+            self.open_modal(Modal::RemoveMessage(Box::new(m.clone())), window, cx);
         } else {
             self.client.send(Command::DeleteMessage { conv, id });
         }
+    }
+
+    /// Whether we may delete this message of someone else for the group.
+    pub(super) fn removes(&self, m: &MessageView) -> bool {
+        let ConvId::Group(g) = m.conv else {
+            return false;
+        };
+        let group = self.groups.get(&g).filter(|g| g.accepted);
+        !m.outgoing && m.removed.is_none() && group.is_some_and(|g| g.may_delete(&m.from))
+    }
+
+    /// Where the messages given by who let us in start and end.
+    fn past_line(&self, prev: Option<&MessageView>, m: &MessageView, p: Pal) -> Option<Div> {
+        let before = prev.and_then(|q| q.given);
+        let text = match m.given {
+            given if given == before => return None,
+            Some(by) => t!(
+                "From before you joined. %{name} gave you these messages: only they vouch for \
+                 who wrote them.",
+                name = self.name_of(&by)
+            ),
+            None => t!("You joined the group."),
+        };
+        let line = div().w_full().max_w(px(COLUMN_W)).mx_auto().px_5().pt_4();
+        Some(line.child(small(text, p).text_center()))
     }
 
     /// Picks an emoji for the composer.
@@ -926,7 +970,8 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let top = if grouped { -14. } else { 4. };
-        let (id, outgoing) = (m.id, m.outgoing);
+        let (id, outgoing, removed) = (m.id, m.outgoing, m.removed.is_some());
+        let writes = self.writes_in(m.conv);
         let button = |name: &str, what: I, tip: Cow<'static, str>| {
             Button::new(format!("{name}-{}", hex(&id)))
                 .icon(what)
@@ -986,7 +1031,7 @@ impl HearthApp {
             button(
                 "delete",
                 I::Trash,
-                if outgoing {
+                if outgoing && !removed || self.removes(&m) {
                     t!("Delete")
                 } else {
                     t!("Delete for me")
@@ -1015,13 +1060,15 @@ impl HearthApp {
             .border_color(p.border)
             .bg(p.popover)
             .shadow_sm()
-            .child(reactions)
-            .child(compose(
-                button("reply", I::Reply, t!("Reply")),
-                Composing::Reply(id.into()),
-            ))
+            .when(!removed, |d| d.child(reactions))
+            .when(writes && !removed, |d| {
+                d.child(compose(
+                    button("reply", I::Reply, t!("Reply")),
+                    Composing::Reply(id.into()),
+                ))
+            })
             .children(copy)
-            .when(outgoing, |d| {
+            .when(outgoing && writes && !removed, |d| {
                 d.child(compose(
                     button("edit", I::Pencil, t!("Edit")),
                     Composing::Edit(id),

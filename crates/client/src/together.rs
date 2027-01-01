@@ -204,9 +204,10 @@ impl Together {
                 c.clone()
             }
             // one microphone, and one conversation to follow
-            Command::StartCall(_) | Command::AcceptCall(_) | Command::JoinVoice(_) => {
-                Command::LeaveCall
-            }
+            Command::StartCall(_)
+            | Command::AcceptCall(_)
+            | Command::JoinVoice(_)
+            | Command::JoinRoom { .. } => Command::LeaveCall,
             _ => return,
         };
         shared.clients.retain(|c| !c.is_closed());

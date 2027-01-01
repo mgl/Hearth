@@ -16,6 +16,7 @@ mod kept;
 mod people;
 mod picker;
 mod profile;
+mod rights;
 mod setup;
 mod status;
 
@@ -30,6 +31,7 @@ pub(super) use people::verified_mark;
 pub(super) use picker::Picker;
 pub(super) use profile::Sealed;
 use profile::{CheckDialog, PassphraseDialog};
+use rights::{AccessDialog, PutOutDialog, RoleDialog};
 use setup::SetupDialog;
 pub(super) use setup::{relay_example, relay_help};
 use status::StatusDialog;
@@ -43,9 +45,11 @@ pub(super) enum Modal {
         selected: BTreeSet<IdentityKey>,
         among: Picker,
     },
+    /// A text channel, or a voice room.
     AddChannel {
         group: GroupId,
         name: Entity<InputState>,
+        voice: bool,
     },
     RenameGroup {
         group: GroupId,
@@ -57,10 +61,15 @@ pub(super) enum Modal {
     },
     /// Remove a channel, for everyone.
     RemoveChannel(GroupId, String),
-    /// Remove someone from a group.
-    RemoveMember(GroupId, IdentityKey),
     /// Leave the call we are in for what this enters.
     LeaveCall(Command),
+    RemoveRoom(GroupId, String),
+    Access(AccessDialog),
+    Role(RoleDialog),
+    MemberRoles(GroupId, IdentityKey),
+    PutOut(PutOutDialog),
+    /// Delete a message of someone else for the group.
+    RemoveMessage(Box<MessageView>),
     /// The first questions: a name and a relay.
     Setup(SetupDialog),
     /// Choose the screen or the window to show.
@@ -106,6 +115,7 @@ impl Modal {
             | Self::RenameGroup { name, .. }
             | Self::RenameContact { name, .. } => Some(name),
             Self::Setup(d) => Some(&d.name),
+            Self::Role(d) => Some(&d.name),
             Self::Restore { passphrase, .. } => Some(passphrase),
             Self::Passphrase(d) => Some(&d.new[0]),
             Self::Check(d) => Some(&d.typed),
@@ -114,8 +124,12 @@ impl Modal {
             Self::Forward(d) => Some(&d.search),
             Self::AddMembers { .. }
             | Self::RemoveChannel(..)
-            | Self::RemoveMember(..)
             | Self::LeaveCall(_)
+            | Self::RemoveRoom(..)
+            | Self::Access(_)
+            | Self::MemberRoles(..)
+            | Self::PutOut(_)
+            | Self::RemoveMessage(_)
             | Self::ShareScreen
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
@@ -353,10 +367,12 @@ impl HearthApp {
                     }
                 });
             }
-            Modal::AddChannel { group, name } => {
-                let group = *group;
-                return self.with_name(name, MAX_CHANNEL_NAME, window, cx, |name| {
-                    Command::AddChannel { group, name }
+            Modal::Role(d) => return self.apply_role(d, window, cx),
+            Modal::AddChannel { group, name, voice } => {
+                let (group, voice) = (*group, *voice);
+                return self.with_name(name, MAX_CHANNEL_NAME, window, cx, |name| match voice {
+                    true => Command::AddRoom { group, name },
+                    false => Command::AddChannel { group, name },
                 });
             }
             Modal::RenameGroup { group, name } => {
@@ -406,12 +422,19 @@ impl HearthApp {
                 group: *group,
                 name: name.clone(),
             }),
-            Modal::RemoveMember(group, member) => self.client.send(Command::RemoveGroupMember {
-                group: *group,
-                member: *member,
-            }),
             // which leaves the other
             Modal::LeaveCall(next) => self.client.send(next.clone()),
+            Modal::RemoveRoom(group, name) => self.client.send(Command::RemoveRoom {
+                group: *group,
+                name: name.clone(),
+            }),
+            Modal::Access(d) => self.apply_access(d),
+            Modal::PutOut(d) => self.apply_put_out(d),
+            Modal::RemoveMessage(m) => {
+                if let ConvId::Group(group) = m.conv {
+                    self.client.send(Command::RemoveMessage { group, id: m.id });
+                }
+            }
             Modal::RemoveDevice(key, _) => self.client.send(Command::RemoveDevice(*key)),
             Modal::DeleteMessage(conv, id) => self.client.send(Command::DeleteMessage {
                 conv: *conv,
@@ -433,6 +456,7 @@ impl HearthApp {
             Modal::ContactInfo(_)
             | Modal::Invite(_)
             | Modal::GroupInfo(..)
+            | Modal::MemberRoles(..)
             | Modal::Kept(_)
             | Modal::ShareScreen => {}
         }
@@ -456,10 +480,28 @@ impl HearthApp {
                 selected,
                 among,
             } => self.add_members_dialog(dialog, group, selected, among, p, cx),
-            Modal::AddChannel { name, .. } => dialog
-                .titled(t!("New channel"))
-                .body(entry(t!("Channel name"), Input::new(name), p))
-                .footer(self.footer(Some(t!("Create")), cx)),
+            Modal::AddChannel { name, voice, .. } => {
+                self.new_channel_dialog(dialog, name, *voice, p, cx)
+            }
+            Modal::Access(d) => self.access_dialog(dialog, d, p, cx),
+            Modal::Role(d) => self.role_dialog(dialog, d, p, cx),
+            Modal::MemberRoles(g, who) => self.member_roles_dialog(dialog, *g, *who, p, cx),
+            Modal::PutOut(d) => self.put_out_dialog(dialog, d, p, cx),
+            Modal::RemoveMessage(m) => dialog
+                .titled(t!("Delete this message for everyone?"))
+                .body(note(
+                    t!(
+                        "The group sees that you deleted a message of %{name}, but not what it \
+                         said. Those who have read it may have kept a copy.",
+                        name = self.name_of(&m.from)
+                    ),
+                    p,
+                ))
+                .footer(self.danger_footer(t!("Delete"), cx)),
+            Modal::RemoveRoom(_, name) => dialog
+                .titled(t!("Remove “%{room}”?", room = name))
+                .body(note(t!("Those who are in it leave it."), p))
+                .footer(self.danger_footer(t!("Remove"), cx)),
             Modal::RenameGroup { name, .. } => dialog
                 .titled(t!("Rename the group"))
                 .body(entry(t!("Group name"), Input::new(name), p))
@@ -488,20 +530,6 @@ impl HearthApp {
                     p,
                 ))
                 .footer(self.footer(Some(t!("Leave and join the other")), cx)),
-            Modal::RemoveMember(group, member) => dialog
-                .titled(t!(
-                    "Remove %{name} from %{group}?",
-                    name = self.name_of(member),
-                    group = self.conv_title(&ConvId::Group(*group))
-                ))
-                .body(note(
-                    t!(
-                        "They receive nothing more from it, and keep what they have. The invite \
-                         link changes: to come back, they need the new one."
-                    ),
-                    p,
-                ))
-                .footer(self.danger_footer(t!("Remove from group"), cx)),
             Modal::Setup(d) => self.setup_dialog(dialog, d, p, cx),
             Modal::ShareScreen => dialog
                 .titled(t!("Share a screen or a window"))

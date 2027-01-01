@@ -143,10 +143,12 @@ impl Engine {
             .collect();
         let mut ours = BTreeMap::new();
         for g in groups {
-            for d in gone {
-                self.st.group_keys.remove_member(&g, d);
+            for key in self.st.groups[&g].state.keys() {
+                for d in gone {
+                    self.st.group_keys.remove_member(&key, d);
+                }
+                self.st.own_keys.remove(&key);
             }
-            self.st.own_keys.remove(&g);
             let state = &self.st.groups[&g].state;
             if state.rank(&me).is_some() {
                 ours.insert(g, state.secret);
@@ -897,7 +899,7 @@ pub(super) mod tests {
                 id: random(),
                 change: Change::Delete,
             };
-            b.e.group_send(g, change, None);
+            b.e.group_send(g, "general", change, None);
         }
         let waiting = &b.e.st.pending_envelopes[&member];
         assert_eq!(waiting.len(), PENDING_ENVELOPES_MAX);

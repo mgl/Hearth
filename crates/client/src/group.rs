@@ -4,8 +4,9 @@
 //! states replaces the other is [`GroupState::follows`]'s to say.
 
 use crate::admins;
-use crate::api::{ConvAlerts, MAX_CHANNELS, MAX_MEMBERS, Status};
+use crate::api::{ConvAlerts, MAX_BANNED, MAX_CHANNELS, MAX_MEMBERS, MAX_ROLES, MAX_ROOMS, Status};
 use crate::content::GroupState;
+use crate::rights::{Access, Channel, Role, RoleId, Room};
 use hearth_crypto::prims::random;
 use hearth_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,24 @@ pub enum GroupEdit {
     AddChannel(String),
     RemoveChannel(String),
     Link(Option<[u8; 16]>),
+    /// Remove someone for good.
+    Ban(IdentityKey),
+    Unban(IdentityKey),
+    /// Whom the channel of this name is for.
+    SetChannel(Channel),
+    AddRoom(String),
+    RemoveRoom(String),
+    SetRoom(Room),
+    /// Make a role, or change the one with its id.
+    SetRole(Role),
+    RemoveRole(RoleId),
+    GiveRole {
+        role: RoleId,
+        member: IdentityKey,
+        on: bool,
+    },
+    /// Whether who joins is given the last messages.
+    Past(bool),
 }
 
 impl GroupEdit {
@@ -64,22 +83,30 @@ impl GroupEdit {
             Self::Add(members) => {
                 let before = s.members.len();
                 for m in members {
-                    if !s.members.contains(m) && s.members.len() < MAX_MEMBERS {
+                    let may = !s.members.contains(m) && !s.banned.contains(m);
+                    if may && s.members.len() < MAX_MEMBERS {
                         s.members.push(*m);
                     }
                 }
                 s.members.len() > before
             }
-            Self::Remove(m) => {
-                if !s.members.contains(m) || !s.overrules(by, m) {
+            Self::Remove(m) => remove(by, m, s),
+            Self::Ban(m) => {
+                // who is gone may be banned all the same
+                if by == m || s.banned.contains(m) || !s.overrules(by, m) {
                     return false;
                 }
-                s.members.retain(|x| x != m);
-                s.set_admin(*m, false);
-                s.secret = random();
-                // the one they may have had lets them in no more
-                s.link = s.link.map(|_| random());
+                remove(by, m, s);
+                s.banned.push(*m);
+                if s.banned.len() > MAX_BANNED {
+                    s.banned.remove(0);
+                }
                 true
+            }
+            Self::Unban(m) => {
+                let before = s.banned.len();
+                s.banned.retain(|b| b != m);
+                s.banned.len() < before
             }
             Self::Left(m) => {
                 let left = s.depart(m);
@@ -107,22 +134,109 @@ impl GroupEdit {
             }
             Self::AddChannel(name) => {
                 let new = !name.is_empty()
-                    && !s.channels.contains(name)
+                    && s.channel(name).is_none()
                     && s.channels.len() < MAX_CHANNELS;
                 if new {
-                    s.channels.push(name.clone());
+                    s.channels.push(name.as_str().into());
                 }
                 new
             }
-            Self::RemoveChannel(name) => {
-                let before = s.channels.len();
-                if before > 1 {
-                    s.channels.retain(|c| c != name);
+            Self::RemoveChannel(name) => channels(s, |all| all.retain(|c| c.name != *name)),
+            Self::SetChannel(new) => channels(s, |all| {
+                let old = all.iter_mut().find(|c| c.name == new.name);
+                old.into_iter().for_each(|c| *c = new.clone());
+            }),
+            Self::AddRoom(name) => {
+                let new = !name.is_empty() && s.room(name).is_none() && s.rooms.len() < MAX_ROOMS;
+                if new {
+                    s.rooms.push(name.as_str().into());
                 }
-                s.channels.len() < before
+                new
             }
+            Self::RemoveRoom(name) => {
+                let before = s.rooms.len();
+                if before > 1 {
+                    s.rooms.retain(|r| r.name != *name);
+                }
+                s.rooms.len() < before
+            }
+            Self::SetRoom(new) => {
+                let old = s.rooms.iter_mut().find(|r| r.name == new.name);
+                old.is_some_and(|r| set(r, new.clone()))
+            }
+            Self::SetRole(new) => {
+                if new.name.is_empty() {
+                    return false;
+                }
+                let full = s.roles.len() >= MAX_ROLES;
+                match s.roles.iter_mut().find(|r| r.id == new.id) {
+                    Some(r) => return set(r, new.clone()),
+                    None if full => return false,
+                    None => {}
+                }
+                s.roles.push(new.clone());
+                true
+            }
+            Self::RemoveRole(id) => {
+                let before = s.roles.len();
+                s.roles.retain(|r| r.id != *id);
+                s.holders.retain(|_, held| {
+                    held.remove(id);
+                    !held.is_empty()
+                });
+                let channels = s
+                    .channels
+                    .iter_mut()
+                    .flat_map(|c| [&mut c.read, &mut c.write]);
+                for access in channels.chain(s.rooms.iter_mut().map(|r| &mut r.enter)) {
+                    if let Access::Only(roles) = access {
+                        roles.remove(id);
+                    }
+                }
+                s.roles.len() < before
+            }
+            Self::GiveRole { role, member, on } => {
+                if !s.members.contains(member) || !s.roles.iter().any(|r| r.id == *role) {
+                    return false;
+                }
+                let mut held = s.holders.remove(member).unwrap_or_default();
+                let changed = match on {
+                    true => held.insert(*role),
+                    false => held.remove(role),
+                };
+                if !held.is_empty() {
+                    s.holders.insert(*member, held);
+                }
+                changed
+            }
+            Self::Past(on) => set(&mut s.past, *on),
         }
     }
+}
+
+/// `by` puts `m` out, if they may.
+fn remove(by: &IdentityKey, m: &IdentityKey, s: &mut GroupState) -> bool {
+    if !s.members.contains(m) || !s.overrules(by, m) {
+        return false;
+    }
+    s.members.retain(|x| x != m);
+    s.holders.remove(m);
+    s.set_admin(*m, false);
+    s.secret = random();
+    // the one they may have had lets them in no more
+    s.link = s.link.map(|_| random());
+    true
+}
+
+/// Change the channels of a group, which keeps one for everyone.
+fn channels(s: &mut GroupState, change: impl FnOnce(&mut Vec<Channel>)) -> bool {
+    let before = s.channels.clone();
+    change(&mut s.channels);
+    if !s.has_open_channel() {
+        s.channels = before;
+        return false;
+    }
+    s.channels != before
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -144,9 +258,9 @@ pub struct Group {
     /// The number of our last change.
     pub made: u64,
     /// Our last changes and their numbers, until a state has them.
-    ours: Vec<(u64, GroupEdit)>,
+    pub(crate) ours: Vec<(u64, GroupEdit)>,
     /// States of administrators we have not heard of yet, one of each.
-    early: Vec<(IdentityKey, GroupState)>,
+    pub(crate) early: Vec<(IdentityKey, GroupState)>,
 }
 
 impl Group {
@@ -276,6 +390,169 @@ mod tests {
         GroupEdit::Admin { member, on }
     }
 
+    fn role(id: RoleId) -> Role {
+        Role {
+            id,
+            name: "helpers".into(),
+            color: 0,
+            moderates: false,
+        }
+    }
+
+    fn give(role: RoleId, member: IdentityKey, on: bool) -> GroupEdit {
+        GroupEdit::GiveRole { role, member, on }
+    }
+
+    fn only(roles: &[RoleId]) -> Access {
+        Access::Only(roles.iter().copied().collect())
+    }
+
+    /// Ann does these in turn, and each does something or not.
+    fn does(g: &mut Group, edits: impl IntoIterator<Item = (GroupEdit, bool)>) {
+        for (edit, done) in edits {
+            assert_eq!(g.edit(&ANN, edit.clone()), done, "{edit:?}");
+        }
+    }
+
+    #[test]
+    fn who_is_banned_is_not_added_again() {
+        let mut g = group();
+        assert!(g.edit(&ANN, GroupEdit::Link(Some([7; 16]))));
+        let (secret, gone) = (g.state.secret, random());
+        does(
+            &mut g,
+            [
+                (GroupEdit::Ban(*ANN), false),
+                (GroupEdit::Ban(*EVE), true),
+                (GroupEdit::Ban(*EVE), false),
+                (GroupEdit::Ban(gone), true),
+                (GroupEdit::Add(vec![*EVE]), false),
+            ],
+        );
+        assert_eq!(g.state.members, [*ANN, *BOB]);
+        assert!(g.state.secret != secret && g.state.link != Some([7; 16]));
+        does(
+            &mut g,
+            [
+                (GroupEdit::Unban(*EVE), true),
+                (GroupEdit::Unban(*EVE), false),
+                (GroupEdit::Add(vec![*EVE]), true),
+                (admin(*BOB, true), true),
+            ],
+        );
+        assert_eq!(g.state.banned, [gone]);
+        assert!(!g.edit(&BOB, GroupEdit::Ban(*ANN)), "she named him");
+        for _ in 0..MAX_BANNED {
+            assert!(g.edit(&ANN, GroupEdit::Ban(random())));
+        }
+        assert_eq!(g.state.banned.len(), MAX_BANNED);
+        assert!(!g.state.banned.contains(&gone), "the first is forgotten");
+    }
+
+    #[test]
+    fn a_group_keeps_a_channel_for_everyone_and_a_voice_room() {
+        let mut g = group();
+        let channel = |name: &str, read| Channel {
+            read,
+            ..name.into()
+        };
+        let room = |name: &str, enter| Room {
+            name: name.into(),
+            enter,
+        };
+        does(
+            &mut g,
+            [
+                (GroupEdit::SetChannel(channel("general", only(&[]))), false),
+                (GroupEdit::AddChannel("staff".into()), true),
+                (GroupEdit::AddChannel("staff".into()), false),
+                (GroupEdit::SetChannel(channel("staff", only(&[]))), true),
+                (GroupEdit::SetChannel(channel("staff", only(&[]))), false),
+                (GroupEdit::SetChannel(channel("none", only(&[]))), false),
+                (GroupEdit::RemoveChannel("general".into()), false),
+                (GroupEdit::RemoveChannel("staff".into()), true),
+                (GroupEdit::RemoveRoom("general".into()), false),
+                (GroupEdit::AddRoom(String::new()), false),
+                (GroupEdit::AddRoom("games".into()), true),
+                (GroupEdit::AddRoom("games".into()), false),
+                (GroupEdit::SetRoom(room("games", only(&[]))), true),
+                (GroupEdit::SetRoom(room("games", only(&[]))), false),
+                (GroupEdit::SetRoom(room("none", only(&[]))), false),
+                (GroupEdit::RemoveRoom("none".into()), false),
+                (GroupEdit::RemoveRoom("general".into()), true),
+                (GroupEdit::Past(true), false),
+                (GroupEdit::Past(false), true),
+            ],
+        );
+        assert_eq!(g.state.channels, ["general".into()]);
+        assert_eq!(g.state.rooms, [room("games", only(&[]))]);
+        for n in 1..MAX_ROOMS {
+            assert!(g.edit(&ANN, GroupEdit::AddRoom(n.to_string())));
+        }
+        assert!(!g.edit(&ANN, GroupEdit::AddRoom("more".into())));
+    }
+
+    #[test]
+    fn a_role_goes_with_what_it_opened() {
+        let mut g = group();
+        let renamed = |id| Role {
+            name: "guests".into(),
+            ..role(id)
+        };
+        let unnamed = Role {
+            name: String::new(),
+            ..role(3)
+        };
+        let staff = Channel {
+            read: only(&[1, 2]),
+            write: only(&[1]),
+            ..Channel::from("staff")
+        };
+        let room = Room {
+            name: "general".into(),
+            enter: only(&[1]),
+        };
+        does(
+            &mut g,
+            [
+                (GroupEdit::SetRole(unnamed), false),
+                (GroupEdit::SetRole(role(1)), true),
+                (GroupEdit::SetRole(role(1)), false),
+                (GroupEdit::SetRole(role(2)), true),
+                (GroupEdit::SetRole(renamed(2)), true),
+                (give(1, *BOB, true), true),
+                (give(1, *BOB, true), false),
+                (give(2, *BOB, true), true),
+                (give(1, *EVE, true), true),
+                (give(1, random(), true), false),
+                (give(9, *BOB, true), false),
+                (give(2, *EVE, false), false),
+                (GroupEdit::AddChannel("staff".into()), true),
+                (GroupEdit::SetChannel(staff), true),
+                (GroupEdit::SetRoom(room), true),
+                (GroupEdit::RemoveRole(1), true),
+                (GroupEdit::RemoveRole(1), false),
+            ],
+        );
+        assert_eq!(g.state.roles, [renamed(2)]);
+        assert_eq!(g.state.holders, [(*BOB, [2].into())].into());
+        let staff = &g.state.channels[1];
+        assert_eq!((&staff.read, &staff.write), (&only(&[2]), &only(&[])));
+        assert_eq!(g.state.rooms[0].enter, only(&[]));
+        does(&mut g, [(give(2, *BOB, false), true)]);
+        assert!(g.state.holders.is_empty());
+
+        for gone in [GroupEdit::Remove, GroupEdit::Left] {
+            does(&mut g, [(give(2, *BOB, true), true), (gone(*BOB), true)]);
+            assert!(g.state.holders.is_empty());
+            does(&mut g, [(GroupEdit::Add(vec![*BOB]), true)]);
+        }
+        for id in 3..=MAX_ROLES as RoleId + 1 {
+            assert!(g.edit(&ANN, GroupEdit::SetRole(role(id))));
+        }
+        assert!(!g.edit(&ANN, GroupEdit::SetRole(role(0))));
+    }
+
     #[test]
     fn only_newer_states_from_an_administrator_are_taken() {
         let mut g = group();
@@ -392,7 +669,7 @@ mod tests {
             for g in [kept, &mut eves] {
                 assert!(g.receive(&ANN, *ANN, lost.state.clone()));
                 assert_eq!(g.state.name, "band");
-                assert_eq!(g.state.channels, ["general", "news"]);
+                assert_eq!(g.state.channels, ["general", "news"].map(Channel::from));
             }
         }
     }
@@ -439,7 +716,7 @@ mod tests {
         assert!(anns.receive(&ANN, *BOB, bobs.state.clone()));
         assert_eq!(anns.state, bobs.state);
         assert_eq!(anns.state.name, "band");
-        assert_eq!(anns.state.channels, ["general", "side"]);
+        assert_eq!(anns.state.channels, ["general", "side"].map(Channel::from));
         // what Bob did before is not done again over what Ann does next
         anns.edit(&ANN, name("team"));
         bobs.receive(&BOB, *ANN, anns.state.clone());
@@ -489,11 +766,14 @@ mod tests {
 
         fn change(&mut self) {
             let (i, member, n) = (self.below(Self::N), self.below(Self::N), self.below(4));
-            let edit = match self.below(5) {
+            let edit = match self.below(8) {
                 0 => name(&n.to_string()),
                 1 => GroupEdit::AddChannel(n.to_string()),
                 2 => GroupEdit::RemoveChannel(n.to_string()),
-                k => admin(Self::id(member), k == 3),
+                3 => GroupEdit::SetRole(role(n as RoleId)),
+                4 => GroupEdit::RemoveRole(n as RoleId),
+                5 => give(n as RoleId, Self::id(member), self.below(2) == 0),
+                k => admin(Self::id(member), k == 6),
             };
             if self.groups[i].edit(&Self::id(i), edit) {
                 self.broadcast(i);

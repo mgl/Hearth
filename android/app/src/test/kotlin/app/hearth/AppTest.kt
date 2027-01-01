@@ -185,6 +185,20 @@ class AppTest {
         }
         assertEquals(listOf(true, false, true, false), calls)
 
+        // a group has several voice rooms
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Hiking").performClick()
+        compose.onNodeWithContentDescription("Join voice").performClick()
+        see("Planning")
+        picture("9-rooms")
+        compose.onNodeWithText("Planning").performClick()
+        see("Hiking · Planning")
+        compose.onNodeWithContentDescription("Hang up").performClick()
+        compose.waitUntil("the end of the call", 10_000) {
+            compose.waitForIdle()
+            session.home!!.inCall == null
+        }
+
         compose.onNodeWithContentDescription("Back").performClick()
         see("Hiking")
         assertNull(session.failure)

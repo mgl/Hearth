@@ -42,6 +42,8 @@ impl Engine {
             pin: None,
             read_by: Vec::new(),
             expires: None,
+            removed: None,
+            given: None,
             call: Some(end),
             preview: None,
             forwarded: false,
