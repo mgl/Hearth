@@ -91,7 +91,8 @@ known; to report anything else, see
 What one could still do is against the service, and not against what people say
 or to whom. It could pass for the relay, whose TLS certificate is classical like
 all of them: it then sees what the relay sees. It could make itself upload
-tokens. From the ID of someone, it could compute the key that writes their
-sealed device list on the relay, and replace that list with bytes that nobody
-accepts, which a relay can do anyway. Updates of the desktop app are
+tokens. From the ID of someone, or from their sealed device list as the relay
+sees it, it could compute the key that writes that list, and replace it with
+bytes that nobody accepts, for good if it gives them the highest version. A
+relay can do the same anyway. Updates of the desktop app are
 signed as identities sign, with both algorithms.
