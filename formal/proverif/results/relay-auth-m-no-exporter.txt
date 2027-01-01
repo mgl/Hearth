@@ -1,2 +1,3 @@
 RESULT event(LetIn(vk(ikA[]),vk(sH[]),x)) ==> event(Signed(vk(ikA[]),vk(sH[]),x)) is false.
-RESULT not event(LetIn(vk(ikA[]),vk(sH[]),x)) is false.
+RESULT not event(LetInNative(vk(ikA[]),vk(sH[]),x)) is false.
+RESULT not event(LetInWeb(vk(ikA[]),vk(sH[]),x)) is false.

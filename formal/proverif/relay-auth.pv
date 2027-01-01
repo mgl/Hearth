@@ -6,10 +6,14 @@
 
    Native clients sign a value exported from their TLS session with the
    relay; browsers, which have no exporter, sign a fresh nonce of the relay
-   with the certificate hashes (or host name) that they accepted. TLS is
-   modelled as a signed Diffie-Hellman exchange whose key gives the
-   exporter. Alice signs in to whatever relay she is pointed at, the
-   honest one or Mallory's (whose certificate key the attacker holds).
+   with the certificate hashes (or host name) that they accepted
+   (server/src/tls.rs: binding_ok takes a list only if every hash in it is
+   the relay's own). TLS is modelled as a signed Diffie-Hellman exchange
+   whose key gives the exporter, and seals what a browser and the relay
+   tell each other: the nonce and the signature travel inside, and nothing
+   but TLS ties them to the connection. Alice signs in to whatever relay
+   she is pointed at, the honest one or Mallory's (whose certificate key
+   the attacker holds).
 
    Property: the honest relay lets Alice in only on a connection that she
    opened to it: Mallory cannot pass on to the honest relay what Alice
@@ -22,18 +26,26 @@
 free ikA: sigkey [private].
 free sH: sigkey [private].         (* the honest relay's certificate key *)
 free sM: sigkey.                   (* Mallory's relay: the attacker has its key *)
-const ctx_tls, exporter_label, ctx_auth, ctx_web: bitstring.
+const ctx_tls, exporter_label, ctx_auth, ctx_web, tls_label, to_client, to_relay: bitstring.
 
 event Signed(verkey, verkey, bitstring).
 event LetIn(verkey, verkey, bitstring).
 
-query relay: verkey, x: bitstring;
+event LetInWeb(verkey, verkey, bitstring).
+event LetInNative(verkey, verkey, bitstring).
+
+(* x names the connection: what TLS exports from it, or its key. The last
+   two ask that Alice can sign in both ways (expected false). *)
+query x: bitstring;
   event(LetIn(vk(ikA), vk(sH), x)) ==> event(Signed(vk(ikA), vk(sH), x));
-  event(LetIn(vk(ikA), vk(sH), x)).
+  event(LetInNative(vk(ikA), vk(sH), x));
+  event(LetInWeb(vk(ikA), vk(sH), x)).
 
 (* TLS 1.3 derives the exporter from the transcript up to the server's
    Finished: the certificate is in it. *)
 letfun exporter(k: G, gx: G, gy: G, cert: verkey) = hkdf((gx, gy, cert), g2b(k), exporter_label).
+(* the key of the connection, for what a browser and the relay say in it *)
+letfun tls_key(k: G, gx: G, gy: G, cert: verkey) = hkdf((gx, gy, cert), g2b(k), tls_label).
 letfun auth_message(ex: key) = (ctx_auth, ex).  (*-m-no-exporter*)
 (*+m-no-exporter
 letfun auth_message(ex: key) = ctx_auth.
@@ -62,21 +74,35 @@ let NativeRelay =
     let ex = exporter(exp(gx, y), gx, exp(g, y), vk(sH)) in
     in(c, (id: verkey, sig: bitstring));
     if checksig(id, auth_message(ex), sig) = true then
-    event LetIn(id, vk(sH), k2b(ex)).
+    event LetIn(id, vk(sH), k2b(ex));
+    event LetInNative(id, vk(sH), k2b(ex)).
 
-(* Alice in a browser: the relay's nonce, and the certificate she
-   accepted (its hash, in the code). *)
+(* Alice in a browser: a TLS connection to a relay whose certificate the
+   browser accepted (its hash, or its name through the Web PKI), the
+   relay's nonce, and her signature of it with that certificate. *)
 let WebAlice =
-  ! in(c, (accepted: verkey, nonce: bitstring));
-    event Signed(vk(ikA), accepted, nonce);
-    out(c, sign(ikA, web_message(nonce, accepted))).
+  ! new x: exponent;
+    in(c, accepted: verkey);
+    out(c, exp(g, x));
+    in(c, (gy: G, certsig: bitstring));
+    if checksig(accepted, (ctx_tls, exp(g, x), gy, accepted), certsig) = true then
+    let k = tls_key(exp(gy, x), exp(g, x), gy, accepted) in
+    in(c, challenge: bitstring);
+    let nonce = open(k, to_client, challenge) in
+    event Signed(vk(ikA), accepted, k2b(k));
+    out(c, aead(k, to_relay, (vk(ikA), sign(ikA, web_message(nonce, accepted))))).
 
 let WebRelay =
-  ! new nonce: bitstring;
-    out(c, nonce);
-    in(c, (id: verkey, sig: bitstring));
+  ! new y: exponent; new nonce: bitstring;
+    in(c, gx: G);
+    out(c, (exp(g, y), sign(sH, (ctx_tls, gx, exp(g, y), vk(sH)))));
+    let k = tls_key(exp(gx, y), gx, exp(g, y), vk(sH)) in
+    out(c, aead(k, to_client, nonce));
+    in(c, hello: bitstring);
+    let (id: verkey, sig: bitstring) = open(k, to_relay, hello) in
     if checksig(id, web_message(nonce, vk(sH)), sig) = true then
-    event LetIn(id, vk(sH), nonce).
+    event LetIn(id, vk(sH), k2b(k));
+    event LetInWeb(id, vk(sH), k2b(k)).
 
 process
   out(c, (vk(ikA), vk(sH)));
