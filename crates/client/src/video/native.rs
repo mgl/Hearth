@@ -8,7 +8,7 @@ mod encoding;
 #[path = "sound.rs"]
 mod sound;
 
-use super::{Decode, DecoderFactory, Picture, Pictures, Shown, What};
+use super::{Decode, DecoderFactory, Picture, Pictures, Shown, Video, What};
 use crate::api::{AudioDevice, Event, ScreenView};
 use crate::engine::Internal;
 use crate::media::MediaShared;
@@ -18,10 +18,11 @@ use hearth_video::capture::{self, Slot, Taken};
 use hearth_video::codec::Config;
 use hearth_video::hardware::{self, Player, decodes};
 use hearth_video::ladder::{Ladder, largest};
+use hearth_video::packet::Stream;
 use hearth_video::picture::{I420, Order, Pixels, Scaler, fit, to_bgra};
 use hearth_video::receive::Frame;
 use hearth_video::timing::Timing;
-use hearth_video::{Codecs, Source};
+use hearth_video::{Codec, Codecs, Source};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,89 +185,44 @@ impl Job {
     }
 
     fn encode(&self, slot: &Slot) -> Result<(), String> {
-        let video = &self.media.video;
         let started = Instant::now();
-        let mut ladder: Option<Ladder> = None;
-        let mut encoding = Encoding::new();
-        let (mut scaler, mut scaled) = (Scaler::default(), I420::default());
+        let mut lines = [false, true].map(|light| Line::new(self.source.version(light), started));
         let mut latest: Option<I420> = None;
-        // not encoded yet, or not at this size
-        let mut fresh = false;
-        let mut timing = Timing::new(self.source, started);
         loop {
             if *self.stopped.lock() {
                 return Ok(());
             }
             let now = Instant::now();
-            let wait = timing.wait(now);
+            let wait = lines.iter().filter(|l| self.rate(l).is_some());
+            let wait = wait.map(|l| l.timing.wait(now)).min().unwrap_or_default();
             let wait = wait.clamp(Duration::from_millis(1), Duration::from_millis(20));
             match slot.take(wait) {
                 Taken::Picture(p) => {
-                    if video.shows_ours(self.source) {
+                    if self.media.video.shows_ours(self.source) {
                         self.preview(&p);
                     }
                     if let Some(old) = latest.replace(p) {
                         slot.give_back(old);
                     }
-                    fresh = true;
+                    lines.iter_mut().for_each(|l| l.fresh = true);
                 }
                 Taken::Ended(why) => return Err(why),
                 Taken::Nothing => {}
             }
-            let Some(bps) = video.encoder_rate(self.source) else {
-                continue;
-            };
             let Some(picture) = &latest else { continue };
-            let now = Instant::now();
-            let smooth = video.smooth.load(Ordering::Relaxed);
-            let ladder = ladder.get_or_insert_with(|| Ladder::new(self.source, smooth, bps));
-            fresh |= ladder.set_smooth(smooth, bps);
-            fresh |= ladder.rate(bps, now);
-            if !timing.is_time(now, fresh || video.key_wanted(self.source)) {
-                continue;
-            }
-
-            let format = ladder.format();
-            let size = fit(
-                (picture.width, picture.height),
-                (format.width, format.height),
-            );
-            let picture = if size == (picture.width, picture.height) {
-                picture
-            } else {
-                scaler.shrink(picture.planes(), size, &mut scaled);
-                &scaled
-            };
-            let config = Config {
-                // what the encoder does for a screen is for what is written
-                source: match smooth {
-                    true => Source::Camera,
-                    false => self.source,
-                },
-                width: size.0,
-                height: size.1,
-                fps: format.fps,
-                bps,
-            };
-            let key = video.take_key_wanted(self.source);
-            let terms = Terms {
-                read: video.read_by_all(),
-                card: video.card.load(Ordering::Relaxed),
-                slow: ladder.processor_too_slow(),
-            };
-            let Encoded::Frame(frame) = encoding.encode(picture, config, terms, key)? else {
-                // the processor goes on, with a key frame
-                fresh = true;
-                continue;
-            };
-            let made = frame.as_ref().map(|(data, (_, key))| (data.len(), *key));
-            timing.made(now, format.fps, fresh, made);
-            fresh = ladder.encoded(now.elapsed(), encoding.on_card(), now);
-            if let Some((data, what)) = frame {
-                let time = started.elapsed().as_millis() as u32;
-                self.unless_stopped(|| video.send(self.source, what, time, data.into()));
+            for line in &mut lines {
+                let Some(bps) = self.rate(line) else { continue };
+                if let Some((data, what)) = line.encode(&self.media.video, picture, bps)? {
+                    let time = started.elapsed().as_millis() as u32;
+                    let video = &self.media.video;
+                    self.unless_stopped(|| video.send(line.stream, what, time, data.into()));
+                }
             }
         }
+    }
+
+    fn rate(&self, of: &Line) -> Option<u32> {
+        self.media.video.encoder_rate(of.stream)
     }
 
     /// Like a mirror, as people know themselves.
@@ -279,6 +235,89 @@ impl Job {
                 bgra: to_bgra(p.planes(), true),
             },
         );
+    }
+}
+
+/// A frame, its codec, and whether it is a key frame.
+type Coded = (Vec<u8>, (Codec, bool));
+
+/// What makes one version of a video.
+struct Line {
+    stream: Stream,
+    ladder: Option<Ladder>,
+    encoding: Encoding,
+    scaler: Scaler,
+    scaled: I420,
+    /// The picture is not encoded yet, or not at this size.
+    fresh: bool,
+    timing: Timing,
+}
+
+impl Line {
+    fn new(stream: Stream, now: Instant) -> Self {
+        Self {
+            stream,
+            ladder: None,
+            encoding: Encoding::new(),
+            scaler: Scaler::default(),
+            scaled: I420::default(),
+            fresh: false,
+            timing: Timing::new(stream.source, now),
+        }
+    }
+
+    /// The next frame, if it is time for one, its codec, and whether it is a
+    /// key frame.
+    fn encode(&mut self, video: &Video, picture: &I420, bps: u32) -> Result<Option<Coded>, String> {
+        let source = self.stream.source;
+        let now = Instant::now();
+        let smooth = video.smooth.load(Ordering::Relaxed);
+        let new = || Ladder::new(source, smooth, bps);
+        let ladder = self.ladder.get_or_insert_with(new);
+        self.fresh |= ladder.set_smooth(smooth, bps);
+        self.fresh |= ladder.rate(bps, now);
+        let wanted = self.fresh || video.key_wanted(self.stream);
+        if !self.timing.is_time(now, wanted) {
+            return Ok(None);
+        }
+
+        let format = ladder.format();
+        let size = fit(
+            (picture.width, picture.height),
+            (format.width, format.height),
+        );
+        let picture = if size == (picture.width, picture.height) {
+            picture
+        } else {
+            self.scaler.shrink(picture.planes(), size, &mut self.scaled);
+            &self.scaled
+        };
+        let config = Config {
+            // what the encoder does for a screen is for what is written
+            source: match smooth {
+                true => Source::Camera,
+                false => source,
+            },
+            width: size.0,
+            height: size.1,
+            fps: format.fps,
+            bps,
+        };
+        let key = video.take_key_wanted(self.stream);
+        let terms = Terms {
+            read: video.read_by_all(),
+            card: video.card.load(Ordering::Relaxed),
+            slow: ladder.processor_too_slow(),
+        };
+        let Encoded::Frame(frame) = self.encoding.encode(picture, config, terms, key)? else {
+            // the processor goes on, with a key frame
+            self.fresh = true;
+            return Ok(None);
+        };
+        let made = frame.as_ref().map(|(data, (_, key))| (data.len(), *key));
+        self.timing.made(now, format.fps, self.fresh, made);
+        self.fresh = ladder.encoded(now.elapsed(), self.encoding.on_card(), now);
+        Ok(frame)
     }
 }
 
@@ -515,7 +554,6 @@ fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_video::Codec;
 
     #[test]
     fn a_late_picture_is_shown_now_and_then() {

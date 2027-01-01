@@ -35,6 +35,7 @@ struct Downlink {
     base: Option<u32>,
     /// The budget the relay knows of: it caps the senders.
     reported: u32,
+    reported_at: Option<rt::Instant>,
     received: Delivered,
 }
 
@@ -44,6 +45,7 @@ impl Downlink {
             control: RateControl::one_way(MAX_WIRE),
             base: None,
             reported: MAX_WIRE,
+            reported_at: None,
             received: Delivered::default(),
         }
     }
@@ -51,13 +53,16 @@ impl Downlink {
     /// Takes the last measures, and gives the budget they lead to.
     fn update(&mut self, now: rt::Instant, media: &MediaShared) -> u32 {
         let receiving = media.video.receiving();
+        let voices = media.voices();
         self.control.set_video(receiving);
+        self.control.set_voices(voices);
         let delay = media.one_way_delay().and_then(|d| {
             let delay = congestion::relative_owd(&mut self.base, d);
             if delay.is_none() {
                 // a new relay clock: start over
                 self.control = RateControl::one_way(MAX_WIRE);
                 self.control.set_video(receiving);
+                self.control.set_voices(voices);
             }
             delay
         });
@@ -73,13 +78,24 @@ impl Downlink {
         budget_to_report(self.control.unlimited(), measured)
     }
 
-    fn tell_relay(&mut self, budget: u32, net: &Net) {
-        if congestion::worth_reporting(budget, self.reported)
+    /// The relay forgets a limit that is not repeated.
+    fn tell_relay(&mut self, budget: u32, now: rt::Instant, net: &Net) {
+        const AGAIN: std::time::Duration = std::time::Duration::from_secs(4);
+        let old = budget != MAX_WIRE
+            && (self.reported_at).is_none_or(|at| now.duration_since(at) >= AGAIN);
+        if (old || congestion::worth_reporting(budget, self.reported))
             && net.send(ClientMsg::DownlinkBudget { bps: budget })
         {
             self.reported = budget;
+            self.reported_at = Some(now);
         }
     }
+}
+
+/// What our uplink proved to take, which our budget does not go far beyond,
+/// while we show a video. Unless the budget has to, to try a second version.
+fn proven_bps(video_bps: Option<u32>, showing: bool, lacks_room: bool) -> Option<u32> {
+    video_bps.filter(|_| showing && !lacks_room).map(with_voice)
 }
 
 /// What a tick measured and decided.
@@ -94,6 +110,8 @@ struct Measured {
     /// What the others' downlinks can take.
     cap: Option<u32>,
     tuning: Tuning,
+    /// Of the light version of our voice; 0 without one.
+    light_bps: u32,
 }
 
 struct Adapter {
@@ -166,7 +184,7 @@ impl Adapter {
         let path = self.net.path();
         let now = rt::Instant::now();
         let downlink = self.down.update(now, media);
-        self.down.tell_relay(downlink, &self.net);
+        self.down.tell_relay(downlink, now, &self.net);
 
         // videos need a budget of another size
         let showing = video.showing();
@@ -187,13 +205,15 @@ impl Adapter {
             drops: media.frames_refused.load(Ordering::Relaxed),
             media_sent: media.packets_sent(),
             delivered_bps: None,
-            sent_bps: video_bps.filter(|_| showing).map(with_voice),
+            sent_bps: proven_bps(video_bps, showing, video.lacks_room()),
         };
         let uplink = self.up.update(now, sample);
-        video.set_budget(if showing { uplink } else { 0 });
         // our uplink, and what the others' downlinks can take (the relay's cap)
         let cap = media.rate_cap();
         let tuning = media.apply_budgets(uplink, u64::from(self.up.loss_pct()));
+        // after both versions of our voice
+        let left = uplink.saturating_sub(media.light_bps());
+        video.set_budget(if showing { left } else { 0 });
         Measured {
             path,
             uplink,
@@ -202,6 +222,7 @@ impl Adapter {
             video_bps,
             cap,
             tuning,
+            light_bps: media.light_bps(),
         }
     }
 
@@ -259,12 +280,13 @@ impl Adapter {
 
 fn log_voice(m: &Measured) {
     tracing::debug!(
-        "voice: sending {} kb/s in {} ms packets (rtt {} ms, loss {} %, relay cap {}, downlink {} kb/s)",
+        "voice: sending {} kb/s in {} ms packets (rtt {} ms, loss {} %, relay cap {}, light version {} kb/s, downlink {} kb/s)",
         m.tuning.bitrate / 1000,
         m.tuning.frames * 20,
         or_dash(m.path.rtt_ms),
         m.tuning.loss_pct,
         or_none(m.cap),
+        m.light_bps / 1000,
         m.downlink / 1000,
     );
 }
@@ -328,17 +350,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_second_version_is_tried_beyond_what_we_send() {
+        assert_eq!(proven_bps(Some(9), true, false), Some(with_voice(9)));
+        assert_eq!(proven_bps(Some(9), true, true), None);
+        assert_eq!(proven_bps(Some(9), false, false), None);
+        assert_eq!(proven_bps(None, true, false), None);
+    }
+
+    /// The relay forgets a limit after 10 s.
+    #[tokio::test]
+    async fn a_limit_that_stays_the_same_is_repeated() {
+        let (net, mut sent) = Net::fake();
+        let mut down = Downlink::new();
+        let start = rt::Instant::now();
+        let mut told = |bps, ms| {
+            down.tell_relay(bps, start + Duration::from_millis(ms), &net);
+            sent.try_recv().is_ok()
+        };
+        assert!(!told(MAX_WIRE, 0) && !told(MAX_WIRE, 9000), "no limit");
+        assert!(told(30_000, 9000));
+        assert!(!told(30_000, 12_999) && told(30_000, 13_000));
+        assert!(told(40_000, 13_100), "a change: at once");
+        assert!(!told(40_000, 17_000) && told(40_000, 17_100));
+        assert!(told(MAX_WIRE, 17_200) && !told(MAX_WIRE, 30_000));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_call_quality_tells_what_is_sent_and_whether_a_peer_limits_it() {
         let call = Call::start();
-        call.media.set_rate_cap(20_000, 0);
+        call.media.set_rate_cap(20_000, 0, None);
         let q = call.quality().await;
         let t = congestion::Tuning::for_budget(20_000, 0, 0);
         assert!(t.frames > 1);
         assert_eq!((q.bitrate, q.packet_ms), (t.bitrate, t.frames * 20));
         assert!(q.capped, "our uplink could take more");
         let said = tokio::time::Instant::now();
-        call.media.set_rate_cap(START_WIRE, 0);
+        call.media.set_rate_cap(START_WIRE, 0, None);
         assert!(!call.quality().await.capped, "no less than our uplink");
         assert_eq!(said.elapsed().as_secs(), 1, "once a second");
         call.net.shutdown().await;

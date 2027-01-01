@@ -172,7 +172,15 @@ sends at most 4 Mb/s of video.
   and nothing else. The sound of a screen counts as video.
   Video may fill half of a member's queue at most. A member whose downlink
   has no room for video gets none, and does not lower what the others get.
-  Otherwise the relay caps senders at what the slowest viewer can take.
+  When some viewers have room for much less than the others, the sender makes a
+  light version too, and the relay forwards to each viewer the one that fits, by
+  the same rules as for [voice](../voice/#slow-downlink). Both together take no
+  more than a single video may.
+- The two versions have their own pictures, key frames and losses. A viewer who
+  changes version keeps the picture of the old one until the new one has a key
+  frame. The sound of a screen has two versions too.
+- A sender whose uplink turns out to have no room for both makes the light one
+  only, and tries again after 10 s, then 20, up to 80.
 - A member who does not look, because they are away or closed the window, says so
   to the relay (`WatchVideos`). They get no picture, only the sound of a
   screen, and hold nobody back. When no other member looks, the relay lowers
@@ -193,7 +201,9 @@ when its sender stops it or has been silent for 5 s.
 ## Encryption
 
 Each member's media key gives one key for voice, one for video and one for the
-sound of a screen, with their own counters. The header, with the kind of the packet, is authenticated. In a
+sound of a screen, with their own counters, and one more for the light version of
+voice and of that sound. The header, with the kind and the version of the packet, is
+authenticated. In a
 group call, each packet also proves to each viewer who sent it. A
 video packet is accepted up to 1024 packets late, once. See
 [Security](../../security/overview/).
@@ -262,5 +272,5 @@ cargo test --release -p hearth-client --test weak_network beside_a_camera -- --n
 - Of graphics cards, only an NVIDIA RTX 3080 on Windows was tried: HEVC and
   H.264 both ways, and AV1 decoded. It encodes 1920 × 1080 in 5 ms per frame,
   and decodes it in 2. On Linux, the processor decodes.
-- The sender makes one version of each video, at the rate of the slowest
-  viewer that has room for it.
+- There are two versions of each video at most, and one codec for both, which
+  everyone in the call reads.

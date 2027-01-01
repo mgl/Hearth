@@ -648,6 +648,16 @@ pub struct Health {
     pub maintenance: Option<Maintenance>,
 }
 
+/// What those who cannot take our voice as it is can take of it
+/// ([`ServerMsg::RateCap`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LightVoice {
+    /// On the wire.
+    pub bps: u32,
+    /// The worst loss on their downlinks.
+    pub loss_pct: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerMsg {
     Welcome {
@@ -736,11 +746,24 @@ pub enum ServerMsg {
     /// to size its redundancy: it cannot see that loss otherwise.
     /// `video_bps` is the same for our video, which comes after voice: 0
     /// when nobody can take any, [`rate::MAX_VIDEO`] for no cap.
+    ///
+    /// When some can take much less than the others, `light` and
+    /// `light_video_bps` are for them, and the rest only counts the others:
+    /// the sender makes two versions ([`media::Version`]) if its own uplink
+    /// has room for both.
     RateCap {
         room: RoomId,
         bps: u32,
-        video_bps: u32,
         loss_pct: u8,
+        light: Option<LightVoice>,
+        video_bps: u32,
+        light_video_bps: Option<u32>,
+    },
+    /// Which version of the videos we get from now on, when a member makes
+    /// two.
+    VideoVersion {
+        room: RoomId,
+        light: bool,
     },
     BlobCreated {
         req: u32,

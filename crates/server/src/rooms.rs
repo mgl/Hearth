@@ -6,16 +6,17 @@
 //! it gets from them to its own members.
 
 mod downlink;
+mod versions;
 
 use crate::config::Calls;
 use crate::health::{LOSSY, Late};
 use crate::networks::Network;
 use crate::outbox::Outbox;
 use bytes::Bytes;
-use downlink::{DownlinkRate, Pace};
-use hearth_proto::media::MediaKind;
-use hearth_proto::rate::{MAX_CALL, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE, SOUND_ONLY};
-use hearth_proto::{ErrorCode, MemberId, RoomId, ServerMsg};
+use downlink::{Caps, DownlinkRate, Pace};
+use hearth_proto::media::{MediaKind, Version};
+use hearth_proto::rate::{MAX_DOWNLINK, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE, SOUND_ONLY};
+use hearth_proto::{ErrorCode, LightVoice, MemberId, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
+use versions::{Takes, split};
 
 pub struct Member {
     pub conn_id: u64,
@@ -44,7 +46,7 @@ pub struct Elsewhere {
     pub id: MemberId,
     pub seat: [u8; 16],
     pub joined: u64,
-    /// What its downlink can take, b/s.
+    /// What its downlink can take of all who talk, b/s.
     pub budget: u32,
     /// The loss on its downlink.
     pub loss_pct: u8,
@@ -54,6 +56,10 @@ pub struct Elsewhere {
     /// What its downlink can take of each video, b/s, [`SOUND_ONLY`] if it
     /// does not look; `None`: it gets none.
     pub video: Option<u32>,
+    /// Which version it gets of the voices, and of the videos, when there are
+    /// two.
+    pub light_voice: bool,
+    pub light_video: bool,
 }
 
 /// The members of a room connected to relay `node`.
@@ -99,18 +105,24 @@ fn ids(members: &[Member], remote: &[Remote]) -> Vec<MemberId> {
 
 /// These members of ours, for the other relays. It takes no lock on the room:
 /// whoever calls it may hold one, and taking it twice can block for ever.
-fn ours_at(members: &[Member], now: Instant, now_ms: u64) -> Vec<Elsewhere> {
+fn ours_at(members: &[Member], theirs: &[Remote], now: Instant, now_ms: u64) -> Vec<Elsewhere> {
+    let theirs = theirs.iter().flat_map(|r| &r.members);
+    let show =
+        theirs.filter(|m| m.showing).count() + members.iter().filter(|m| m.showing(now_ms)).count();
     let ours = members.iter().map(|m| {
         let r = m.rate.lock();
+        let videos = show > usize::from(m.showing(now_ms)) && r.video.is_some();
         Elsewhere {
             id: m.id,
             seat: m.seat,
             joined: m.joined,
-            budget: r.budget(now),
+            budget: r.budget(now, videos),
             loss_pct: r.loss.pct().min(100) as u8,
             talking: m.talking(now_ms),
             showing: m.showing(now_ms),
             video: r.video,
+            light_voice: m.pace.light_voice.load(Ordering::Relaxed),
+            light_video: m.pace.light_video.load(Ordering::Relaxed),
         }
     });
     ours.collect()
@@ -150,7 +162,8 @@ impl Room {
 
     /// Our members, for the other relays.
     pub fn ours(&self) -> Vec<Elsewhere> {
-        ours_at(&self.members.read(), Instant::now(), now_ms())
+        let members = self.members.read();
+        ours_at(&members, &self.remote.read(), Instant::now(), now_ms())
     }
 
     /// The same if it is worth telling the relays with members in the room:
@@ -226,6 +239,7 @@ impl Room {
         let kind = MediaKind::of(&data);
         let pictures = kind == Some(MediaKind::Video);
         let video = pictures || kind == Some(MediaKind::Sound);
+        let version = Version::of(&data).unwrap_or_default();
         // one timestamped copy, shared by every member
         let data = Bytes::from(hearth_proto::media::stamp(now as u32, &data));
         let (mut sent, mut paced) = (0, 0);
@@ -236,18 +250,27 @@ impl Room {
         }
         for m in members.iter() {
             if m.conn_id == from_conn {
-                let last = if video {
-                    &m.pace.showed_ms
-                } else {
-                    &m.pace.talked_ms
-                };
-                last.store(now, Ordering::Relaxed);
+                if video {
+                    m.pace.showed_ms.store(now, Ordering::Relaxed);
+                } else if kind == Some(MediaKind::Voice) && !version.is_light() {
+                    m.pace.voice(now);
+                }
                 continue;
             }
             if video && m.pace.no_video.load(Ordering::Relaxed)
                 || pictures && m.pace.looks_away.load(Ordering::Relaxed)
             {
                 continue;
+            }
+            if version != Version::Only {
+                let light = if video {
+                    &m.pace.light_video
+                } else {
+                    &m.pace.light_voice
+                };
+                if light.load(Ordering::Relaxed) != version.is_light() {
+                    continue;
+                }
             }
             // Datagrams are unreliable by design; drop on any error or when
             // the member's queue is already QUEUE_MS long.
@@ -268,7 +291,7 @@ impl Room {
     /// A member's report of what its downlink can take.
     pub fn set_downlink(&self, conn_id: u64, bps: u32) {
         if let Some(m) = self.members.read().iter().find(|m| m.conn_id == conn_id) {
-            m.rate.lock().reported = Some((bps.clamp(MIN_WIRE, MAX_CALL), Instant::now()));
+            m.rate.lock().reported = Some((bps.clamp(MIN_WIRE, MAX_DOWNLINK), Instant::now()));
         }
         // the senders' caps at once, not at the next tick
         self.adapt_rates();
@@ -284,7 +307,8 @@ impl Room {
 
     /// Tell each sender the most every other member can take from it: that
     /// member's downlink budget, shared among the members talking to it,
-    /// voice first and then video; and the worst loss on their downlinks.
+    /// voice first and then video; and the worst loss on their downlinks. When
+    /// some can take much less than the others, apart for each group.
     fn adapt_rates(&self) {
         for m in self.members.read().iter() {
             if let Some(c) = m.conn.packet_counters() {
@@ -298,8 +322,9 @@ impl Room {
         let members = self.members.read();
         // ours first, then those connected to the other relays, which say
         // themselves what they can take
-        let mut all = ours_at(&members, now, now_ms);
-        for r in self.remote.read().iter() {
+        let remote = self.remote.read();
+        let mut all = ours_at(&members, &remote, now, now_ms);
+        for r in remote.iter() {
             all.extend_from_slice(&r.members);
         }
         // what each of ours can take of each video, if it gets any
@@ -309,7 +334,8 @@ impl Room {
                 .count()
                 .max(1) as u32;
             let mut r = m.rate.lock();
-            let each = r.video_budget(now) / senders;
+            let voices = (0..all.len()).filter(|&k| k != j && all[k].talking);
+            let each = r.video_budget(now, voices.count() as u32) / senders;
             r.video = if m.pace.looks_away.load(Ordering::Relaxed) {
                 (each >= SOUND_ONLY).then_some(SOUND_ONLY)
             } else {
@@ -321,51 +347,102 @@ impl Room {
             };
             m.pace.no_video.store(r.video.is_none(), Ordering::Relaxed);
             all[j].video = r.video;
+            if r.video == Some(SOUND_ONLY) {
+                // that sound is the light one where a video would not fit
+                all[j].light_video = each < MIN_VIDEO;
+            }
         }
         let talking = all.iter().filter(|m| m.talking).count() as u32;
+        let most_video = self.most_video();
+        self.share_versions(&members, &mut all, talking);
         for (i, sender) in members.iter().enumerate() {
-            let takes = (0..all.len())
-                .filter(|&j| j != i)
-                .filter_map(|j| all[j].video);
-            // who does not look holds nobody back
-            let video = (takes.clone().filter(|v| *v > SOUND_ONLY).min())
-                .or(takes.max())
-                // none can take any, or there is nobody
-                .unwrap_or(if all.len() > 1 { 0 } else { MAX_VIDEO })
-                .min(self.most_video.load(Ordering::Relaxed));
-            let cap = (0..all.len())
-                .filter(|&j| j != i)
-                .map(|j| {
-                    // those who talk to `j`, and this sender if it is silent
+            let others = || (0..all.len()).filter(|&j| j != i).map(|j| &all[j]);
+            // what the slowest of those who get a version take of it, and
+            // the worst loss among them
+            let voice = |light: bool| {
+                let those = || others().filter(|m| m.light_voice == light);
+                let bps = those().map(|m| {
+                    // those who talk to them, and this sender if it is silent
                     // now: never nobody
-                    let talkers = talking - u32::from(all[j].talking) + u32::from(!all[i].talking);
-                    all[j].budget / talkers
+                    let talkers = talking - u32::from(m.talking) + u32::from(!all[i].talking);
+                    m.budget / talkers
+                });
+                Some(LightVoice {
+                    bps: bps.min()?.clamp(MIN_WIRE, MAX_WIRE),
+                    loss_pct: those().map(|m| m.loss_pct).max()?,
                 })
-                .min()
-                .unwrap_or(MAX_WIRE)
-                .clamp(MIN_WIRE, MAX_WIRE);
-            let loss = (0..all.len())
-                .filter(|&j| j != i)
-                .map(|j| u32::from(all[j].loss_pct))
-                .max()
-                .unwrap_or(0);
+            };
+            let video = |light: bool| {
+                let takes = others().filter(|m| m.light_video == light);
+                takes
+                    .filter_map(|m| m.video)
+                    .filter(|v| *v > SOUND_ONLY)
+                    .min()
+            };
+            // for a single group of them, a single version
+            let (voice, light) = match (voice(false), voice(true)) {
+                (Some(full), light) => (full, light),
+                (None, Some(light)) => (light, None),
+                (None, None) => (Caps::default().voice, None),
+            };
+            let (video, light_video) = match (video(false), video(true)) {
+                (Some(full), light) => (full, light),
+                (None, Some(light)) => (light, None),
+                // who does not look holds nobody back
+                (None, None) => match others().filter_map(|m| m.video).max() {
+                    Some(sound) => (sound, None),
+                    // none can take any, or there is nobody
+                    None => (if all.len() > 1 { 0 } else { MAX_VIDEO }, None),
+                },
+            };
+            let caps = Caps {
+                voice,
+                light,
+                video: video.min(most_video - light_video.unwrap_or(0).min(most_video)),
+                light_video,
+            };
             let mut st = sender.rate.lock();
-            // a message per real change, not per tick of a ramp
-            if cap.abs_diff(st.cap_sent) >= 2_000
-                || (cap == MAX_WIRE) != (st.cap_sent == MAX_WIRE)
-                || video.abs_diff(st.video_sent) >= 20_000
-                || (video == MAX_VIDEO) != (st.video_sent == MAX_VIDEO)
-                || loss.abs_diff(st.loss_sent) >= 3
-                || (loss == 0) != (st.loss_sent == 0)
-            {
-                st.cap_sent = cap;
-                st.video_sent = video;
-                st.loss_sent = loss;
+            if caps.worth_telling(&st.sent) {
+                st.sent = caps;
                 let _ = sender.tx.try_send(ServerMsg::RateCap {
                     room: self.id,
-                    bps: cap,
-                    video_bps: video,
-                    loss_pct: loss as u8,
+                    bps: voice.bps,
+                    loss_pct: voice.loss_pct,
+                    light,
+                    video_bps: caps.video,
+                    light_video_bps: light_video,
+                });
+            }
+        }
+    }
+
+    /// Which version each of ours gets when there are two. The other relays
+    /// say it of their members.
+    fn share_versions(&self, members: &[Member], all: &mut [Elsewhere], talking: u32) {
+        let voice = |m: &Elsewhere| Takes {
+            bps: m.budget / (talking - u32::from(m.talking)).max(1),
+            light: m.light_voice,
+        };
+        let video = |m: &Elsewhere| Takes {
+            bps: m.video.unwrap_or(0),
+            light: m.light_video,
+        };
+        let full_voice = split(all.iter().map(voice), 2 * MAX_WIRE);
+        let looks = |m: &Elsewhere| m.video > Some(SOUND_ONLY);
+        let looking = all.iter().filter(|m| looks(m));
+        let full_video = split(looking.map(video), self.most_video());
+        for (m, of) in members.iter().zip(all) {
+            of.light_voice = voice(of).gets_light(full_voice);
+            if looks(of) {
+                of.light_video = video(of).gets_light(full_video);
+            }
+            let p = &m.pace;
+            p.light_voice.store(of.light_voice, Ordering::Relaxed);
+            if p.light_video.swap(of.light_video, Ordering::Relaxed) != of.light_video {
+                // a screen that is still sends it nothing that would show it
+                let _ = m.tx.try_send(ServerMsg::VideoVersion {
+                    room: self.id,
+                    light: of.light_video,
                 });
             }
         }
@@ -546,6 +623,7 @@ mod tests {
     use super::*;
     use crate::outbox::Waiting;
     use hearth_proto::MAX_ROOM_SIZE;
+    use hearth_proto::media::kind_byte;
     use std::time::Duration;
 
     fn rooms() -> Rooms {
@@ -594,6 +672,16 @@ mod tests {
             .collect()
     }
 
+    /// The same, with those for the light version.
+    fn voices(rx: &mut Waiting) -> Vec<(u32, Option<u32>)> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|m| match m {
+                ServerMsg::RateCap { bps, light, .. } => Some((bps, light.map(|l| l.bps))),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[tokio::test]
     async fn one_member_sends_as_much_video_as_the_operator_lets_them() {
         let rooms = rooms();
@@ -609,11 +697,52 @@ mod tests {
     fn a_reported_budget_holds_for_ten_seconds() {
         let t0 = Instant::now();
         let mut r = DownlinkRate::default();
-        assert_eq!(r.budget(t0), MAX_WIRE);
+        assert_eq!(r.budget(t0, false), u32::MAX);
         r.reported = Some((30_000, t0));
-        assert_eq!(r.budget(t0), 30_000);
-        assert_eq!(r.budget(t0 + Duration::from_millis(9_999)), 30_000);
-        assert_eq!(r.budget(t0 + Duration::from_secs(10)), MAX_WIRE);
+        assert_eq!(r.budget(t0, false), 30_000);
+        assert_eq!(r.budget(t0 + Duration::from_millis(9_999), false), 30_000);
+        assert_eq!(r.budget(t0 + Duration::from_secs(10), false), u32::MAX);
+    }
+
+    #[test]
+    fn voices_come_before_videos() {
+        let t0 = Instant::now();
+        let takes = |bps, voices| {
+            let r = DownlinkRate {
+                reported: Some((bps, t0)),
+                ..DownlinkRate::default()
+            };
+            (r.budget(t0, true), r.video_budget(t0, voices))
+        };
+        assert_eq!(takes(60_000, 1), (60_000, 0));
+        // a video is not shut out by a second voice
+        assert_eq!(takes(MAX_WIRE + 200_000, 2), (MAX_WIRE, 200_000));
+        // room for both voices as they are, then the video has the rest
+        let large = 8 * MAX_WIRE;
+        assert_eq!(takes(large, 0), (2 * MAX_WIRE, 7 * MAX_WIRE));
+        assert_eq!(takes(large, 2), (2 * MAX_WIRE, 6 * MAX_WIRE));
+        assert_eq!(takes(large, 5), (2 * MAX_WIRE, 6 * MAX_WIRE));
+        let none = DownlinkRate::default();
+        assert_eq!(none.video_budget(t0, 9), super::downlink::MAX_VIDEOS);
+    }
+
+    #[test]
+    fn an_open_microphone_is_not_someone_who_talks() {
+        let p = Pace::default();
+        let talked = |ms| {
+            p.voice(ms);
+            p.talked_ms.load(Ordering::Relaxed)
+        };
+        // silence: two packets, 400 ms apart
+        for ms in [1000, 1020, 1420, 1440, 1840, 1860] {
+            assert_eq!(talked(ms), 0);
+        }
+        assert_eq!(talked(1880), 1880);
+        // the longest packets, 120 ms, and one of them late
+        assert_eq!(talked(2080), 2080);
+        assert_eq!(talked(2281), 2080);
+        assert_eq!(talked(2400), 2080);
+        assert_eq!(talked(2520), 2520);
     }
 
     #[tokio::test]
@@ -675,9 +804,18 @@ mod tests {
 
     /// The video caps sent so far, newest last.
     fn video_caps(rx: &mut Waiting) -> Vec<u32> {
+        video_versions(rx).into_iter().map(|(bps, _)| bps).collect()
+    }
+
+    /// The same, with those for the light version.
+    fn video_versions(rx: &mut Waiting) -> Vec<(u32, Option<u32>)> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|m| match m {
-                ServerMsg::RateCap { video_bps, .. } => Some(video_bps),
+                ServerMsg::RateCap {
+                    video_bps,
+                    light_video_bps,
+                    ..
+                } => Some((video_bps, light_video_bps)),
                 _ => None,
             })
             .collect()
@@ -710,8 +848,10 @@ mod tests {
         // C can take 600 kb/s of video, all for A
         limit(2, MAX_WIRE + 600_000);
         r.adapt_rates_at(t, 10_000);
-        assert_eq!(video_caps(&mut ra), vec![600_000]);
-        assert_eq!(video_caps(&mut rb), vec![600_000]);
+        // what is left of the most that one sends goes to the others
+        let both = (MAX_VIDEO - 600_000, Some(600_000));
+        assert_eq!(video_versions(&mut ra), [both]);
+        assert_eq!(video_versions(&mut rb), [both]);
         assert!(video_caps(&mut rc).is_empty(), "its own downlink");
         // a change too small to tell
         limit(2, MAX_WIRE + 619_999);
@@ -723,11 +863,12 @@ mod tests {
             m.pace.showed_ms.store(9_500, Ordering::Relaxed);
         }
         r.adapt_rates_at(t, 10_000);
-        assert_eq!(video_caps(&mut ra), vec![300_000]);
+        let both = (MAX_VIDEO - 300_000, Some(300_000));
+        assert_eq!(video_versions(&mut ra), [both]);
         // the last step to no limit is always told
         limit(2, MAX_WIRE + 2 * MAX_VIDEO - 2);
         r.adapt_rates_at(t, 10_000);
-        assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO - 1]);
+        assert_eq!(video_versions(&mut ra), [(MAX_VIDEO - 1, None)]);
         limit(2, MAX_WIRE + 2 * MAX_VIDEO);
         r.adapt_rates_at(t, 10_000);
         assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO]);
@@ -740,7 +881,7 @@ mod tests {
             r.members
                 .read()
                 .iter()
-                .all(|m| m.rate.lock().cap_sent == MAX_WIRE)
+                .all(|m| m.rate.lock().sent.voice.bps == MAX_WIRE)
         );
     }
 
@@ -756,7 +897,8 @@ mod tests {
             r.adapt_rates_at(t, 10_000);
         };
         limit(1, MAX_WIRE + MIN_VIDEO);
-        assert_eq!(video_caps(&mut ra), vec![MIN_VIDEO], "just enough");
+        let both = (MAX_VIDEO - MIN_VIDEO, Some(MIN_VIDEO));
+        assert_eq!(video_versions(&mut ra), [both], "just enough");
         limit(1, MAX_WIRE + MIN_VIDEO - 1);
         assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO], "C alone counts");
         let video = Bytes::from_static(&[MediaKind::Video as u8; 40]);
@@ -780,7 +922,10 @@ mod tests {
         assert_eq!(r.forward(1, control).0, 2);
         assert!(video_caps(&mut ra).is_empty());
         limit(1, MAX_WIRE + 150_000);
-        assert_eq!(video_caps(&mut ra), vec![150_000]);
+        assert_eq!(
+            video_versions(&mut ra),
+            [(MAX_VIDEO - 150_000, Some(150_000))]
+        );
         // nobody can: the sender stops
         limit(1, 40_000);
         limit(2, 40_000);
@@ -832,13 +977,16 @@ mod tests {
         let (b, pb, _) = member(2);
         let (c, pc, _) = member(3);
         let r = room(vec![a, b, c]);
-        assert_eq!(r.forward(1, Bytes::from_static(b"opus")), (2, 0));
+        let voice = Bytes::from_static(&[MediaKind::Voice as u8, 7, 7]);
+        for _ in 0..3 {
+            assert_eq!(r.forward(1, voice.clone()), (2, 0));
+        }
         for p in [&pb, &pc] {
-            let d = tokio::time::timeout(Duration::from_secs(5), p.recv_datagram())
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(hearth_proto::media::unstamp(&d).unwrap().1, b"opus");
+            for _ in 0..3 {
+                let d = tokio::time::timeout(Duration::from_secs(5), p.recv_datagram());
+                let d = d.await.unwrap().unwrap();
+                assert_eq!(hearth_proto::media::unstamp(&d).unwrap().1, voice);
+            }
         }
         {
             let members = r.members.read();
@@ -869,12 +1017,12 @@ mod tests {
             m[2].pace.talked_ms.store(now - 1000, Ordering::Relaxed);
         }
         r.adapt_rates_at(t, now);
-        // A: what B takes, A being its only talker
-        assert_eq!(caps(&mut ra), vec![50_000]);
-        // B: A's and C's downlinks, each shared by B and A
-        assert_eq!(caps(&mut rb), vec![MAX_WIRE / 2]);
-        // C: B's downlink, shared by C and A
-        assert_eq!(caps(&mut rc), vec![25_000]);
+        // A: what B takes, A being its only talker, and what C takes
+        assert_eq!(voices(&mut ra), [(MAX_WIRE, Some(50_000))]);
+        // B: nothing limits A's and C's downlinks, whoever talks
+        assert!(caps(&mut rb).is_empty());
+        // C: B's downlink, shared by C and A, which has its own for it alone
+        assert_eq!(voices(&mut rc), [(MAX_WIRE, Some(25_000))]);
         // the same again: no message
         r.adapt_rates_at(t, now);
         assert!(caps(&mut ra).is_empty() && caps(&mut rb).is_empty() && caps(&mut rc).is_empty());
@@ -884,11 +1032,212 @@ mod tests {
             .talked_ms
             .store(now - 999, Ordering::Relaxed);
         r.adapt_rates_at(t, now);
-        assert_eq!(caps(&mut ra), vec![25_000]);
+        assert_eq!(voices(&mut ra), [(MAX_WIRE, Some(25_000))]);
         // B's report expires and nobody talks: no cap any more
         r.adapt_rates_at(t + Duration::from_secs(10), now + 5000);
-        assert_eq!(caps(&mut ra), vec![MAX_WIRE]);
-        assert_eq!(caps(&mut rc), vec![MAX_WIRE]);
+        assert_eq!(voices(&mut ra), [(MAX_WIRE, None)]);
+        assert_eq!(voices(&mut rc), [(MAX_WIRE, None)]);
+    }
+
+    #[tokio::test]
+    async fn voice_leaves_room_for_a_video_only_when_someone_else_shows_one() {
+        let (a, _pa, _) = member(1);
+        let (b, _pb, _) = member(2);
+        let r = room(vec![a, b]);
+        let (t, now) = (Instant::now(), 10_000);
+        let bps = 2 * MAX_WIRE;
+        r.members.read()[0].rate.lock().reported = Some((bps, t));
+        let budget = || ours_at(&r.members.read(), &[], t, now)[0].budget;
+        let shows = |i: usize, ms| {
+            r.members.read()[i]
+                .pace
+                .showed_ms
+                .store(ms, Ordering::Relaxed);
+        };
+        assert_eq!(budget(), bps, "nobody shows anything");
+        shows(0, now);
+        assert_eq!(budget(), bps, "its own video does not come to it");
+        shows(1, now);
+        assert_eq!(budget(), MAX_WIRE);
+        shows(0, 0);
+        assert_eq!(budget(), MAX_WIRE);
+        r.members.read()[0].rate.lock().video = None;
+        assert_eq!(budget(), bps, "it gets no video");
+    }
+
+    #[tokio::test]
+    async fn who_talks_does_not_hear_themselves() {
+        let (a, _pa, mut ra) = member(1);
+        let (b, _pb, mut rb) = member(2);
+        let (c, _pc, _rc) = member(3);
+        let r = room(vec![a, b, c]);
+        let (t, now) = (Instant::now(), 10_000);
+        let bps = 8 * MAX_WIRE;
+        {
+            let m = r.members.read();
+            m[1].rate.lock().reported = Some((bps, t));
+            for m in [&m[0], &m[2]] {
+                m.pace.talked_ms.store(now, Ordering::Relaxed);
+            }
+            m[0].pace.showed_ms.store(now, Ordering::Relaxed);
+        }
+        r.adapt_rates_at(t, now);
+        // B hears two voices beside the video
+        assert_eq!(r.ours()[1].video, Some(bps - 2 * MAX_WIRE));
+        r.members.read()[1]
+            .pace
+            .talked_ms
+            .store(now, Ordering::Relaxed);
+        r.adapt_rates_at(t, now);
+        assert_eq!(r.ours()[1].video, Some(bps - 2 * MAX_WIRE));
+        // B and A talk, and B's downlink has room for a voice and a half: A's
+        // alone comes there, whole, and there is no light one
+        caps(&mut ra);
+        caps(&mut rb);
+        {
+            let m = r.members.read();
+            m[1].rate.lock().reported = Some((MAX_WIRE / 2 * 3, t));
+            m[0].pace.showed_ms.store(0, Ordering::Relaxed);
+            m[2].pace.talked_ms.store(0, Ordering::Relaxed);
+        }
+        r.adapt_rates_at(t, now);
+        assert!(!r.ours()[1].light_voice);
+        // both talkers come, and the light one fits
+        r.members.read()[2]
+            .pace
+            .talked_ms
+            .store(now, Ordering::Relaxed);
+        r.members.read()[1].rate.lock().reported = Some((MAX_WIRE + 1, t));
+        r.adapt_rates_at(t, now);
+        assert!(r.ours()[1].light_voice);
+    }
+
+    #[tokio::test]
+    async fn a_member_is_told_once_which_video_it_gets() {
+        let (a, _pa, _ra) = member(1);
+        let (b, _pb, mut rb) = member(2);
+        let (c, _pc, mut rc) = member(3);
+        let r = room(vec![a, b, c]);
+        let t = Instant::now();
+        let mut told = |bps| {
+            r.members.read()[1].rate.lock().reported = Some((bps, t));
+            r.adapt_rates_at(t, 10_000);
+            let of = |rx: &mut Waiting| {
+                let all = std::iter::from_fn(|| rx.try_recv().ok());
+                let all = all.filter_map(|m| match m {
+                    ServerMsg::VideoVersion { light, .. } => Some(light),
+                    _ => None,
+                });
+                all.collect::<Vec<_>>()
+            };
+            (of(&mut rb), of(&mut rc))
+        };
+        assert_eq!(told(MAX_WIRE), (vec![], vec![]));
+        assert_eq!(told(MAX_WIRE + 200_000), (vec![true], vec![]));
+        assert_eq!(told(MAX_WIRE + 200_000), (vec![], vec![]));
+        assert_eq!(told(MAX_WIRE), (vec![false], vec![]));
+    }
+
+    #[tokio::test]
+    async fn one_version_of_a_voice_marks_the_talker() {
+        let talks = |kind, version| {
+            let (a, _pa, _) = member(1);
+            let r = room(vec![a]);
+            let mut packet = vec![0; 40];
+            packet[0] = kind_byte(kind, version);
+            for _ in 0..3 {
+                r.forward(1, packet.clone().into());
+            }
+            let members = r.members.read();
+            members[0].pace.talked_ms.load(Ordering::Relaxed) > 0
+        };
+        assert!(talks(MediaKind::Voice, Version::Only));
+        assert!(talks(MediaKind::Voice, Version::Full));
+        assert!(!talks(MediaKind::Voice, Version::Light));
+        assert!(!talks(MediaKind::Control, Version::Only));
+    }
+
+    #[tokio::test]
+    async fn each_gets_the_version_its_downlink_has_room_for() {
+        let (a, _pa, mut ra) = member(1);
+        let (b, pb, _rb) = member(2);
+        let (c, pc, _rc) = member(3);
+        let r = room(vec![a, b, c]);
+        let t = Instant::now();
+        let limit = |bps: u32| {
+            r.members.read()[1].rate.lock().reported = Some((bps, t));
+            r.adapt_rates_at(t, 10_000);
+        };
+        let gets = |kind, version| {
+            let mut packet = vec![0; 40];
+            packet[0] = kind_byte(kind, version);
+            r.forward(1, packet.into()).0
+        };
+        let heard = async |p: &hearth_proto::tcp::TcpSession, n: usize| {
+            let mut kinds = vec![];
+            for _ in 0..n {
+                let d = p.recv_datagram().await.unwrap();
+                kinds.push(hearth_proto::media::unstamp(&d).unwrap().1[0]);
+            }
+            kinds
+        };
+        use MediaKind::{Sound, Video, Voice};
+        // room for a light video beside the voice, which is not limited
+        limit(MAX_WIRE + 200_000);
+        let sent = |rx: &mut Waiting| std::iter::from_fn(|| rx.try_recv().ok()).last();
+        let Some(ServerMsg::RateCap {
+            bps,
+            light,
+            video_bps,
+            light_video_bps,
+            ..
+        }) = sent(&mut ra)
+        else {
+            panic!()
+        };
+        assert_eq!((bps, light), (MAX_WIRE, None));
+        assert_eq!(light_video_bps, Some(200_000));
+        assert_eq!(video_bps, MAX_VIDEO - 200_000);
+        for kind in [Video, Sound] {
+            assert_eq!(gets(kind, Version::Only), 2);
+            assert_eq!(gets(kind, Version::Full), 1);
+            assert_eq!(gets(kind, Version::Light), 1);
+        }
+        assert_eq!(gets(Voice, Version::Full), 2, "nobody needs the light one");
+        assert_eq!(gets(Voice, Version::Light), 0);
+        assert_eq!(heard(&pb, 5).await, [0x02, 0x22, 0x04, 0x24, 0x11]);
+        assert_eq!(heard(&pc, 5).await, [0x02, 0x12, 0x04, 0x14, 0x11]);
+        // no room for any video, and little for the voice
+        limit(20_000);
+        assert_eq!(voices(&mut ra), [(MAX_WIRE, Some(20_000))]);
+        assert_eq!(gets(Video, Version::Light), 0);
+        assert_eq!(gets(Voice, Version::Full), 1);
+        assert_eq!(gets(Voice, Version::Light), 1);
+        assert_eq!(heard(&pb, 1).await, [0x21]);
+        assert_eq!(heard(&pc, 1).await, [0x11]);
+        // the other relays know which it gets
+        let ours = r.ours();
+        assert!(ours[1].light_voice && !ours[2].light_voice);
+        // it takes as much as the others again
+        limit(MAX_WIRE);
+        assert_eq!(voices(&mut ra), [(MAX_WIRE, None)]);
+        assert_eq!(gets(Voice, Version::Light), 0);
+    }
+
+    #[tokio::test]
+    async fn who_hears_a_screen_without_looking_gets_the_sound_that_fits() {
+        let (a, ..) = member(1);
+        let (b, ..) = member(2);
+        let (c, ..) = member(3);
+        let r = room(vec![a, b, c]);
+        r.set_watching(2, false);
+        let light = |bps| {
+            r.set_downlink(2, bps);
+            r.ours()[1].light_video
+        };
+        assert!(light(MAX_WIRE + MIN_VIDEO - 1));
+        assert!(!light(MAX_WIRE + MIN_VIDEO));
+        assert!(!light(MAX_WIRE));
     }
 
     #[tokio::test]
@@ -1120,6 +1469,8 @@ mod tests {
             talking: false,
             showing: false,
             video: Some(MAX_VIDEOS),
+            light_voice: false,
+            light_video: false,
         }
     }
 
@@ -1272,7 +1623,7 @@ mod tests {
         assert_eq!(r.ours()[0].video, None);
         assert_eq!(r.forward_remote(video.clone()), (0, 0));
         // ours is seen to send one
-        assert!(!ours_at(&r.members.read(), Instant::now(), now_ms() + 2000)[0].showing);
+        assert!(!ours_at(&r.members.read(), &[], Instant::now(), now_ms() + 2000)[0].showing);
         r.forward(1, video);
         assert!(r.ours()[0].showing);
     }

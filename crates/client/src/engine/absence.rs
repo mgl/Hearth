@@ -154,8 +154,9 @@ impl Engine {
 mod tests {
     use super::super::bench::{Bench, PEER};
     use super::*;
-    use hearth_proto::media::MediaKind;
+    use hearth_proto::media::{MediaKind, Version};
     use hearth_video::packet::Control;
+    use hearth_video::packet::Sent;
 
     const MIN: u64 = 60;
 
@@ -179,11 +180,11 @@ mod tests {
 
         fn they_show(&self, camera: bool, screen: bool) {
             let c = Control::Showing {
-                camera: camera.then_some(0),
-                screen: screen.then_some(0),
+                camera: camera.then(Sent::default),
+                screen: screen.then(Sent::default),
             };
             let video = &self.b.e.media.video;
-            video.on_packet(*PEER, MediaKind::Control, c.write());
+            video.on_packet(*PEER, (MediaKind::Control, Version::Only), c.write());
         }
 
         /// `secs` after the start.

@@ -19,14 +19,17 @@ pub(crate) mod platform;
 
 pub use pictures::{Picture, Pictures, Shown};
 
-use crate::media::MediaShared;
+use crate::congestion::versions;
+use crate::media::{MediaShared, Timeline};
 use crate::rt::{self, Instant};
 use bytes::Bytes;
 use hearth_crypto::media::{MediaSender, OwnKey};
 use hearth_proto::IdentityKey;
-use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN};
+use hearth_proto::media::{
+    HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN, Version,
+};
 use hearth_proto::rate::{MAX_VIDEO, MAX_WIRE, MIN_VIDEO, SOUND_ONLY, TRANSPORT_OVERHEAD_BYTES};
-use hearth_video::packet::{Control, Piece, split};
+use hearth_video::packet::{Control, Piece, Sent, Stream, split};
 use hearth_video::receive::{Ask, Frame, Receiver};
 use hearth_video::{Codec, Codecs, Source};
 use parking_lot::Mutex;
@@ -119,20 +122,23 @@ pub(crate) type OnChange = Box<dyn Fn() + Send + Sync>;
 /// Seal under one of our keys.
 struct Senders {
     video: MediaSender,
+    /// The full version and the light one.
     #[cfg_attr(not(all(native_audio, native_video)), allow(dead_code))]
-    sound: MediaSender,
+    sound: [MediaSender; 2],
 }
 
 #[derive(Default)]
 struct Outgoing {
     sender: Option<Senders>,
     next_sender: Option<(Instant, Senders)>,
+    /// Of the sound of our screen.
+    timeline: Timeline,
     queue: VecDeque<Queued>,
     queued: usize,
     /// Bytes that may leave now.
     allowance: f32,
-    /// Sealed packets of recent frames, by source and frame.
-    sent: BTreeMap<(Source, u32), Kept>,
+    /// Sealed packets of recent frames.
+    sent: BTreeMap<(Stream, u32), Kept>,
     /// What each member may still have sent again.
     resent: HashMap<IdentityKey, Resends>,
 }
@@ -173,7 +179,7 @@ impl Outgoing {
 struct Queued {
     packet: Bytes,
     /// To note when it left.
-    of: Option<(Source, u32, u16)>,
+    of: Option<(Stream, u32, u16)>,
 }
 
 struct Kept {
@@ -186,6 +192,13 @@ struct Kept {
 #[derive(Default)]
 struct Ours {
     on: AtomicBool,
+    full: Making,
+    light: Making,
+}
+
+/// One version of it.
+#[derive(Default)]
+struct Making {
     /// What its encoder may use, b/s; 0: nothing for now.
     bps: AtomicU32,
     key_wanted: AtomicBool,
@@ -194,9 +207,53 @@ struct Ours {
     last_key: Mutex<Option<Instant>>,
 }
 
+/// Whether we make two versions. An uplink that turned out to have no room for
+/// both is not tried again at once: each try costs the voice a queue.
+#[derive(Default)]
+struct Two {
+    on: bool,
+    since: Option<Instant>,
+    not_before: Option<Instant>,
+    wait: Duration,
+}
+
+impl Two {
+    const WAIT: Duration = Duration::from_secs(10);
+    const WAIT_MAX: Duration = Duration::from_secs(80);
+    /// Both for this long show that there is room.
+    const PROVEN: Duration = Duration::from_secs(30);
+
+    fn may_start(&self, now: Instant) -> bool {
+        self.not_before.is_none_or(|t| now >= t)
+    }
+
+    /// `wanted`: some still need the light one.
+    fn set(&mut self, on: bool, wanted: bool, now: Instant) {
+        if self.on && !on && wanted {
+            let lasted = self.since.map_or(Duration::ZERO, |t| now.duration_since(t));
+            self.wait = match lasted >= Self::PROVEN {
+                true => Self::WAIT,
+                false => (2 * self.wait).clamp(Self::WAIT, Self::WAIT_MAX),
+            };
+            self.not_before = Some(now + self.wait);
+        }
+        if on && !self.on {
+            self.since = Some(now);
+        }
+        self.on = on;
+    }
+}
+
 /// A video of someone else.
 struct Theirs {
-    frames: Receiver,
+    /// The full version and the light one. The relay gives us one of them,
+    /// and may change: the picture stays until the other has a key frame.
+    versions: [Receiver; 2],
+    /// The latest frame of each that we heard of.
+    latest: [Option<u32>; 2],
+    /// Whether it is the light one that comes now, and that is shown.
+    coming: bool,
+    shown: bool,
     /// Started with its first frame.
     decoder: Option<Box<dyn Decode>>,
     /// Said to be shown.
@@ -206,6 +263,68 @@ struct Theirs {
     /// Since when we lack its next frame.
     lacking: Option<Instant>,
     stalled: bool,
+}
+
+impl Theirs {
+    fn new(now: Instant) -> Self {
+        Self {
+            versions: Default::default(),
+            latest: [None; 2],
+            coming: false,
+            shown: false,
+            decoder: None,
+            showing: false,
+            heard: now,
+            lacking: None,
+            stalled: false,
+        }
+    }
+
+    fn push(&mut self, light: bool, p: Piece, now: Instant) {
+        // a frame sent again does not tell which version comes now
+        let latest = &mut self.latest[usize::from(light)];
+        if latest.is_none_or(|n| p.frame > n) {
+            *latest = Some(p.frame);
+            self.coming = light;
+        }
+        self.versions[usize::from(light)].push(p, now);
+    }
+
+    /// The next frame to decode, if it is there.
+    fn take(&mut self) -> Option<Frame> {
+        if self.coming != self.shown
+            && let Some(key) = self.versions[usize::from(self.coming)].take()
+        {
+            self.versions[usize::from(self.shown)].start_over();
+            self.shown = self.coming;
+            return Some(key);
+        }
+        self.versions[usize::from(self.shown)].take()
+    }
+
+    fn start_over(&mut self) {
+        self.versions.iter_mut().for_each(Receiver::start_over);
+    }
+
+    /// The versions to ask for what is missing: the one that comes, or both
+    /// when nothing came yet, if there are two.
+    fn wanted(&self) -> impl Iterator<Item = bool> + use<> {
+        let (coming, unknown) = (self.coming, self.latest == [None; 2]);
+        [false, true]
+            .into_iter()
+            .filter(move |light| *light == coming || unknown)
+    }
+
+    /// They said how much they sent.
+    fn expect(&mut self, sent: Sent, now: Instant) {
+        for light in self.wanted() {
+            let count = if light { sent.light } else { sent.full };
+            // one before its first frame: none yet
+            if let Some(last) = count.checked_sub(1) {
+                self.versions[usize::from(light)].expect(last, now);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -228,6 +347,13 @@ pub struct Video {
     budget: AtomicU32,
     /// What the relay says the others can take.
     cap: AtomicU32,
+    /// The same of those with a poor connection, who need a light version; 0:
+    /// nobody does.
+    light_cap: AtomicU32,
+    two: Mutex<Two>,
+    /// What the relay last said of the version it gives us.
+    #[cfg(test)]
+    gets_light: AtomicBool,
     /// What the user lets our videos take; 0 for no limit.
     most: AtomicU32,
     /// Bytes of proofs in each packet we send.
@@ -237,8 +363,8 @@ pub struct Video {
     /// Whether movement comes before what is written, in our screen.
     pub smooth: AtomicBool,
     /// Bits per second for that sound, headers aside; 0 when there is none to
-    /// send.
-    sound_bps: AtomicU32,
+    /// send. In the full version, and in the light one.
+    sound_bps: [AtomicU32; 2],
     /// Whether the graphics card may encode and decode.
     pub card: Arc<AtomicBool>,
     /// Nobody looks: nothing is decoded.
@@ -270,6 +396,17 @@ impl Video {
         }
     }
 
+    fn making(&self, s: Stream) -> &Making {
+        let ours = self.ours(s.source);
+        if s.light { &ours.light } else { &ours.full }
+    }
+
+    fn want_key(&self, s: Source) {
+        for of in [s.full(), s.light()] {
+            self.making(of).key_wanted.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub(crate) fn wire(&self, decoders: Arc<dyn DecoderFactory>, on_change: OnChange) {
         self.incoming.lock().decoders = Some(decoders);
         *self.on_change.lock() = Some(on_change);
@@ -278,12 +415,14 @@ impl Video {
     pub fn reset(&self) {
         *self.out.lock() = Outgoing::default();
         for s in Source::ALL {
-            let o = self.ours(s);
-            o.on.store(false, Ordering::Release);
-            o.bps.store(0, Ordering::Relaxed);
-            o.key_wanted.store(false, Ordering::Relaxed);
-            o.next.store(0, Ordering::Relaxed);
-            *o.last_key.lock() = None;
+            self.ours(s).on.store(false, Ordering::Release);
+        }
+        for s in Stream::ALL {
+            let m = self.making(s);
+            m.bps.store(0, Ordering::Relaxed);
+            m.key_wanted.store(false, Ordering::Relaxed);
+            m.next.store(0, Ordering::Relaxed);
+            *m.last_key.lock() = None;
         }
         let mut i = self.incoming.lock();
         i.videos.clear();
@@ -296,6 +435,10 @@ impl Video {
         self.absent.store(false, Ordering::Relaxed);
         self.budget.store(0, Ordering::Relaxed);
         self.cap.store(MAX_VIDEO, Ordering::Relaxed);
+        self.light_cap.store(0, Ordering::Relaxed);
+        *self.two.lock() = Two::default();
+        #[cfg(test)]
+        self.gets_light.store(false, Ordering::Relaxed);
         *self.said.lock() = Said::default();
     }
 
@@ -304,7 +447,10 @@ impl Video {
     pub fn set_key(&self, me: IdentityKey, epoch: u32, key: &OwnKey, delay: Option<Duration>) {
         let s = Senders {
             video: MediaSender::video(&me, epoch, key),
-            sound: MediaSender::sound(&me, epoch, key),
+            sound: [
+                MediaSender::sound(&me, epoch, key),
+                MediaSender::light_sound(&me, epoch, key),
+            ],
         };
         *self.me.lock() = me;
         self.proof_bytes
@@ -329,17 +475,17 @@ impl Video {
 
     fn ours_changed(&self, s: Source) {
         if self.shows(s) {
-            self.ours(s).key_wanted.store(true, Ordering::Relaxed);
+            self.want_key(s);
         } else {
             let mut out = self.out.lock();
             let mut freed = 0;
             out.queue.retain(|q| {
-                let keep = q.of.is_none_or(|(of, ..)| of != s);
+                let keep = q.of.is_none_or(|(of, ..)| of.source != s);
                 freed += if keep { 0 } else { q.packet.len() };
                 keep
             });
             out.queued -= freed;
-            out.sent.retain(|(of, _), _| *of != s);
+            out.sent.retain(|(of, _), _| of.source != s);
         }
         self.share_budget();
         self.said.lock().changed = true; // tell the others now
@@ -366,9 +512,28 @@ impl Video {
         self.share_budget();
     }
 
-    pub fn set_cap(&self, bps: u32) {
+    /// What the relay says the others can take, those with a poor connection
+    /// apart if there are some.
+    pub fn set_caps(&self, bps: u32, light: Option<u32>) {
         self.cap.store(bps, Ordering::Relaxed);
+        self.light_cap.store(light.unwrap_or(0), Ordering::Relaxed);
         self.share_budget();
+    }
+
+    /// Whether the relay gives us the light version of the videos.
+    #[cfg(test)]
+    pub fn gets_light(&self) -> bool {
+        self.gets_light.load(Ordering::Relaxed)
+    }
+
+    /// Which version the relay gives us from now on.
+    pub fn set_version(&self, light: bool) {
+        #[cfg(test)]
+        self.gets_light.store(light, Ordering::Relaxed);
+        let mut i = self.incoming.lock();
+        for v in i.videos.values_mut() {
+            v.coming = light && v.latest[1].is_some();
+        }
     }
 
     pub fn set_most(&self, bps: u32) {
@@ -381,17 +546,56 @@ impl Video {
         self.most.load(Ordering::Relaxed)
     }
 
+    /// Whether some need a light version, and our uplink never showed that it
+    /// has room for both. What we send says nothing of it: it has to be tried.
+    pub fn lacks_room(&self) -> bool {
+        let two = self.two.lock();
+        self.light_cap.load(Ordering::Relaxed) >= MIN_VIDEO
+            && !two.on
+            && two.may_start(Instant::now())
+    }
+
+    /// Of all our videos together.
     fn rate(&self) -> u32 {
-        let all = [&self.budget, &self.cap, &self.most];
-        let [budget, cap, most] = all.map(|r| r.load(Ordering::Relaxed));
+        let (full, light) = self.rates();
+        full + light
+    }
+
+    /// Of the full version and of the light one; 0 for none.
+    fn rates(&self) -> (u32, u32) {
+        let all = [&self.budget, &self.cap, &self.light_cap, &self.most];
+        let [budget, cap, light, most] = all.map(|r| r.load(Ordering::Relaxed));
         let most = if most == 0 { MAX_VIDEO } else { most };
-        let r = budget.min(cap).min(most);
-        if r < MIN_VIDEO { 0 } else { r }
+        // less is no video
+        let wanted = Some(light).filter(|bps| *bps >= MIN_VIDEO);
+        let two = self.two.lock();
+        let light = wanted.filter(|_| two.on || two.may_start(Instant::now()));
+        // until a second version may be tried again, all get what suits
+        // those with a poor connection
+        let cap = match (wanted, light) {
+            (Some(one), None) => cap.min(one),
+            _ => cap,
+        };
+        let (full, light) = versions(budget.min(most), cap, light, two.on);
+        if full < MIN_VIDEO {
+            return (0, 0);
+        }
+        let light = light.filter(|bps| *bps >= MIN_VIDEO);
+        (full, light.unwrap_or(0))
     }
 
     /// The screen has most of it: it is what everyone looks at.
     fn share_budget(&self) {
-        let rate = self.rate();
+        let (full, light) = self.rates();
+        let wanted = self.light_cap.load(Ordering::Relaxed) >= MIN_VIDEO;
+        let wanted = wanted && self.budget.load(Ordering::Relaxed) >= MIN_VIDEO;
+        self.two.lock().set(light > 0, wanted, Instant::now());
+        for (rate, light) in [(full, false), (light, true)] {
+            self.share_version(rate, light);
+        }
+    }
+
+    fn share_version(&self, rate: u32, light: bool) {
         let (camera, screen) = match (self.shows(Source::Camera), self.shows(Source::Screen)) {
             (true, false) => (rate.min(CAMERA_BPS), 0),
             (false, true) => (0, rate),
@@ -401,7 +605,7 @@ impl Video {
             }
             (false, false) => (0, 0),
         };
-        let screen = self.share_with_sound(screen);
+        let screen = self.share_with_sound(screen, light);
         // the proofs of a group call come on top of a full packet
         let packet = (MAX_MEDIA_PACKET - MAX_PROOFS * PROOF_LEN) as u64;
         let packet = packet + u64::from(TRANSPORT_OVERHEAD_BYTES);
@@ -409,20 +613,22 @@ impl Video {
         for (s, bps) in [(Source::Camera, camera), (Source::Screen, screen)] {
             let bps =
                 (u64::from(bps) * u64::from(PAYLOAD_PCT) / 100 * packet / (packet + proofs)) as u32;
-            let before = self.ours(s).bps.swap(bps, Ordering::Relaxed);
+            let making = self.making(s.version(light));
+            let before = making.bps.swap(bps, Ordering::Relaxed);
             if before == 0 && bps > 0 {
-                self.ours(s).key_wanted.store(true, Ordering::Relaxed);
+                making.key_wanted.store(true, Ordering::Relaxed);
             }
         }
     }
 
     /// Of the screen's rate, what its sound leaves.
-    fn share_with_sound(&self, screen: u32) -> u32 {
+    fn share_with_sound(&self, screen: u32, light: bool) -> u32 {
         let headers = HEADER_LEN as u32 + 16 + TRANSPORT_OVERHEAD_BYTES;
         let headers = headers + self.proof_bytes.load(Ordering::Relaxed);
         let headers = headers * 8 * SOUND_PACKETS;
         // the others hear it, and none of them looks
-        let alone = self.shows(Source::Screen)
+        let alone = !light
+            && self.shows(Source::Screen)
             && self.cap.load(Ordering::Relaxed) == SOUND_ONLY
             && self.budget.load(Ordering::Relaxed) >= SOUND_ONLY;
         let bps = match (self.sound_wanted.load(Ordering::Relaxed), screen) {
@@ -430,10 +636,19 @@ impl Video {
             (true, 1..) => (screen / 8).clamp(MIN_SOUND_BPS, MAX_SOUND_BPS),
             _ => 0,
         };
-        self.sound_bps.store(bps, Ordering::Relaxed);
+        self.sound_bps[usize::from(light)].store(bps, Ordering::Relaxed);
         match bps {
             0 => screen,
             _ => screen.saturating_sub(bps + headers),
+        }
+    }
+
+    /// How the packets of a version are marked.
+    fn version(&self, light: bool) -> Version {
+        match (light, self.two.lock().on) {
+            (true, _) => Version::Light,
+            (false, true) => Version::Full,
+            (false, false) => Version::Only,
         }
     }
 
@@ -442,28 +657,37 @@ impl Video {
         self.share_budget();
     }
 
-    /// The rate for the encoder of our screen's sound, `None` when it is not
-    /// to be sent.
+    /// The rate for the encoder of our screen's sound, in one version or the
+    /// other, `None` when it is not to be sent.
     #[cfg_attr(not(all(native_audio, native_video)), allow(dead_code))]
-    pub fn sound_rate(&self) -> Option<u32> {
-        match self.sound_bps.load(Ordering::Relaxed) {
+    pub fn sound_rate(&self, light: bool) -> Option<u32> {
+        match self.sound_bps[usize::from(light)].load(Ordering::Relaxed) {
             0 => None,
             bps => Some(bps),
         }
     }
 
-    /// Send a packet of our screen's sound, of so many frames of 20 ms, ahead
-    /// of the pictures, whose rate it is part of.
+    /// Send a packet of our screen's sound, of so many frames of 20 ms from
+    /// this one on, ahead of the pictures, whose rate it is part of.
     #[cfg_attr(not(all(native_audio, native_video)), allow(dead_code))]
-    pub fn send_sound(&self, media: &MediaShared, opus: &[u8], frames: u64) {
+    pub fn send_sound(
+        &self,
+        media: &MediaShared,
+        opus: &[u8],
+        (at, frames): (u64, u64),
+        light: bool,
+    ) {
+        let version = self.version(light);
         let mut sealed = Vec::new();
         {
             let mut out = self.out.lock();
             out.change_key(Instant::now());
+            let out = &mut *out;
             let Some(s) = out.sender.as_mut() else {
                 return;
             };
-            s.sound.seal_frames(opus, frames, &mut sealed);
+            let at = out.timeline.place(at, frames);
+            s.sound[usize::from(light)].seal_at((version, at), opus, frames, &mut sealed);
             out.allowance -= (sealed.len() + TRANSPORT_OVERHEAD_BYTES as usize) as f32;
         }
         let wire = sealed.len() as u64 + u64::from(TRANSPORT_OVERHEAD_BYTES);
@@ -477,7 +701,7 @@ impl Video {
     /// them in front of it.
     pub fn queue_room(&self) -> usize {
         match self.rate() {
-            0 if self.sound_bps.load(Ordering::Relaxed) == 0 => 0,
+            0 if self.sound_bps[0].load(Ordering::Relaxed) == 0 => 0,
             r => (r / 8 * QUEUE_MS / 1000).max(4000) as usize,
         }
     }
@@ -489,16 +713,25 @@ impl Video {
 
     /// The rate for the encoder of `s`, or `None` when it should not make a
     /// frame now: nothing to use, or the last ones have not left yet.
-    pub fn encoder_rate(&self, s: Source) -> Option<u32> {
-        let bps = self.ours(s).bps.load(Ordering::Relaxed);
-        // no more than an eighth of a second of video ahead of it
-        let waiting = self.waiting() as u64;
+    pub fn encoder_rate(&self, s: Stream) -> Option<u32> {
+        let bps = self.making(s).bps.load(Ordering::Relaxed);
+        if bps == 0 {
+            return None;
+        }
+        // no more than an eighth of a second of the same version ahead of it:
+        // what waits of the full one says nothing of the light one
+        let waiting = {
+            let out = self.out.lock();
+            let same = |q: &&Queued| q.of.is_some_and(|(of, ..)| of.light == s.light);
+            let waiting = out.queue.iter().filter(same);
+            waiting.map(|q| q.packet.len() as u64).sum::<u64>()
+        };
         (waiting * 8 * 8 < u64::from(bps)).then_some(bps)
     }
 
     /// Whether the next frame of `s` must be a key frame. Taken once.
-    pub fn take_key_wanted(&self, s: Source) -> bool {
-        let o = self.ours(s);
+    pub fn take_key_wanted(&self, s: Stream) -> bool {
+        let o = self.making(s);
         let mut last = o.last_key.lock();
         let now = Instant::now();
         if last.is_some_and(|t| within(KEY_EVERY, t, now)) || !o.key_wanted.load(Ordering::Relaxed)
@@ -512,8 +745,8 @@ impl Video {
 
     /// Whether one was asked for (a still screen then has a frame to send).
     #[cfg(native_video)]
-    pub fn key_wanted(&self, s: Source) -> bool {
-        self.ours(s).key_wanted.load(Ordering::Relaxed)
+    pub fn key_wanted(&self, s: Stream) -> bool {
+        self.making(s).key_wanted.load(Ordering::Relaxed)
     }
 
     /// The codecs that all who get our videos decode. Until someone said it,
@@ -531,17 +764,18 @@ impl Video {
         if self.read_by_all.swap(all, Ordering::Relaxed) != all {
             // even for a screen that is still
             for s in Source::ALL {
-                self.ours(s).key_wanted.store(true, Ordering::Relaxed);
+                self.want_key(s);
             }
         }
     }
 
     /// Seal an encoded frame, and queue it; `what`: its codec, and whether it
     /// is a key frame.
-    pub fn send(&self, source: Source, what: (Codec, bool), time_ms: u32, data: Bytes) {
-        if !self.shows(source) {
+    pub fn send(&self, stream: Stream, what: (Codec, bool), time_ms: u32, data: Bytes) {
+        if !self.shows(stream.source) {
             return;
         }
+        let version = self.version(stream.light);
         let now = Instant::now();
         let mut out = self.out.lock();
         let out = &mut *out;
@@ -549,32 +783,35 @@ impl Video {
         let Some(sender) = out.sender.as_mut() else {
             return;
         };
-        let number = self.ours(source).next.load(Ordering::Relaxed);
+        let number = self.making(stream).next.load(Ordering::Relaxed);
         let (mut plain, mut sealed) = (Vec::new(), Vec::new());
         let mut pieces = Vec::new();
-        for p in split(source, what, number, time_ms, data) {
+        for p in split(stream.source, what, number, time_ms, data) {
             p.write(&mut plain);
-            sender.video.seal_as(MediaKind::Video, &plain, &mut sealed);
+            let kind = (MediaKind::Video, version);
+            sender.video.seal_as(kind, &plain, &mut sealed);
             let packet = Bytes::copy_from_slice(&sealed);
             out.queued += packet.len();
             out.queue.push_back(Queued {
                 packet: packet.clone(),
-                of: Some((source, number, p.index)),
+                of: Some((stream, number, p.index)),
             });
             pieces.push((packet, None));
         }
         if pieces.is_empty() {
             return; // nothing, or too much
         }
-        self.ours(source).next.store(number + 1, Ordering::Relaxed);
+        self.making(stream)
+            .next
+            .store(number + 1, Ordering::Relaxed);
         out.sent.retain(|_, k| within(KEEP, k.since, now));
         out.sent
-            .insert((source, number), Kept { since: now, pieces });
+            .insert((stream, number), Kept { since: now, pieces });
     }
 
-    fn resend(&self, to: IdentityKey, source: Source, frame: u32, wanted: &[u16]) {
+    fn resend(&self, to: IdentityKey, stream: Stream, frame: u32, wanted: &[u16]) {
         let now = Instant::now();
-        let bps = self.ours(source).bps.load(Ordering::Relaxed);
+        let bps = self.making(stream).bps.load(Ordering::Relaxed);
         let mut out = self.out.lock();
         let out = &mut *out;
         // also while no frame is made, which is when the queue is full
@@ -585,10 +822,12 @@ impl Video {
             left: f32::MAX,
         };
         let theirs = out.resent.entry(to).or_insert(full);
-        let Some(kept) = out.sent.get_mut(&(source, frame)) else {
+        let Some(kept) = out.sent.get_mut(&(stream, frame)) else {
             // too old, or never sent: what follows cannot be decoded
-            if frame < self.ours(source).next.load(Ordering::Relaxed) {
-                self.ours(source).key_wanted.store(true, Ordering::Relaxed);
+            if frame < self.making(stream).next.load(Ordering::Relaxed) {
+                self.making(stream)
+                    .key_wanted
+                    .store(true, Ordering::Relaxed);
             }
             return;
         };
@@ -611,7 +850,7 @@ impl Video {
             out.queued += packet.len();
             out.queue.push_front(Queued {
                 packet: packet.clone(),
-                of: Some((source, frame, *i)),
+                of: Some((stream, frame, *i)),
             });
             self.packets_resent.fetch_add(1, Ordering::Relaxed);
         }
@@ -647,7 +886,7 @@ impl Video {
         }
         for v in self.incoming.lock().videos.values_mut() {
             v.decoder = None;
-            v.frames.start_over();
+            v.start_over();
         }
     }
 
@@ -663,9 +902,13 @@ impl Video {
         source == Source::Camera && !self.unseen()
     }
 
-    /// Whether anyone shows something.
+    /// Whether a video comes to us, or can: its first packets may come before
+    /// we are told that someone shows it.
     pub fn receiving(&self) -> bool {
-        self.incoming.lock().videos.values().any(|v| v.showing)
+        let now = Instant::now();
+        let comes = |v: &Theirs| now.duration_since(v.heard) < Duration::from_secs(1);
+        let i = self.incoming.lock();
+        i.videos.values().any(|v| v.showing || comes(v))
     }
 
     /// Who shows what, and whether it is interrupted.
@@ -695,7 +938,12 @@ impl Video {
     }
 
     /// A packet of someone in the call, opened.
-    pub fn on_packet(&self, from: IdentityKey, kind: MediaKind, body: Vec<u8>) {
+    pub fn on_packet(
+        &self,
+        from: IdentityKey,
+        (kind, version): (MediaKind, Version),
+        body: Vec<u8>,
+    ) {
         let now = Instant::now();
         match kind {
             MediaKind::Voice | MediaKind::Sound => {}
@@ -710,7 +958,7 @@ impl Video {
                 if !self.watched() {
                     return;
                 }
-                v.frames.push(p, now);
+                v.push(version.is_light(), p, now);
                 self.decode_ready(&mut i, at);
             }
             MediaKind::Control => match Control::parse(&body) {
@@ -721,12 +969,14 @@ impl Video {
                 ),
                 Some(Control::Again {
                     of,
-                    source,
+                    stream,
                     frame,
                     pieces,
-                }) if of == *self.me.lock() => self.resend(from, source, frame, &pieces),
-                Some(Control::Refresh { of, source }) if of == *self.me.lock() => {
-                    self.ours(source).key_wanted.store(true, Ordering::Relaxed);
+                }) if of == *self.me.lock() => self.resend(from, stream, frame, &pieces),
+                Some(Control::Refresh { of, stream }) if of == *self.me.lock() => {
+                    self.making(stream)
+                        .key_wanted
+                        .store(true, Ordering::Relaxed);
                 }
                 Some(Control::Decodes(codecs)) => {
                     let mut i = self.incoming.lock();
@@ -738,22 +988,19 @@ impl Video {
         }
     }
 
-    fn on_showing(&self, from: IdentityKey, shown: [(Source, Option<u32>); 2], now: Instant) {
+    fn on_showing(&self, from: IdentityKey, shown: [(Source, Option<Sent>); 2], now: Instant) {
         let mut i = self.incoming.lock();
         i.heard.insert(from, now);
         let (mut changed, watched) = (false, self.watched());
-        for (source, last) in shown {
+        for (source, sent) in shown {
             let at = (from, source);
-            match last {
-                Some(last) => {
+            match sent {
+                Some(sent) => {
                     let v = i.video(at);
                     changed |= !v.showing;
                     v.showing = true;
-                    // one before its first frame: none yet
-                    if let Some(last) = last.checked_sub(1)
-                        && watched
-                    {
-                        v.frames.expect(last, now);
+                    if watched {
+                        v.expect(sent, now);
                     }
                 }
                 None => changed |= i.videos.remove(&at).is_some_and(|v| v.showing),
@@ -771,10 +1018,10 @@ impl Video {
         let decoders = i.decoders.clone();
         let reads = decoders.as_ref().map_or_default(|d| d.reads());
         let v = i.video(at);
-        while let Some(f) = v.frames.take() {
+        while let Some(f) = v.take() {
             if !reads.has(f.codec) {
                 self.we_read.lock().1.changed = true;
-                v.frames.start_over();
+                v.start_over();
                 return;
             }
             if v.decoder.is_none() {
@@ -782,7 +1029,7 @@ impl Video {
             }
             self.frames_received.fetch_add(1, Ordering::Relaxed);
             if v.decoder.as_mut().is_some_and(|d| !d.frame(f)) {
-                v.frames.start_over();
+                v.start_over();
             }
         }
     }
@@ -791,7 +1038,7 @@ impl Video {
     #[cfg(target_arch = "wasm32")]
     pub fn start_over(&self, who: IdentityKey, source: Source) {
         if let Some(v) = self.incoming.lock().videos.get_mut(&(who, source)) {
-            v.frames.start_over();
+            v.start_over();
         }
     }
 
@@ -814,13 +1061,16 @@ impl Video {
         // once more after the last video stopped, then nothing
         let due = said.changed || shown && now.duration_since(said.at.unwrap_or(now)) >= SAY_EVERY;
         if due {
-            let last = |s: Source| {
-                let next = self.ours(s).next.load(Ordering::Relaxed);
-                self.shows(s).then_some(next)
+            let sent = |s: Source| {
+                let count = |s| self.making(s).next.load(Ordering::Relaxed);
+                self.shows(s).then(|| Sent {
+                    full: count(s.full()),
+                    light: count(s.light()),
+                })
             };
             let c = Control::Showing {
-                camera: last(Source::Camera),
-                screen: last(Source::Screen),
+                camera: sent(Source::Camera),
+                screen: sent(Source::Screen),
             };
             if self.say(media, &c) {
                 *said = Said {
@@ -879,8 +1129,8 @@ impl Video {
             out.allowance -= wire as f32;
             self.packets_sent.fetch_add(1, Ordering::Relaxed);
             self.bytes_sent.fetch_add(wire as u64, Ordering::Relaxed);
-            if let Some((source, frame, i)) = q.of
-                && let Some(kept) = out.sent.get_mut(&(source, frame))
+            if let Some((stream, frame, i)) = q.of
+                && let Some(kept) = out.sent.get_mut(&(stream, frame))
             {
                 kept.pieces[i as usize].1 = Some(now);
             }
@@ -914,19 +1164,21 @@ impl Video {
                     continue;
                 }
                 // to the relay, to them, and back
-                for ask in v.frames.ask(now, *rtt * 2) {
-                    let (of, source) = (*id, *source);
-                    asks.push(match ask {
+                let mut lacking = false;
+                for light in v.wanted() {
+                    let frames = &mut v.versions[usize::from(light)];
+                    let (of, stream) = (*id, source.version(light));
+                    asks.extend(frames.ask(now, *rtt * 2).into_iter().map(|ask| match ask {
                         Ask::Again { frame, pieces } => Control::Again {
                             of,
-                            source,
+                            stream,
                             frame,
                             pieces,
                         },
-                        Ask::Refresh => Control::Refresh { of, source },
-                    });
+                        Ask::Refresh => Control::Refresh { of, stream },
+                    }));
+                    lacking |= frames.lacking();
                 }
-                let lacking = v.frames.lacking();
                 let since = v.lacking.filter(|_| lacking);
                 v.lacking = lacking.then(|| since.unwrap_or(now));
                 let stalled = v.lacking.is_some_and(|t| !within(STALLED, t, now));
@@ -952,7 +1204,8 @@ impl Video {
             let Some(s) = out.sender.as_mut() else {
                 return false;
             };
-            s.video.seal_as(MediaKind::Control, &c.write(), &mut sealed);
+            let kind = (MediaKind::Control, Version::Only);
+            s.video.seal_as(kind, &c.write(), &mut sealed);
         }
         media.send_sealed(sealed.into(), usize::MAX)
     }
@@ -968,14 +1221,8 @@ struct Said {
 
 impl Incoming {
     fn video(&mut self, at: (IdentityKey, Source)) -> &mut Theirs {
-        self.videos.entry(at).or_insert_with(|| Theirs {
-            frames: Receiver::default(),
-            decoder: None,
-            showing: false,
-            heard: Instant::now(),
-            lacking: None,
-            stalled: false,
-        })
+        let new = || Theirs::new(Instant::now());
+        self.videos.entry(at).or_insert_with(new)
     }
 }
 
@@ -1087,7 +1334,7 @@ pub(crate) mod tests {
 
         fn frame(&self, s: Source, key: bool, len: usize) {
             self.video()
-                .send(s, (Codec::Av1, key), 0, vec![1; len].into());
+                .send(s.full(), (Codec::Av1, key), 0, vec![1; len].into());
         }
 
         /// One tick, `ms` later: the packets that left.
@@ -1145,14 +1392,14 @@ pub(crate) mod tests {
         let (a, _) = pair();
         let v = a.video();
         v.set_budget(MAX_WIRE + 3_000_000);
-        v.set_cap(2_000_000);
+        v.set_caps(2_000_000, None);
         assert_eq!(v.rate(), 2_000_000, "no limit of ours");
         v.set_most(1_000_000);
         assert_eq!(v.rate(), 1_000_000);
-        v.set_cap(500_000);
+        v.set_caps(500_000, None);
         assert_eq!(v.rate(), 500_000);
         v.show(CAMERA, true);
-        let camera = || v.camera.bps.load(Ordering::Relaxed);
+        let camera = || v.camera.full.bps.load(Ordering::Relaxed);
         let before = camera();
         v.set_most(MIN_VIDEO);
         assert_eq!(v.rate(), MIN_VIDEO);
@@ -1169,12 +1416,16 @@ pub(crate) mod tests {
         a.video().set_budget(MAX_WIRE + 800_000);
         b.get(&a.tick(5));
         assert_eq!(a.video().read_by_all(), Codecs::AV1, "not known yet");
-        a.video().camera.key_wanted.store(false, Ordering::Relaxed);
+        a.video()
+            .camera
+            .full
+            .key_wanted
+            .store(false, Ordering::Relaxed);
         let said = b.tick(5);
         assert_eq!(kinds(&said), [MediaKind::Control], "at once");
         a.get(&said);
         assert_eq!(a.video().read_by_all(), all);
-        let key = |a: &Member| (a.video().camera.key_wanted).swap(false, Ordering::Relaxed);
+        let key = |a: &Member| (a.video().camera.full.key_wanted).swap(false, Ordering::Relaxed);
         assert!(key(&a), "in the new codec");
         // when it changes, and now and then
         b.get(&a.tick(1000));
@@ -1193,7 +1444,8 @@ pub(crate) mod tests {
         // a third one, who reads nothing, then something else
         let third = |c| {
             let body = Control::Decodes(c).write();
-            a.video().on_packet([3; 32], MediaKind::Control, body);
+            a.video()
+                .on_packet([3; 32], (MediaKind::Control, Version::Only), body);
             a.video().read_by_all()
         };
         assert_eq!(third(Codecs::default()), set(&[Codec::Av1, Codec::H264]));
@@ -1220,7 +1472,8 @@ pub(crate) mod tests {
         b.get(&a.tick(5));
         a.get(&b.tick(5));
         let send = |a: &mut Member, codec| {
-            a.video().send(CAMERA, (codec, true), 0, vec![1; 9].into());
+            a.video()
+                .send(CAMERA.full(), (codec, true), 0, vec![1; 9].into());
             videos(&a.tick(50))
         };
         b.get(&send(&mut a, Codec::Hevc));
@@ -1229,6 +1482,244 @@ pub(crate) mod tests {
         assert!(has_decodes(&mut b, &a, 100));
         b.get(&send(&mut a, Codec::Av1));
         assert_eq!(b.seen(), [(CAMERA, 1, 9)]);
+    }
+
+    /// What the relay forwards to a member that gets this version.
+    fn relay(packets: &[Bytes], light: bool) -> Vec<Bytes> {
+        let other = if light { Version::Full } else { Version::Light };
+        let all = packets.iter().filter(|p| Version::of(p) != Some(other));
+        all.cloned().collect()
+    }
+
+    #[test]
+    fn two_versions_share_our_uplink_when_both_are_worth_it() {
+        let (a, _) = pair();
+        let v = a.video();
+        v.show(CAMERA, true);
+        v.set_budget(MAX_WIRE + 1_000_000);
+        v.set_caps(MAX_VIDEO, Some(200_000));
+        assert_eq!(v.rates(), (800_000, 200_000));
+        assert_eq!(v.encoder_rate(CAMERA.full()), Some(704_000));
+        assert_eq!(v.encoder_rate(CAMERA.light()), Some(176_000));
+        v.set_most(600_000);
+        assert_eq!(v.rates(), (400_000, 200_000));
+        v.set_most(0);
+        // it takes less to go on than to start
+        v.set_budget(MAX_WIRE + 440_000);
+        assert_eq!(v.rates(), (240_000, 200_000));
+        v.set_budget(MAX_WIRE + 439_000);
+        assert_eq!(v.rates(), (200_000, 0), "one for all");
+        v.set_budget(MAX_WIRE + 440_000);
+        assert_eq!(v.rates(), (200_000, 0));
+        // once the wait after a failure is over
+        v.two.lock().not_before = None;
+        v.set_budget(MAX_WIRE + 500_000);
+        assert_eq!(v.rates(), (300_000, 200_000));
+        v.set_budget(MAX_WIRE + MIN_VIDEO - 1);
+        assert_eq!(v.rates(), (0, 0));
+        // the sound of a screen too
+        v.two.lock().not_before = None;
+        v.show(CAMERA, false);
+        v.show(SCREEN, true);
+        v.set_sound(true);
+        v.set_budget(MAX_WIRE + 2_000_000);
+        assert_eq!(v.sound_rate(false), Some(MAX_SOUND_BPS));
+        assert_eq!(v.sound_rate(true), Some(25_000));
+        v.set_caps(MAX_VIDEO, None);
+        assert_eq!((v.rates(), v.sound_rate(true)), ((2_000_000, 0), None));
+        v.reset();
+        assert!(!v.two.lock().on);
+    }
+
+    #[test]
+    fn what_waits_of_the_full_version_does_not_hold_back_the_light_one() {
+        let (a, _) = pair();
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + 1_000_000);
+        a.video().set_caps(MAX_VIDEO, Some(200_000));
+        a.frame(CAMERA, true, 50_000);
+        assert_eq!(a.video().encoder_rate(CAMERA.full()), None);
+        assert!(a.video().encoder_rate(CAMERA.light()).is_some());
+    }
+
+    #[test]
+    fn a_member_goes_from_one_version_to_the_other_at_a_key_frame() {
+        let (mut a, mut b) = pair();
+        let (full, light) = (CAMERA.full(), CAMERA.light());
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + MAX_VIDEO);
+        let send = |a: &mut Member, stream, key, len| {
+            let data = vec![1; len].into();
+            a.video().send(stream, (Codec::Av1, key), 0, data);
+            a.tick(20)
+        };
+        b.get(&send(&mut a, full, true, 50));
+        assert_eq!(b.seen(), [(CAMERA, 0, 50)], "only one: for everyone");
+        b.tick(1); // what it reads
+
+        a.video().set_caps(MAX_VIDEO, Some(200_000));
+        assert!(a.video().key_wanted(light));
+        let packets = send(&mut a, full, false, 51);
+        assert_eq!(Version::of(&videos(&packets)[0]), Some(Version::Full));
+        b.get(&relay(&packets, true));
+        assert!(b.seen().is_empty());
+        // the key frame is lost: it asks for one of the light version
+        send(&mut a, light, true, 10);
+        for p in [light, full] {
+            a.video()
+                .making(p)
+                .key_wanted
+                .store(false, Ordering::Relaxed);
+        }
+        b.get(&relay(&send(&mut a, light, false, 11), true));
+        assert!(b.seen().is_empty());
+        a.get(&b.tick(20));
+        assert!(a.video().key_wanted(light) && !a.video().key_wanted(full));
+        let key = send(&mut a, light, true, 12);
+        b.get(&relay(&key, true));
+        b.get(&relay(&send(&mut a, light, false, 13), true));
+        assert_eq!(b.seen(), [(CAMERA, 2, 12), (CAMERA, 3, 13)]);
+
+        // it has room again, and the screen of the other is still
+        b.video().set_version(false);
+        b.get(&relay(&a.tick(1000), false));
+        a.get(&b.tick(20));
+        assert!(a.video().key_wanted(full) && b.seen().is_empty());
+        // what is late of the light one still shows meanwhile
+        b.get(&relay(&send(&mut a, full, true, 52), false));
+        assert_eq!(b.seen(), [(CAMERA, 2, 52)]);
+        b.get(&relay(&send(&mut a, full, false, 53), false));
+        assert_eq!(b.seen(), [(CAMERA, 3, 53)]);
+        // nobody makes a light one: nothing to change to
+        b.video().set_version(true);
+        b.video().incoming.lock().videos.clear();
+        b.video().set_version(true);
+        a.video().set_caps(MAX_VIDEO, None);
+        b.get(&send(&mut a, full, true, 54));
+        b.video().set_version(true);
+        b.get(&send(&mut a, full, false, 55));
+        assert_eq!(b.seen(), [(CAMERA, 4, 54), (CAMERA, 5, 55)]);
+    }
+
+    #[test]
+    fn a_frame_sent_again_does_not_change_the_version() {
+        let mut v = Theirs::new(Instant::now());
+        let mut push = |stream: Stream, key, number, now| {
+            let what = (Codec::Av1, key);
+            for p in split(stream.source, what, number, 0, vec![1; 9].into()) {
+                v.push(stream.light, p, now);
+            }
+            (v.coming, v.take().map(|f| f.number))
+        };
+        let t = Instant::now();
+        assert_eq!(push(CAMERA.full(), true, 5, t), (false, Some(5)));
+        assert_eq!(push(CAMERA.light(), false, 2, t), (true, None));
+        assert_eq!(push(CAMERA.full(), false, 6, t), (false, Some(6)));
+        assert_eq!(push(CAMERA.light(), true, 3, t), (true, Some(3)));
+        assert_eq!(push(CAMERA.full(), false, 6, t), (true, None));
+        assert_eq!(push(CAMERA.light(), false, 4, t), (true, Some(4)));
+    }
+
+    #[test]
+    fn an_uplink_without_room_for_both_is_not_tried_again_at_once() {
+        let mut two = Two::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert!(two.may_start(start));
+        two.set(true, true, start);
+        two.set(true, true, at(3));
+        two.set(false, true, at(4));
+        assert!(!two.may_start(at(13)) && two.may_start(at(14)));
+        // longer each time
+        two.set(true, true, at(14));
+        two.set(false, true, at(15));
+        two.set(false, true, at(20));
+        assert!(!two.may_start(at(34)) && two.may_start(at(35)));
+        // unless it lasted
+        two.set(true, true, at(40));
+        two.set(true, true, at(65));
+        two.set(false, true, at(70));
+        assert!(!two.may_start(at(79)) && two.may_start(at(80)));
+        // no longer needed: that says nothing of the uplink
+        two.set(true, true, at(80));
+        two.set(false, false, at(81));
+        assert!(two.may_start(at(81)));
+        // how long the last try lasted, not those before
+        two.set(true, true, at(200));
+        two.set(false, true, at(201));
+        assert!(!two.may_start(at(220)) && two.may_start(at(221)));
+    }
+
+    #[test]
+    fn room_for_both_versions_has_to_be_tried() {
+        let (a, _) = pair();
+        let v = a.video();
+        v.show(CAMERA, true);
+        assert!(!v.lacks_room());
+        // one for all, at the light rate
+        v.set_caps(MAX_VIDEO, Some(300_000));
+        v.set_budget(MAX_WIRE + 700_000);
+        assert!(v.lacks_room());
+        assert_eq!(v.rates(), (300_000, 0));
+        v.set_budget(MAX_WIRE + 800_000);
+        assert!(!v.lacks_room());
+        assert_eq!(v.rates(), (500_000, 300_000));
+        // it does not fit after all: everyone gets the light one for a while
+        v.set_budget(MAX_WIRE + 500_000);
+        v.set_budget(MAX_WIRE + 800_000);
+        assert!(!v.lacks_room());
+        assert_eq!(v.rates(), (300_000, 0));
+        v.set_caps(MAX_VIDEO, None);
+        assert_eq!(v.rates().1, 0);
+        assert!(v.rates().0 > 700_000);
+        // nobody needs it any more, or we stop showing: that says nothing of
+        // our uplink, and the next try does not wait
+        v.set_budget(MAX_WIRE + 2_000_000);
+        for stop in [false, true] {
+            v.two.lock().not_before = None;
+            v.set_caps(MAX_VIDEO, Some(300_000));
+            assert_eq!(v.rates().1, 300_000);
+            match stop {
+                true => v.set_budget(0),
+                false => v.set_caps(MAX_VIDEO, None),
+            }
+            v.set_budget(MAX_WIRE + 2_000_000);
+            v.set_caps(MAX_VIDEO, Some(300_000));
+            assert_eq!(v.rates().1, 300_000, "{stop}");
+        }
+        // the pace counts both versions
+        let all = v.rates().0 + 300_000;
+        assert_eq!(v.queue_room(), (all / 8 * QUEUE_MS / 1000) as usize);
+        // the least a video takes, and less: no light version, and no limit
+        v.set_caps(MAX_VIDEO, Some(MIN_VIDEO));
+        assert_eq!(v.rates().1, MIN_VIDEO);
+        v.set_caps(MAX_VIDEO, Some(MIN_VIDEO - 1));
+        assert_eq!(v.rates(), (2_000_000, 0));
+    }
+
+    #[test]
+    fn who_missed_the_start_asks_for_both_versions() {
+        let (mut a, mut b) = pair();
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + MAX_VIDEO);
+        a.video().set_caps(MAX_VIDEO, Some(200_000));
+        for s in [CAMERA.full(), CAMERA.light()] {
+            a.video().send(s, (Codec::Av1, true), 0, vec![1; 9].into());
+        }
+        let said: Vec<_> = a.tick(20);
+        let said: Vec<_> = (said.into_iter())
+            .filter(|p| MediaKind::of(p) == Some(MediaKind::Control))
+            .collect();
+        for s in [CAMERA.full(), CAMERA.light()] {
+            a.video()
+                .making(s)
+                .key_wanted
+                .store(false, Ordering::Relaxed);
+        }
+        b.get(&said);
+        a.get(&b.tick(20));
+        assert!(a.video().key_wanted(CAMERA.full()));
+        assert!(a.video().key_wanted(CAMERA.light()));
     }
 
     #[test]
@@ -1268,12 +1759,16 @@ pub(crate) mod tests {
         assert!(!b.video().unseen());
         b.get(&send(&mut a, false));
         assert!(b.seen().is_empty(), "it needs a key frame");
-        a.video().camera.key_wanted.store(false, Ordering::Relaxed);
+        a.video()
+            .camera
+            .full
+            .key_wanted
+            .store(false, Ordering::Relaxed);
         for _ in 0..4 {
             a.get(&b.tick(500));
         }
         assert!(
-            a.video().camera.key_wanted.load(Ordering::Relaxed),
+            a.video().camera.full.key_wanted.load(Ordering::Relaxed),
             "asked for"
         );
         b.get(&send(&mut a, true));
@@ -1316,8 +1811,8 @@ pub(crate) mod tests {
         v.set_budget(MAX_WIRE + 1_000_000);
         v.set_sound(true);
         v.show(CAMERA, true);
-        assert_eq!(v.sound_rate(), None, "a camera has none");
-        assert_eq!(v.encoder_rate(CAMERA), Some(880_000));
+        assert_eq!(v.sound_rate(false), None, "a camera has none");
+        assert_eq!(v.encoder_rate(CAMERA.full()), Some(880_000));
         v.show(CAMERA, false);
         v.show(SCREEN, true);
         // 64 kb/s, and 25 times per second the headers
@@ -1325,16 +1820,16 @@ pub(crate) mod tests {
         let left = |rate, sound| (rate - sound - headers) / 100 * PAYLOAD_PCT;
         for (rate, sound) in [(1_000_000, 64_000), (400_000, 50_000), (120_000, 24_000)] {
             v.set_budget(MAX_WIRE + rate);
-            assert_eq!(v.sound_rate(), Some(sound));
-            let video = v.encoder_rate(SCREEN).unwrap();
+            assert_eq!(v.sound_rate(false), Some(sound));
+            let video = v.encoder_rate(SCREEN.full()).unwrap();
             assert!(video.abs_diff(left(rate, sound)) < 100, "{video}");
         }
         v.set_sound(false);
-        assert_eq!(v.sound_rate(), None);
-        assert_eq!(v.encoder_rate(SCREEN), Some(105_600));
+        assert_eq!(v.sound_rate(false), None);
+        assert_eq!(v.encoder_rate(SCREEN.full()), Some(105_600));
         v.set_sound(true);
         v.set_budget(0);
-        assert_eq!(v.sound_rate(), None, "no room");
+        assert_eq!(v.sound_rate(false), None, "no room");
     }
 
     #[test]
@@ -1342,29 +1837,29 @@ pub(crate) mod tests {
         let (mut a, _) = pair();
         a.video().set_sound(true);
         a.video().set_budget(MAX_WIRE + 1_000_000);
-        a.video().set_cap(SOUND_ONLY);
-        assert_eq!(a.video().sound_rate(), None, "nothing is shown");
+        a.video().set_caps(SOUND_ONLY, None);
+        assert_eq!(a.video().sound_rate(false), None, "nothing is shown");
         assert_eq!(a.video().queue_room(), 0);
         a.video().show(SCREEN, true);
         let headers = (HEADER_LEN as u32 + 16 + TRANSPORT_OVERHEAD_BYTES) * 200;
-        assert_eq!(a.video().sound_rate(), Some(SOUND_ONLY - headers));
-        assert_eq!(a.video().encoder_rate(SCREEN), None, "no picture");
+        assert_eq!(a.video().sound_rate(false), Some(SOUND_ONLY - headers));
+        assert_eq!(a.video().encoder_rate(SCREEN.full()), None, "no picture");
         assert_eq!(a.video().queue_room(), 4000);
         // that sound is not to be made up for once pictures leave again
         for _ in 0..1000 {
-            a.video().send_sound(&a.media, &[1; 200], 2);
+            a.video().send_sound(&a.media, &[1; 200], (0, 2), false);
         }
         a.tick(20);
         assert_eq!(a.video().out.lock().allowance, -3000.0);
         a.video().set_budget(MAX_WIRE + SOUND_ONLY - 1);
-        assert_eq!(a.video().sound_rate(), None, "no room");
+        assert_eq!(a.video().sound_rate(false), None, "no room");
         a.video().set_budget(MAX_WIRE + SOUND_ONLY);
-        assert!(a.video().sound_rate().is_some());
+        assert!(a.video().sound_rate(false).is_some());
         a.video().set_sound(false);
-        assert_eq!(a.video().sound_rate(), None);
+        assert_eq!(a.video().sound_rate(false), None);
         a.video().set_sound(true);
-        a.video().set_cap(0);
-        assert_eq!(a.video().sound_rate(), None, "nobody can take it");
+        a.video().set_caps(0, None);
+        assert_eq!(a.video().sound_rate(false), None, "nobody can take it");
     }
 
     #[test]
@@ -1385,12 +1880,16 @@ pub(crate) mod tests {
         assert_eq!(a.video().waiting(), 0);
         b.get(&a.tick(5));
         assert_eq!(shown(&b), [SCREEN], "at once");
-        assert_eq!(a.video().encoder_rate(CAMERA), None);
+        assert_eq!(a.video().encoder_rate(CAMERA.full()), None);
         assert!(a.video().is_on(CAMERA) && !a.video().shows(CAMERA));
-        a.video().camera.key_wanted.store(false, Ordering::Relaxed);
+        a.video()
+            .camera
+            .full
+            .key_wanted
+            .store(false, Ordering::Relaxed);
         a.video().set_absent(true);
         a.video().set_absent(false);
-        assert!(a.video().camera.key_wanted.load(Ordering::Relaxed));
+        assert!(a.video().camera.full.key_wanted.load(Ordering::Relaxed));
         b.get(&a.tick(5));
         assert_eq!(shown(&b), Source::ALL);
         a.video().set_absent(true);
@@ -1406,8 +1905,8 @@ pub(crate) mod tests {
         a.tick(20);
         let before = a.video().bytes_sent.load(Ordering::Relaxed);
         let allowed = a.video().out.lock().allowance;
-        a.video().send_sound(&a.media, b"opus", 2);
-        a.video().send_sound(&a.media, b"more", 2);
+        a.video().send_sound(&a.media, b"opus", (0, 2), false);
+        a.video().send_sound(&a.media, b"more", (2, 2), false);
         let sent = std::mem::take(&mut *a.tap.0.lock());
         assert_eq!(kinds(&sent), [MediaKind::Sound; 2]);
         let wire: usize = sent.iter().map(|p| p.len()).sum();
@@ -1446,7 +1945,7 @@ pub(crate) mod tests {
         let out = a.video().out.lock();
         let left: usize = out.queue.iter().map(|q| q.packet.len()).sum();
         assert_eq!(left, both - camera);
-        assert!(out.sent.keys().eq(&[(SCREEN, 0)]));
+        assert!(out.sent.keys().eq(&[(SCREEN.full(), 0)]));
     }
 
     #[test]
@@ -1455,9 +1954,9 @@ pub(crate) mod tests {
         v.reset();
         v.show(CAMERA, true);
         let wanted = |budget: u32| {
-            v.camera.key_wanted.store(false, Ordering::Relaxed);
+            v.camera.full.key_wanted.store(false, Ordering::Relaxed);
             v.set_budget(budget);
-            v.camera.key_wanted.load(Ordering::Relaxed)
+            v.camera.full.key_wanted.load(Ordering::Relaxed)
         };
         assert!(!wanted(0), "still no room");
         assert!(wanted(MAX_WIRE + MIN_VIDEO));
@@ -1466,8 +1965,8 @@ pub(crate) mod tests {
         assert!(wanted(MAX_WIRE + MIN_VIDEO));
         #[cfg(native_video)]
         {
-            assert!(v.key_wanted(CAMERA) && !v.key_wanted(SCREEN));
-            assert!(v.take_key_wanted(CAMERA) && !v.key_wanted(CAMERA));
+            assert!(v.key_wanted(CAMERA.full()) && !v.key_wanted(SCREEN.full()));
+            assert!(v.take_key_wanted(CAMERA.full()) && !v.key_wanted(CAMERA.full()));
         }
     }
 
@@ -1477,7 +1976,7 @@ pub(crate) mod tests {
         v.reset();
         let rates = || {
             let wire = |r| (u64::from(r) * 100).div_ceil(u64::from(PAYLOAD_PCT));
-            Source::ALL.map(|s| v.encoder_rate(s).map(wire))
+            Source::ALL.map(|s| v.encoder_rate(s.full()).map(wire))
         };
         v.set_budget(MAX_WIRE + 1_000_000);
         assert_eq!(rates(), [None, None], "nothing is shown");
@@ -1494,16 +1993,16 @@ pub(crate) mod tests {
             rates(),
             [Some(u64::from(CAMERA_BESIDE_BPS)), Some(2_600_000)]
         );
-        v.set_cap(1_000_000); // what the others can take
+        v.set_caps(1_000_000, None); // what the others can take
         assert_eq!(rates(), [Some(250_000), Some(750_000)]);
         v.show(CAMERA, false);
         assert_eq!(rates(), [None, Some(1_000_000)]);
-        v.set_cap(MIN_VIDEO);
+        v.set_caps(MIN_VIDEO, None);
         assert_eq!(rates(), [None, Some(u64::from(MIN_VIDEO))]);
-        v.set_cap(MIN_VIDEO - 1);
+        v.set_caps(MIN_VIDEO - 1, None);
         assert_eq!(rates(), [None, None], "too little for any");
         assert_eq!(v.queue_room(), 0);
-        v.set_cap(MAX_VIDEO);
+        v.set_caps(MAX_VIDEO, None);
         v.set_budget(MAX_WIRE + 1_600_000);
         assert_eq!(v.queue_room(), 8000, "40 ms");
     }
@@ -1516,7 +2015,7 @@ pub(crate) mod tests {
         v.set_budget(MAX_WIRE + 1_000_000);
         let rate = |others| {
             v.set_key(a.id, 2, &OwnKey::new(others), None);
-            v.encoder_rate(CAMERA).unwrap()
+            v.encoder_rate(CAMERA.full()).unwrap()
         };
         assert_eq!(rate(1), 880_000);
         // full packets are 1034 bytes on the wire, and 4 more for each proof
@@ -1532,7 +2031,10 @@ pub(crate) mod tests {
         a.video().set_budget(MAX_WIRE + 800_000);
         a.frame(SCREEN, true, 100); // not shown
         a.frame(CAMERA, true, 12_500);
-        assert!(a.video().encoder_rate(CAMERA).is_none(), "more than 125 ms");
+        assert!(
+            a.video().encoder_rate(CAMERA.full()).is_none(),
+            "more than 125 ms"
+        );
         let (mut ms, mut left) = (0, 0);
         while !b.seen().contains(&(CAMERA, 0, 12_500)) {
             let packets = a.tick(5);
@@ -1543,7 +2045,7 @@ pub(crate) mod tests {
         }
         // 100 kB/s, half as much again when there is something to send
         assert!((60..110).contains(&ms), "{ms} ms");
-        assert!(a.video().encoder_rate(CAMERA).is_some());
+        assert!(a.video().encoder_rate(CAMERA.full()).is_some());
         assert_eq!(b.video().theirs(), [(a.id, CAMERA, false)]);
         assert!(b.video().receiving() && !b.video().showing());
         assert_eq!(b.changes.load(Ordering::Relaxed), 1);
@@ -1622,7 +2124,7 @@ pub(crate) mod tests {
         a.video().set_budget(MAX_WIRE + MAX_VIDEO);
         a.frame(CAMERA, true, 30_000);
         a.tick(1000);
-        let bps = a.video().camera.bps.load(Ordering::Relaxed);
+        let bps = a.video().camera.full.bps.load(Ordering::Relaxed);
         let waiting = a.video().out.lock().queued;
         let other = random();
         for round in 0..20 {
@@ -1631,11 +2133,11 @@ pub(crate) mod tests {
                 k.since = Instant::now();
                 k.pieces.iter_mut().for_each(|p| p.1 = long_ago);
             }
-            a.video().resend(b.id, CAMERA, 0, &[]);
+            a.video().resend(b.id, CAMERA.full(), 0, &[]);
             if round == 19 {
                 // someone else still gets what they lack
                 let before = a.video().out.lock().queued;
-                a.video().resend(other, CAMERA, 0, &[1]);
+                a.video().resend(other, CAMERA.full(), 0, &[1]);
                 assert!(a.video().out.lock().queued > before);
             }
         }
@@ -1671,7 +2173,7 @@ pub(crate) mod tests {
     #[test]
     fn a_key_frame_is_made_when_asked_for_but_not_too_often() {
         let (mut a, mut b) = pair();
-        let wanted = |m: &Member| m.video().take_key_wanted(CAMERA);
+        let wanted = |m: &Member| m.video().take_key_wanted(CAMERA.full());
         a.video().show(CAMERA, true);
         a.video().set_budget(MAX_WIRE + MAX_VIDEO);
         assert!(wanted(&a), "a video starts with one");
@@ -1690,7 +2192,7 @@ pub(crate) mod tests {
         assert_eq!(kinds(&ask), [MediaKind::Control]);
         a.get(&ask);
         assert!(!wanted(&a), "one was just made");
-        a.video().camera.last_key.lock().take();
+        a.video().camera.full.last_key.lock().take();
         assert!(wanted(&a) && !wanted(&a));
         a.frame(CAMERA, true, 300);
         b.get(&a.tick(5));
@@ -1699,25 +2201,25 @@ pub(crate) mod tests {
         // a request to someone else is none of ours
         let other = Control::Refresh {
             of: b.id,
-            source: CAMERA,
+            stream: CAMERA.full(),
         };
-        (a.video()).on_packet(b.id, MediaKind::Control, other.write());
-        a.video().camera.last_key.lock().take();
+        (a.video()).on_packet(b.id, (MediaKind::Control, Version::Only), other.write());
+        a.video().camera.full.last_key.lock().take();
         assert!(!wanted(&a));
         let other = Control::Again {
             of: b.id,
-            source: CAMERA,
+            stream: CAMERA.full(),
             frame: 0,
             pieces: Vec::new(),
         };
         let sent = std::mem::take(&mut a.video().out.lock().sent);
-        (a.video()).on_packet(b.id, MediaKind::Control, other.write());
+        (a.video()).on_packet(b.id, (MediaKind::Control, Version::Only), other.write());
         assert!(!wanted(&a), "it would be, for a frame we no longer have");
         a.video().out.lock().sent = sent;
         // pieces that are no longer there: a key frame instead
         for (frame, key) in [(99, false), (4, false), (3, false), (2, true)] {
             (a.video().out.lock().sent).retain(|(_, n), _| *n == 3);
-            a.video().resend(b.id, CAMERA, frame, &[]);
+            a.video().resend(b.id, CAMERA.full(), frame, &[]);
             assert_eq!(wanted(&a), key, "frame {frame}");
         }
     }
@@ -1753,7 +2255,8 @@ pub(crate) mod tests {
         a.video().set_budget(MAX_WIRE + MAX_VIDEO);
         a.frame(CAMERA, false, 100);
         b.get(&videos(&a.tick(5)));
-        assert!(!b.video().receiving());
+        assert!(b.video().receiving(), "it takes room on our downlink");
+        assert!(b.video().theirs().is_empty(), "but nobody sees it");
         assert!(b.tick(1000).is_empty(), "nothing is asked for");
         assert_eq!(b.video().incoming.lock().videos.len(), 1);
         b.tick(1100);

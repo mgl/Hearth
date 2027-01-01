@@ -9,7 +9,8 @@
 //!
 //! What to send is the client worker's to say (`go`, many times a second):
 //! the bit rate, the size, the frame rate, a key frame, the codecs that the
-//! others decode.
+//! others decode. It says so for each of the two versions of a video
+//! ([`Stream`](hearth_video::packet::Stream)).
 
 use super::webcodecs::{
     self, Callbacks, Decoder, EncodedVideoChunk, Encoder, Picture, VideoFrame, canvas_2d,
@@ -244,15 +245,22 @@ struct Sending {
     run: u32,
     reader: Option<ReadableStreamDefaultReader>,
     previewing: Cell<bool>,
+    /// The last picture captured.
+    latest: RefCell<Option<Picture>>,
+    /// The full version and the light one.
+    lines: [Line; 2],
+    _timers: [Interval; 2],
+}
+
+/// One version of a video.
+struct Line {
     state: RefCell<State>,
     callbacks: Callbacks,
-    _timers: [Interval; 2],
 }
 
 struct State {
     go: Option<Go>,
-    /// The last picture captured, and whether it is yet to be encoded.
-    latest: Option<Picture>,
+    /// Whether the last picture is yet to be encoded.
     fresh: bool,
     key: bool,
     timing: Timing,
@@ -286,9 +294,8 @@ impl Sending {
             .map(ReadableStreamDefaultReader::new)
             .transpose()?;
         let now = Instant::now();
-        let state = State {
+        let state = || State {
             go: None,
-            latest: None,
             fresh: false,
             key: false,
             timing: Timing::new(s, now),
@@ -309,25 +316,31 @@ impl Sending {
                     }
                 }
             };
-            let (made, failed) = (weak.clone(), weak.clone());
+            let line = |light: bool| {
+                let (made, failed) = (weak.clone(), weak.clone());
+                Line {
+                    state: RefCell::new(state()),
+                    callbacks: Callbacks::new(
+                        move |chunk| {
+                            if let Some(this) = made.upgrade() {
+                                this.output(light, &chunk.unchecked_into());
+                            }
+                        },
+                        move |e| {
+                            if let Some(this) = failed.upgrade() {
+                                this.fail(light, e);
+                            }
+                        },
+                    ),
+                }
+            };
             Self {
                 source: s,
                 run,
                 reader: reader.clone(),
                 previewing: Cell::new(false),
-                state: RefCell::new(state),
-                callbacks: Callbacks::new(
-                    move |chunk| {
-                        if let Some(this) = made.upgrade() {
-                            this.output(&chunk.unchecked_into());
-                        }
-                    },
-                    move |e| {
-                        if let Some(this) = failed.upgrade() {
-                            this.fail(e);
-                        }
-                    },
-                ),
+                latest: RefCell::default(),
+                lines: [false, true].map(line),
                 _timers: [
                     Interval::new(LOOK_EVERY_MS, with(Self::encode)),
                     Interval::new(1000, with(Self::log)),
@@ -339,7 +352,9 @@ impl Sending {
             let means = webcodecs::means().await;
             tracing::debug!("the browser encodes {means:?}");
             if let Some(this) = weak.upgrade() {
-                this.state.borrow_mut().means = Some(means);
+                for line in &this.lines {
+                    line.state.borrow_mut().means = Some(means);
+                }
             }
         });
         if let Some(reader) = reader {
@@ -352,10 +367,10 @@ impl Sending {
         if self.source == Source::Camera && !self.previewing.get() {
             self.preview(&picture);
         }
-        {
-            let mut state = self.state.borrow_mut();
+        self.latest.replace(Some(picture));
+        for line in &self.lines {
+            let mut state = line.state.borrow_mut();
             state.stats.captured += 1;
-            state.latest = Some(picture);
             state.fresh = true;
         }
         self.encode();
@@ -377,8 +392,9 @@ impl Sending {
     }
 
     fn go(&self, m: &JsValue) {
+        let light = get(m, "light").is_truthy();
         {
-            let mut state = self.state.borrow_mut();
+            let mut state = self.line(light).state.borrow_mut();
             state.go = (number(m, "bps") > 0).then(|| Go {
                 bps: number(m, "bps"),
                 max: (number(m, "width"), number(m, "height")),
@@ -389,32 +405,51 @@ impl Sending {
             });
             state.key |= get(m, "key").as_bool().unwrap_or(false);
         }
-        self.encode();
+        self.encode_version(light);
     }
 
-    /// Encodes the last picture, if it is time to.
+    fn line(&self, light: bool) -> &Line {
+        &self.lines[usize::from(light)]
+    }
+
     fn encode(&self) {
-        let r = self.state.borrow_mut().encode(self.source, &self.callbacks);
-        match r {
-            Ok(true) => {}
-            Ok(false) => {
-                let card = self.state.borrow().config.is_some_and(|c| c.card);
-                let fields = [("source", name(self.source).into()), ("card", card.into())];
-                to_client(&msg("late", &fields), &Array::new());
-            }
-            Err(e) => self.fail(e),
+        for light in [false, true] {
+            self.encode_version(light);
         }
     }
 
-    fn output(&self, chunk: &EncodedVideoChunk) {
-        let (codec, card) = self.state.borrow_mut().done(chunk.timestamp());
+    /// Encodes the last picture, if it is time to.
+    fn encode_version(&self, light: bool) {
+        let line = self.line(light);
+        let r = match &*self.latest.borrow() {
+            Some(latest) => (line.state.borrow_mut()).encode(latest, self.source, &line.callbacks),
+            None => return,
+        };
+        match r {
+            Ok(true) => {}
+            Ok(false) => {
+                let card = line.state.borrow().config.is_some_and(|c| c.card);
+                let fields = [
+                    ("source", name(self.source).into()),
+                    ("light", light.into()),
+                    ("card", card.into()),
+                ];
+                to_client(&msg("late", &fields), &Array::new());
+            }
+            Err(e) => self.fail(light, e),
+        }
+    }
+
+    fn output(&self, light: bool, chunk: &EncodedVideoChunk) {
+        let (codec, card) = self.line(light).state.borrow_mut().done(chunk.timestamp());
         let data = Uint8Array::new_with_length(chunk.byte_length());
         if let Err(e) = chunk.copy_to(&data) {
-            return self.fail(e);
+            return self.fail(light, e);
         }
         let buffer = data.buffer();
         let fields = [
             ("source", name(self.source).into()),
+            ("light", light.into()),
             ("key", (chunk.kind() == "key").into()),
             ("codec", (codec as u8).into()),
             ("card", card.into()),
@@ -423,11 +458,15 @@ impl Sending {
         to_client(&msg("chunk", &fields), &Array::of1(&buffer));
     }
 
-    fn fail(&self, why: JsValue) {
-        if self.state.borrow_mut().try_another() {
+    fn fail(&self, light: bool, why: JsValue) {
+        if self.line(light).state.borrow_mut().try_another() {
             tracing::warn!("{:?}: another encoder: {}", self.source, js_err(why));
             return;
         }
+        self.end(why);
+    }
+
+    fn end(&self, why: JsValue) {
         // unless another took its place
         if sending(self.source).is_some_and(|s| s.run == self.run) {
             ended(self.source, self.run, why);
@@ -436,16 +475,22 @@ impl Sending {
     }
 
     fn log(&self) {
-        let s = std::mem::take(&mut self.state.borrow_mut().stats);
-        tracing::debug!(
-            "{:?}: captured {}, encoded {}, {} skipped, slowest {} ms, {} done",
-            self.source,
-            s.captured,
-            s.encoded,
-            s.skipped,
-            s.slowest,
-            s.done,
-        );
+        for (line, version) in self.lines.iter().zip(["", ", light"]) {
+            let mut state = line.state.borrow_mut();
+            let s = std::mem::take(&mut state.stats);
+            if !version.is_empty() && state.go.is_none() {
+                continue;
+            }
+            tracing::debug!(
+                "{:?}{version}: captured {}, encoded {}, {} skipped, slowest {} ms, {} done",
+                self.source,
+                s.captured,
+                s.encoded,
+                s.skipped,
+                s.slowest,
+                s.done,
+            );
+        }
     }
 }
 
@@ -464,16 +509,21 @@ async fn read(of: Weak<Sending>, reader: ReadableStreamDefaultReader) {
         match read {
             Ok(r) if get(&r, "done").is_truthy() => return,
             Ok(r) => this.capture(get(&r, "value").into()),
-            Err(e) => return this.fail(e),
+            Err(e) => return this.end(e),
         }
     }
 }
 
 impl State {
     /// `false`: a new picture was skipped, the encoder being late.
-    fn encode(&mut self, source: Source, callbacks: &Callbacks) -> Result<bool, JsValue> {
+    fn encode(
+        &mut self,
+        latest: &Picture,
+        source: Source,
+        callbacks: &Callbacks,
+    ) -> Result<bool, JsValue> {
         let now = Instant::now();
-        let (Some(go), Some(latest), Some(means)) = (self.go, &self.latest, self.means) else {
+        let (Some(go), Some(means)) = (self.go, self.means) else {
             return Ok(true);
         };
         if !self.timing.is_time(now, self.fresh || self.key) {

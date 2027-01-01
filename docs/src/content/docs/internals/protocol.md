@@ -134,9 +134,12 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
 - Each participant draws a random AES-256-GCM media key per epoch and sends
   it end to end to the others. A new epoch starts when members join or
   leave.
-- One datagram is `kind | epoch | sender_tag | counter | ciphertext | proofs`. The kind is voice, video,
-  what members tell each other about their videos, or the sound of a screen;
-  voice, video and sound each have a key derived from the media key. The tag is
+- One datagram is `kind | epoch | sender_tag | counter | ciphertext | proofs`. The low
+  4 bits of the first byte are the kind: voice, video, what members tell each
+  other about their videos, or the sound of a screen. The high 4 bits are the
+  version: the only one, the full one or the light one. Voice, video and sound
+  each have a key derived from the media key, and so do the light versions of
+  voice and of sound. The tag is
   derived from the media key, and changes with it. Every header field is authenticated as associated data, and a sliding window
   rejects replays.
 - With several others in the call, the sender gives each a secret proof key and a
@@ -147,8 +150,9 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
   receivers use to measure jitter.
 - **Rate control** follows the round-trip time. Each listener reports what its
   downlink can take (`DownlinkBudget`), and the relay caps the senders
-  (`RateCap`) and tells them the worst loss. See
-  [Voice](../voice/#resilience).
+  (`RateCap`) and tells them the worst loss. When some can take much less than
+  the others, it asks for a light version too, and forwards to each listener the
+  one that fits. See [Voice](../voice/#slow-downlink).
 - A listener who does not look at the videos says so (`WatchVideos`), and no
   longer gets their pictures.
 - **Video** uses what voice leaves of these budgets, and is the first to go on

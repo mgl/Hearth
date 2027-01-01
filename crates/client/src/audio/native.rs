@@ -24,13 +24,14 @@ mod processing;
 pub use devices::output;
 
 use crate::api::{DeviceChoice, Event};
+use crate::congestion::Tuning;
 use crate::engine::Internal;
-use crate::media::MediaShared;
+use crate::media::{MediaShared, Spoken};
 use crate::text::text;
 use anyhow::{Result, anyhow};
 use hearth_proto::IdentityKey;
 use hearth_voice::note::{self, NoteEncoder, Player};
-use hearth_voice::pipeline::{Mixer, VoiceEncoder, amplify, desktop_complexity};
+use hearth_voice::pipeline::{Mixer, Packet, Tune, VoiceVersions, amplify, desktop_complexity};
 use hearth_voice::{FRAME, RATE, codec};
 use processing::Processing;
 use std::sync::Arc;
@@ -300,6 +301,14 @@ fn read_into(cons: &mut rtrb::Consumer<f32>, out: &mut [f32]) {
     }
 }
 
+fn tune(t: Tuning) -> Tune {
+    Tune {
+        bitrate: t.bitrate,
+        frames: t.frames as usize,
+        loss_pct: t.loss_pct,
+    }
+}
+
 fn encoder_thread(
     media: Arc<MediaShared>,
     mic: bool,
@@ -309,7 +318,7 @@ fn encoder_thread(
     mut far: rtrb::Consumer<f32>,
     queued_ms: Arc<AtomicU32>,
 ) {
-    let mut enc = match VoiceEncoder::new() {
+    let mut enc = match VoiceVersions::new() {
         Ok((e, refused)) => {
             for (req, e) in refused {
                 tracing::warn!("opus encoder ctl {req}: {e}");
@@ -346,15 +355,18 @@ fn encoder_thread(
         if send {
             processing.log_stats();
         }
-        let tuning = media.tuning();
-        enc.set_bitrate(tuning.bitrate);
-        enc.set_packet_frames(tuning.frames as usize);
-        match enc.process(&pcm, send, tuning.loss_pct) {
-            Ok(Some((packet, frames))) => {
-                media.send_frame(packet, frames as u32, &mut sealed);
-            }
-            Ok(None) => {}
-            Err(e) => tracing::warn!("opus encode: {e}"),
+        let out = |p: Packet| {
+            let spoken = Spoken {
+                version: p.version,
+                at: p.at,
+                frames: p.frames,
+                data: p.data,
+            };
+            media.send_voice(spoken, &mut sealed);
+        };
+        let (full, light) = (tune(media.tuning()), media.light_tuning().map(tune));
+        if let Err(e) = enc.process(&pcm, send, full, light, out) {
+            tracing::warn!("opus encode: {e}");
         }
         let level = if muted { 0.0 } else { enc.level() };
         media.mic_level.store(level.to_bits(), Ordering::Relaxed);

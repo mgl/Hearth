@@ -564,10 +564,15 @@ async fn a_rate_cap_holds_for_the_call_it_names() {
         b.e.server_msg(ServerMsg::RateCap {
             room,
             bps: 20_000,
-            video_bps: 0,
             loss_pct: 0,
+            light: None,
+            video_bps: 0,
+            light_video_bps: None,
         });
         assert_eq!(b.e.media.rate_cap(), cap);
+        let light = true;
+        b.e.server_msg(ServerMsg::VideoVersion { room, light });
+        assert_eq!(b.e.media.video.gets_light(), cap.is_some());
     }
 }
 

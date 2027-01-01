@@ -1,13 +1,13 @@
 //! State shared between the network, the engine and the real-time audio threads.
 //! Lock hold times are a few microseconds; no allocation on the send path.
 
-use crate::congestion::Tuning;
+use crate::congestion::{MAX_WIRE, Tuning, versions};
 use crate::net::Net;
 use crate::rt::{self, Instant};
 use bytes::Bytes;
-use hearth_crypto::media::{MediaReceiver, MediaSender};
-use hearth_proto::IdentityKey;
-use hearth_proto::media::MediaKind;
+use hearth_crypto::media::{MediaReceiver, MediaSender, OwnKey};
+use hearth_proto::media::{MediaKind, Version};
+use hearth_proto::{IdentityKey, LightVoice};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -52,6 +52,105 @@ impl Loud {
     }
 }
 
+/// Seal our voice under one of our keys.
+pub struct VoiceSenders {
+    full: MediaSender,
+    light: MediaSender,
+}
+
+impl VoiceSenders {
+    pub fn new(me: &IdentityKey, epoch: u32, key: &OwnKey) -> Self {
+        Self {
+            full: MediaSender::new(me, epoch, key),
+            light: MediaSender::light_voice(me, epoch, key),
+        }
+    }
+}
+
+/// Where a packet of our voice, or of a sound, is in the call, in frames of 20 ms. Its
+/// encoder counts from when it started, and another may take its place.
+#[derive(Default)]
+pub(crate) struct Timeline {
+    /// The encoder's count as the call starts.
+    start: Option<u64>,
+    /// The end of what was sent.
+    end: u64,
+}
+
+impl Timeline {
+    /// The light version of something comes up to this much after the full
+    /// one.
+    const LATE: u64 = 50;
+
+    /// The place of these frames, which start at `at` for the encoder.
+    pub(crate) fn place(&mut self, at: u64, frames: u64) -> u64 {
+        let known = self.start.map(|start| at.wrapping_sub(start));
+        let in_order = |place: &u64| {
+            // wrapped around: before the start
+            *place < u64::MAX / 2 && place + Self::LATE >= self.end
+        };
+        let place = known.filter(in_order).unwrap_or_else(|| {
+            self.start = Some(at.wrapping_sub(self.end));
+            self.end
+        });
+        self.end = self.end.max(place + frames);
+        place
+    }
+}
+
+/// Who talks to us. An open microphone in a silent room sends two packets now
+/// and then, which do not count: three have to follow each other.
+#[derive(Default)]
+struct Talkers(HashMap<IdentityKey, Talker>);
+
+struct Talker {
+    last: Instant,
+    followed: u32,
+    talked: Option<Instant>,
+}
+
+impl Talkers {
+    const SILENCE: Duration = Duration::from_millis(200);
+    /// Who pauses for less than this still counts: our downlink would be
+    /// measured anew at each turn of a conversation.
+    const RECENT: Duration = Duration::from_secs(10);
+
+    fn heard(&mut self, who: IdentityKey, now: Instant) {
+        let t = self.0.entry(who).or_insert(Talker {
+            last: now,
+            followed: 0,
+            talked: None,
+        });
+        t.followed = match now.duration_since(t.last) <= Self::SILENCE {
+            true => t.followed + 1,
+            false => 1,
+        };
+        t.last = now;
+        if t.followed >= 3 {
+            t.talked = Some(now);
+        }
+    }
+
+    fn count(&mut self, now: Instant) -> u32 {
+        let recent = |t: Instant| now.duration_since(t) < Self::RECENT;
+        self.0.retain(|_, t| recent(t.last));
+        self.0
+            .values()
+            .filter(|t| t.talked.is_some_and(recent))
+            .count() as u32
+    }
+}
+
+/// A packet of our voice, as its encoder made it.
+#[derive(Clone, Copy)]
+pub struct Spoken<'a> {
+    pub version: Version,
+    /// Its first frame, and how many it has.
+    pub at: u64,
+    pub frames: u32,
+    pub data: &'a [u8],
+}
+
 #[derive(Default)]
 #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
 pub struct MediaShared {
@@ -59,9 +158,11 @@ pub struct MediaShared {
     started: tokio::sync::Notify,
     pub muted: AtomicBool,
     pub deafened: AtomicBool,
-    sender: Mutex<Option<MediaSender>>,
-    next_sender: Mutex<Option<(Instant, MediaSender)>>,
+    sender: Mutex<Option<VoiceSenders>>,
+    next_sender: Mutex<Option<(Instant, VoiceSenders)>>,
+    timeline: Mutex<Timeline>,
     pub receiver: Mutex<MediaReceiver>,
+    talkers: Mutex<Talkers>,
     /// Decrypted frames waiting for the mixer thread.
     pub inbox: Mutex<Vec<IncomingFrame>>,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -78,6 +179,10 @@ pub struct MediaShared {
     /// Encoder settings and queue budget from rate adaptation
     /// ([`crate::congestion`]), packed by [`MediaShared::set_tuning`].
     tuning: AtomicU64,
+    /// The same for the light version of our voice; 0: nobody needs one.
+    light: AtomicU64,
+    /// What it takes, wire b/s.
+    light_bps: AtomicU32,
     /// Media datagrams refused because the send queue was full.
     pub frames_refused: AtomicU64,
     /// Most the other members can receive from us (wire b/s, from the
@@ -86,6 +191,9 @@ pub struct MediaShared {
     /// Worst loss the relay measures on the other members' downlinks,
     /// percent.
     peer_loss_pct: AtomicU32,
+    /// The same of those who get the light version; a rate of 0: nobody.
+    light_cap: AtomicU32,
+    light_loss_pct: AtomicU32,
     /// Bytes of proofs in each packet we send.
     proof_bytes: AtomicU32,
     /// Bytes of media datagrams received (as forwarded, stamp included).
@@ -110,6 +218,23 @@ pub struct MediaShared {
     pub video: crate::video::Video,
 }
 
+/// Encoder settings in one atomic. Never 0: they have a rate.
+fn pack(t: Tuning) -> u64 {
+    (u64::from(t.bitrate) / 100)
+        | (u64::from(t.frames) & 0xF) << 16
+        | u64::from(t.loss_pct.min(100)) << 20
+        | u64::from(t.max_queued) << 32
+}
+
+fn unpack(p: u64) -> Tuning {
+    Tuning {
+        bitrate: (p & 0xFFFF) as u32 * 100,
+        frames: ((p >> 16) & 0xF) as u32,
+        loss_pct: ((p >> 20) & 0xFF) as u32,
+        max_queued: (p >> 32) as u32,
+    }
+}
+
 impl MediaShared {
     pub fn new(net: Arc<Net>) -> Arc<Self> {
         let m = Arc::new(Self {
@@ -123,34 +248,44 @@ impl MediaShared {
     }
 
     pub fn set_tuning(&self, t: Tuning) {
-        let packed = (u64::from(t.bitrate) / 100)
-            | (u64::from(t.frames) & 0xF) << 16
-            | u64::from(t.loss_pct.min(100)) << 20
-            | u64::from(t.max_queued) << 32;
-        self.tuning.store(packed, Ordering::Relaxed);
+        self.tuning.store(pack(t), Ordering::Relaxed);
     }
 
     /// Current encoder settings. `loss_pct` is the worst of our path's loss,
     /// what we receive (the transport measures no loss in the browser) and
     /// what the others lose on their downlinks.
     pub fn tuning(&self) -> Tuning {
-        let p = self.tuning.load(Ordering::Relaxed);
+        self.with_losses(&self.tuning, &self.peer_loss_pct)
+    }
+
+    /// The same for the light version, when there is to be one.
+    pub fn light_tuning(&self) -> Option<Tuning> {
+        let wanted = self.light.load(Ordering::Relaxed) != 0;
+        wanted.then(|| self.with_losses(&self.light, &self.light_loss_pct))
+    }
+
+    fn with_losses(&self, packed: &AtomicU64, theirs: &AtomicU32) -> Tuning {
+        let t = unpack(packed.load(Ordering::Relaxed));
         Tuning {
-            bitrate: (p & 0xFFFF) as u32 * 100,
-            frames: ((p >> 16) & 0xF) as u32,
-            loss_pct: (((p >> 20) & 0xFF) as u32)
+            loss_pct: t
+                .loss_pct
                 .max(self.rx_loss_pct.load(Ordering::Relaxed))
-                .max(self.peer_loss_pct.load(Ordering::Relaxed)),
-            max_queued: (p >> 32) as u32,
+                .max(theirs.load(Ordering::Relaxed)),
+            ..t
         }
+    }
+
+    /// What the light version of our voice takes of our uplink, wire b/s.
+    pub fn light_bps(&self) -> u32 {
+        self.light_bps.load(Ordering::Relaxed)
     }
 
     /// Install a new own media key. With `delay`, the switch happens later so the
     /// peers have time to receive the new key (no audible gap on rekey).
-    pub fn set_sender(&self, s: MediaSender, delay: Option<std::time::Duration>) {
+    pub fn set_sender(&self, s: VoiceSenders, delay: Option<std::time::Duration>) {
         // counted from the next tick of the rate control
         self.proof_bytes
-            .store(s.proof_bytes() as u32, Ordering::Relaxed);
+            .store(s.full.proof_bytes() as u32, Ordering::Relaxed);
         match delay {
             Some(d) if self.sender.lock().is_some() => {
                 *self.next_sender.lock() = Some((Instant::now() + d, s))
@@ -181,7 +316,7 @@ impl MediaShared {
     /// Cap and the others' downlink loss from the relay
     /// ([`hearth_proto::ServerMsg::RateCap`]), applied at once: the encoder
     /// takes them with its next packet.
-    pub fn set_rate_cap(&self, bps: u32, loss_pct: u32) {
+    pub fn set_rate_cap(&self, bps: u32, loss_pct: u32, light: Option<LightVoice>) {
         let bps = if bps >= crate::congestion::MAX_WIRE {
             0
         } else {
@@ -189,19 +324,30 @@ impl MediaShared {
         };
         self.rate_cap.store(bps, Ordering::Relaxed);
         self.peer_loss_pct.store(loss_pct, Ordering::Relaxed);
+        let (light, light_loss) = light.map_or((0, 0), |l| (l.bps, l.loss_pct.into()));
+        self.light_cap.store(light, Ordering::Relaxed);
+        self.light_loss_pct.store(light_loss, Ordering::Relaxed);
         let loss = self.tuning.load(Ordering::Relaxed) >> 20 & 0xFF;
         self.apply_budgets(self.own_budget.load(Ordering::Relaxed), loss);
     }
 
-    /// Set the encoder from our uplink's budget and the relay's cap.
+    /// Set the encoders from our uplink's budget and the relay's caps.
     pub fn apply_budgets(&self, own: u32, loss_pct: u64) -> Tuning {
         self.own_budget.store(own, Ordering::Relaxed);
-        let cap = self.rate_cap().unwrap_or(u32::MAX);
-        let t = Tuning::for_budget(
-            own.min(cap),
-            loss_pct as u32,
-            self.proof_bytes.load(Ordering::Relaxed),
-        );
+        let light = match self.light_cap.load(Ordering::Relaxed) {
+            0 => None,
+            bps => Some(bps),
+        };
+        // at its most, nothing was found to limit it
+        let room = if own >= MAX_WIRE { u32::MAX } else { own };
+        let cap = self.rate_cap().unwrap_or(MAX_WIRE);
+        let (full, light) = versions(room, cap, light, self.light_bps() > 0);
+        let proofs = self.proof_bytes.load(Ordering::Relaxed);
+        let tuning = |bps| Tuning::for_budget(bps, loss_pct as u32, proofs);
+        self.light_bps.store(light.unwrap_or(0), Ordering::Relaxed);
+        let packed = light.map_or(0, |bps| pack(tuning(bps)));
+        self.light.store(packed, Ordering::Relaxed);
+        let t = tuning(full);
         self.set_tuning(t);
         t
     }
@@ -211,6 +357,11 @@ impl MediaShared {
             0 => None,
             b => Some(b),
         }
+    }
+
+    /// How many talk to us, or did a moment ago.
+    pub fn voices(&self) -> u32 {
+        self.talkers.lock().count(Instant::now())
     }
 
     /// Latest one-way delay sample (see `owd`).
@@ -244,6 +395,11 @@ impl MediaShared {
         self.set_active(false);
         self.rate_cap.store(0, Ordering::Relaxed);
         self.peer_loss_pct.store(0, Ordering::Relaxed);
+        for light in [&self.light_cap, &self.light_loss_pct, &self.light_bps] {
+            light.store(0, Ordering::Relaxed);
+        }
+        self.light.store(0, Ordering::Relaxed);
+        *self.timeline.lock() = Timeline::default();
         self.owd.store(0, Ordering::Relaxed);
         *self.sender.lock() = None;
         *self.next_sender.lock() = None;
@@ -252,9 +408,8 @@ impl MediaShared {
         self.inbox.lock().clear();
     }
 
-    /// Seal and send one encoded packet of `frames` 20 ms frames (called from
-    /// the encoder thread).
-    pub fn send_frame(&self, frame: &[u8], frames: u32, scratch: &mut Vec<u8>) -> bool {
+    /// Seal and send a packet of our voice (called from the encoder thread).
+    pub fn send_voice(&self, p: Spoken, scratch: &mut Vec<u8>) -> bool {
         if !self.is_active() {
             return false;
         }
@@ -262,7 +417,13 @@ impl MediaShared {
         {
             let mut s = self.sender.lock();
             let Some(s) = s.as_mut() else { return false };
-            s.seal_frames(frame, u64::from(frames), scratch);
+            let frames = u64::from(p.frames);
+            let place = self.timeline.lock().place(p.at, frames);
+            let sender = match p.version.is_light() {
+                true => &mut s.light,
+                false => &mut s.full,
+            };
+            sender.seal_at((p.version, place), p.data, frames, scratch);
         }
         let Some(net) = &self.net else { return false };
         // behind what our videos may have in the queue
@@ -275,6 +436,24 @@ impl MediaShared {
             self.frames_refused.fetch_add(1, Ordering::Relaxed);
             false
         }
+    }
+
+    /// Send a packet of `frames` frames that follows the last one.
+    pub fn send_frame(&self, data: &[u8], frames: u32, scratch: &mut Vec<u8>) -> bool {
+        let at = {
+            let t = self.timeline.lock();
+            t.start.unwrap_or(0).wrapping_add(t.end)
+        };
+        let version = Version::Only;
+        self.send_voice(
+            Spoken {
+                version,
+                at,
+                frames,
+                data,
+            },
+            scratch,
+        )
     }
 
     /// Packets of voice and of video that left.
@@ -309,7 +488,11 @@ impl MediaShared {
                 self.owd.store(1 << 32 | u64::from(owd), Ordering::Relaxed);
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
                 if matches!(f.kind, MediaKind::Video | MediaKind::Control) {
-                    return self.video.on_packet(f.sender, f.kind, f.payload);
+                    let what = (f.kind, f.version);
+                    return self.video.on_packet(f.sender, what, f.payload);
+                }
+                if f.kind == MediaKind::Voice {
+                    self.talkers.lock().heard(f.sender, Instant::now());
                 }
                 let mut inbox = self.inbox.lock();
                 if inbox.len() >= 512 {
@@ -340,7 +523,7 @@ impl MediaShared {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::media::{MediaKey, OwnKey};
+    use hearth_crypto::media::MediaKey;
     use hearth_crypto::prims::random;
 
     #[tokio::test(start_paused = true)]
@@ -375,17 +558,17 @@ mod tests {
         let bitrate = t.bitrate / 100 * 100;
         assert_eq!(m.tuning(), crate::congestion::Tuning { bitrate, ..t });
         // the others lose more on their downlinks: that counts, with the cap
-        m.set_rate_cap(40_000, 12);
+        m.set_rate_cap(40_000, 12, None);
         assert_eq!((m.rate_cap(), loss(&m)), (Some(40_000), 12));
         // what we receive, when worse
         m.rx_loss_pct.store(20, Ordering::Relaxed);
         assert_eq!(loss(&m), 20);
         m.rx_loss_pct.store(0, Ordering::Relaxed);
         // the cap lifted, a smaller loss than ours
-        m.set_rate_cap(crate::congestion::MAX_WIRE, 3);
+        m.set_rate_cap(MAX_WIRE, 3, None);
         assert_eq!((m.rate_cap(), loss(&m)), (None, 5));
         // a call ends: nothing from the relay holds any more
-        m.set_rate_cap(40_000, 12);
+        m.set_rate_cap(40_000, 12, None);
         m.reset();
         assert_eq!((m.rate_cap(), loss(&m)), (None, 5));
     }
@@ -394,6 +577,60 @@ mod tests {
     fn sender(epoch: u32) -> (MediaSender, IdentityKey, MediaKey) {
         let (peer, key) = (random(), OwnKey::new(1));
         (MediaSender::new(&peer, epoch, &key), peer, key.given_to(0))
+    }
+
+    fn ours(epoch: u32) -> VoiceSenders {
+        VoiceSenders::new(&random(), epoch, &OwnKey::new(1))
+    }
+
+    #[test]
+    fn a_voice_has_one_timeline_whatever_encodes_it() {
+        let mut t = Timeline::default();
+        assert_eq!(t.place(1000, 1), 0, "from the start of the call");
+        assert_eq!(t.place(1001, 1), 1);
+        // the light version of these, and of the frame after
+        assert_eq!(t.place(1000, 3), 0);
+        assert_eq!(t.place(1003, 1), 3);
+        // after a silence
+        assert_eq!(t.place(1500, 1), 500);
+        assert_eq!(t.place(1451, 1), 451);
+        // another encoder, which counts from zero: it goes on
+        assert_eq!(t.place(0, 2), 501);
+        assert_eq!(t.place(2, 2), 503);
+        // one that counts from where the first one was
+        assert_eq!(t.place(1400, 1), 1901);
+        assert_eq!(t.place(1349, 1), 1902, "too far back to be late");
+        // half the range away is no longer ahead
+        let mut t = Timeline::default();
+        t.place(0, 1);
+        assert_eq!(t.place(u64::MAX / 2, 1), 1);
+    }
+
+    #[test]
+    fn those_with_a_poor_connection_get_a_version_of_their_own() {
+        let m = MediaShared::default();
+        m.apply_budgets(MAX_WIRE, 2);
+        assert_eq!((m.light_tuning(), m.light_bps()), (None, 0));
+        let poor = |bps| LightVoice { bps, loss_pct: 30 };
+        m.set_rate_cap(MAX_WIRE, 0, Some(poor(20_000)));
+        let light = m.light_tuning().unwrap();
+        let full = m.tuning();
+        assert_eq!((full.frames, full.loss_pct), (1, 2));
+        assert_eq!(full.bitrate, crate::congestion::MAX_BITRATE);
+        let t = Tuning::for_budget(20_000, 30, 0);
+        let bitrate = t.bitrate / 100 * 100;
+        assert_eq!(light, Tuning { bitrate, ..t });
+        assert_eq!(m.light_bps(), 20_000);
+        // our own uplink has to take both
+        let full = m.apply_budgets(60_000, 2);
+        assert_eq!(full, Tuning::for_budget(40_000, 2, 0));
+        m.apply_budgets(43_999, 2);
+        assert!(m.light_tuning().is_none(), "one for all");
+        assert_eq!(m.apply_budgets(43_999, 2), Tuning::for_budget(20_000, 2, 0));
+        m.apply_budgets(50_000, 2);
+        assert!(m.light_tuning().is_some());
+        m.reset();
+        assert!(m.light_tuning().is_none() && m.light_bps() == 0);
     }
 
     #[test]
@@ -430,6 +667,27 @@ mod tests {
     }
 
     #[test]
+    fn an_open_microphone_is_not_someone_who_talks() {
+        let mut talkers = Talkers::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (alice, bob) = (random(), random());
+        // two packets, 400 ms apart
+        for ms in [0, 20, 420, 440, 840, 860] {
+            talkers.heard(alice, at(ms));
+        }
+        assert_eq!(talkers.count(at(860)), 0);
+        for ms in [900, 1100, 1300] {
+            talkers.heard(bob, at(ms));
+        }
+        talkers.heard(alice, at(880));
+        assert_eq!(talkers.count(at(1300)), 2);
+        assert_eq!(talkers.count(at(10_900)), 1);
+        assert_eq!(talkers.count(at(11_300)), 0);
+        assert!(talkers.0.is_empty());
+    }
+
+    #[test]
     fn what_a_participant_forges_is_not_heard() {
         let m = MediaShared::default();
         m.set_active(true);
@@ -455,10 +713,56 @@ mod tests {
     }
 
     #[test]
+    fn those_who_talk_to_us_are_counted_by_their_voices() {
+        let m = MediaShared::default();
+        m.set_active(true);
+        let talks = |sound: bool| {
+            let (who, key) = (random(), OwnKey::new(1));
+            m.receiver.lock().add_key(who, 1, &key.given_to(0));
+            let mut sender = match sound {
+                true => MediaSender::sound(&who, 1, &key),
+                false => MediaSender::new(&who, 1, &key),
+            };
+            let mut packet = Vec::new();
+            for _ in 0..3 {
+                sender.seal(b"opus", &mut packet);
+                m.on_datagram(hearth_proto::media::stamp(0, &packet).into());
+            }
+        };
+        assert_eq!(m.voices(), 0);
+        talks(false);
+        assert_eq!(m.voices(), 1);
+        talks(true);
+        assert_eq!(m.voices(), 1, "the sound of a screen is no voice");
+        talks(false);
+        assert_eq!(m.voices(), 2);
+        assert_eq!(m.frames_rejected.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_light_voice_takes_less_room_to_go_on_than_to_start() {
+        let m = MediaShared::default();
+        let light = LightVoice {
+            bps: 20_000,
+            loss_pct: 0,
+        };
+        m.set_rate_cap(MAX_WIRE, 0, Some(light));
+        let with = |own| {
+            m.apply_budgets(own, 0);
+            m.light_bps()
+        };
+        assert_eq!(with(49_000), 0);
+        assert_eq!(with(50_000), 20_000);
+        assert_eq!(with(44_000), 20_000);
+        assert_eq!(with(43_000), 0);
+        assert_eq!(with(44_000), 0);
+    }
+
+    #[test]
     fn the_encoder_leaves_room_for_the_proofs() {
         let m = MediaShared::default();
         let bitrate = |others| {
-            let s = MediaSender::new(&random(), 1, &OwnKey::new(others));
+            let s = VoiceSenders::new(&random(), 1, &OwnKey::new(others));
             m.set_sender(s, None);
             m.apply_budgets(crate::congestion::MAX_WIRE, 0).bitrate
         };
@@ -468,13 +772,13 @@ mod tests {
     #[test]
     fn a_new_key_waits_for_the_peers_only_when_one_is_in_use() {
         let m = MediaShared::default();
-        let epoch = |m: &MediaShared| m.sender.lock().as_ref().map(|s| s.epoch);
+        let epoch = |m: &MediaShared| m.sender.lock().as_ref().map(|s| s.full.epoch);
         let delay = std::time::Duration::from_secs(60);
-        m.set_sender(sender(1).0, Some(delay));
+        m.set_sender(ours(1), Some(delay));
         assert_eq!(epoch(&m), Some(1), "the first key: at once");
         assert!(m.next_sender.lock().is_none());
         let t = Instant::now();
-        m.set_sender(sender(2).0, Some(delay));
+        m.set_sender(ours(2), Some(delay));
         assert_eq!(epoch(&m), Some(1), "the peers may not have the next yet");
         assert!(m.next_sender.lock().as_ref().unwrap().0 >= t + delay);
         m.set_active(true);
@@ -483,8 +787,8 @@ mod tests {
         m.next_sender.lock().as_mut().unwrap().0 = Instant::now();
         m.change_key();
         assert_eq!(epoch(&m), Some(2), "in use from its time on");
-        m.set_sender(sender(4).0, Some(delay));
-        m.set_sender(sender(3).0, None);
+        m.set_sender(ours(4), Some(delay));
+        m.set_sender(ours(3), None);
         assert_eq!(epoch(&m), Some(3));
         assert!(m.next_sender.lock().is_none(), "the pending one is dropped");
     }
@@ -509,7 +813,7 @@ mod tests {
         let net = Arc::new(net);
         let m = MediaShared::new(net.clone());
         m.set_active(true);
-        m.set_sender(sender(1).0, None);
+        m.set_sender(ours(1), None);
         let max_queued = 1000;
         m.set_tuning(Tuning {
             max_queued,

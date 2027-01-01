@@ -92,11 +92,27 @@ receiver.
 
 The relay adds a timestamp to each packet it forwards. From it, the listener
 measures the queue of its own downlink, and tells the relay what it can take.
-The relay divides the smallest budget of the room by the number of talkers, and
-caps the senders at that.
+The relay divides that budget by the number of talkers, which gives the rate that
+fits this listener. An open microphone in a silent room is not a talker. With
+videos, voice has at least the room for one talker at full quality, and up to a
+quarter of a larger budget.
 
-The cap is for the whole room: the relay cannot make a lighter version of what
-it cannot decrypt.
+The relay cannot make a lighter version of what it cannot decrypt, so the
+senders make it. When some listeners can take much less than the others, the
+relay (`crates/server/src/rooms/versions.rs`) splits them in two groups, and
+tells each sender the rate and the loss of both. The sender encodes its voice
+twice, and the relay forwards to each listener the version of their group:
+
+- Each version has the rate of the slowest of its group. Of all the ways to
+  split them, the relay takes the one with the highest product of the rates.
+- There are two versions only when the full one has at least 1.5 times the rate
+  of the light one. Otherwise everyone gets the same.
+- Who gets the light version goes back to the full one once they have a margin of
+  25 %, so that nobody goes back and forth.
+- A sender whose uplink has no room for both makes the light one only.
+
+Both versions number their packets by the place of their first frame in time, so a
+listener who changes version hears no gap. They have a key each.
 
 ### No UDP
 
@@ -142,7 +158,10 @@ The format is `hearth_voice::note`.
 
 ## Known limits
 
-- One slow listener lowers the quality for the whole room.
+- There are two versions at most. With listeners at three very different rates,
+  those in between get the light one, or hold back the faster ones.
+- What a downlink can take is what its app says. A modified app that claims to
+  have a poor one gets the light version, and costs the others a second encoding.
 - On a 64 kb/s uplink, the bitrate swings and uses about 44 kb/s.
 - The first queue of a slow downlink lasts up to 0.6 s, until the cap reaches
   the sender.

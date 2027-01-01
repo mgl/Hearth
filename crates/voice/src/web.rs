@@ -12,7 +12,8 @@
 //! are recorded from the same frames and played over the mix.
 
 use crate::note::{self, NoteEncoder, Player};
-use crate::pipeline::{Mixer, VoiceEncoder, amplify};
+use crate::pipeline::MAX_BITRATE;
+use crate::pipeline::{Mixer, Packet, Tune, VoiceVersions, amplify};
 use crate::{FRAME, codec};
 use js_sys::{Array, Float32Array, Float64Array, Object, Reflect, Uint8Array};
 use std::cell::RefCell;
@@ -66,6 +67,13 @@ extern "C" {
     fn bitrate(this: &Message) -> u32;
     #[wasm_bindgen(method, getter)]
     fn loss(this: &Message) -> u32;
+    // the same for the light version: a bitrate of 0, no such version
+    #[wasm_bindgen(method, getter, js_name = lightBitrate)]
+    fn light_bitrate(this: &Message) -> u32;
+    #[wasm_bindgen(method, getter, js_name = lightFrames)]
+    fn light_frames(this: &Message) -> u32;
+    #[wasm_bindgen(method, getter, js_name = lightLoss)]
+    fn light_loss(this: &Message) -> u32;
     // finish, play
     #[wasm_bindgen(method, getter)]
     fn keep(this: &Message) -> bool;
@@ -153,7 +161,10 @@ fn init(worklet: MessagePort, client: MessagePort) {
 
 struct Voice {
     client: MessagePort,
-    enc: VoiceEncoder,
+    enc: VoiceVersions,
+    /// What the client wants of each version.
+    tune: Tune,
+    light: Option<Tune>,
     /// The voice of each talker, and the sound of their screen.
     mixer: Mixer<([u8; 32], bool)>,
     pcm: [f32; FRAME],
@@ -163,8 +174,6 @@ struct Voice {
     deaf: bool,
     microphone: f32,
     speakers: f32,
-    /// Loss on our path, as measured by the client.
-    path_loss: u32,
     /// The voice message being recorded, and the one being played, with the
     /// client's number for it.
     recorder: Option<NoteEncoder>,
@@ -175,13 +184,19 @@ struct Voice {
 
 impl Voice {
     fn new(client: MessagePort) -> Result<Self, codec::Error> {
-        let (enc, refused) = VoiceEncoder::new()?;
+        let (enc, refused) = VoiceVersions::new()?;
         for (req, e) in refused {
             console_error(&format!("opus encoder ctl {req}: {e}"));
         }
         Ok(Self {
             client,
             enc,
+            tune: Tune {
+                bitrate: MAX_BITRATE,
+                frames: 1,
+                loss_pct: 0,
+            },
+            light: None,
             mixer: Mixer::new(web_complexity)?,
             pcm: [0.0; FRAME],
             out: [0.0; FRAME],
@@ -189,7 +204,6 @@ impl Voice {
             deaf: false,
             microphone: 1.0,
             speakers: 1.0,
-            path_loss: 0,
             recorder: None,
             player: None,
             playing: 0,
@@ -213,14 +227,25 @@ impl Voice {
         if let Some(r) = &mut self.recorder {
             r.push(&self.pcm).map_err(failed)?;
         }
-        let loss = self.mixer.loss_pct().max(self.path_loss);
-        let packet = (self.enc.process(&self.pcm, self.send, loss)).map_err(failed)?;
-        if let Some(data) = packet.map(|(p, _)| Uint8Array::from(p)) {
+        let loss = self.mixer.loss_pct();
+        let with_loss = |t: Tune| Tune {
+            loss_pct: t.loss_pct.max(loss),
+            ..t
+        };
+        let (tune, light) = (with_loss(self.tune), self.light.map(with_loss));
+        let client = &self.client;
+        let out = |p: Packet| {
+            let data = Uint8Array::from(p.data);
             let buffer = data.buffer();
-            let frames = self.enc.packet_frames() as u32;
-            let fields = [("data", data.into()), ("frames", frames.into())];
-            post(&self.client, "packet", &fields, &Array::of1(&buffer));
-        }
+            let fields = [
+                ("data", data.into()),
+                ("version", (p.version as u8).into()),
+                ("at", (p.at as f64).into()),
+                ("frames", p.frames.into()),
+            ];
+            post(client, "packet", &fields, &Array::of1(&buffer));
+        };
+        (self.enc.process(&self.pcm, self.send, tune, light, out)).map_err(failed)?;
         self.mixer.mix(&mut self.out, self.deaf);
         if let Some(p) = &mut self.player {
             p.mix_into(&mut self.out);
@@ -292,10 +317,16 @@ impl Voice {
                 self.speakers = m.speakers();
             }
             "tune" => {
-                self.enc.set_bitrate(m.bitrate());
-                let frames = m.frames().as_f64().unwrap_or(1.0);
-                self.enc.set_packet_frames(frames as usize);
-                self.path_loss = m.loss();
+                self.tune = Tune {
+                    bitrate: m.bitrate(),
+                    frames: m.frames().as_f64().unwrap_or(1.0) as usize,
+                    loss_pct: m.loss(),
+                };
+                self.light = (m.light_bitrate() > 0).then(|| Tune {
+                    bitrate: m.light_bitrate(),
+                    frames: m.light_frames() as usize,
+                    loss_pct: m.light_loss(),
+                });
             }
             "record" => match NoteEncoder::new() {
                 Ok(r) => self.recorder = Some(r),

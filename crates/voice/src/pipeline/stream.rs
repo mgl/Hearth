@@ -231,6 +231,11 @@ impl Stream {
             self.next = self.buf.keys().next().copied();
         }
         let n = self.next?;
+        // packets of the two versions of a voice do not start at the same
+        // frames: one that starts in what was played is of no more use
+        while self.buf.first_key_value().is_some_and(|(at, _)| *at < n) {
+            self.buf.pop_first();
+        }
         let r = if let Some((p, frames)) = self.buf.remove(&n) {
             self.count(false);
             self.next = Some(n + frames as u64);

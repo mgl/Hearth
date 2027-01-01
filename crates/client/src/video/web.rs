@@ -11,6 +11,7 @@ use crate::web::{Slot, get, kind, msg, post_ui, webcodecs};
 use hearth_proto::IdentityKey;
 use hearth_proto::hex;
 use hearth_video::ladder::Ladder;
+use hearth_video::packet::Stream;
 use hearth_video::receive::Frame;
 use hearth_video::{Codec, Codecs, Source};
 use js_sys::{Array, Uint8Array};
@@ -79,7 +80,8 @@ struct Core {
     /// The current run of each of our videos, by [`Source`], and whether
     /// pictures come.
     runs: [Cell<Option<(u32, bool)>>; 2],
-    ladders: [RefCell<Option<Ladder>>; 2],
+    /// For each version of each source ([`Self::ladder`]).
+    ladders: [RefCell<Option<Ladder>>; 4],
     next: Cell<u32>,
     pacing: Cell<bool>,
     started: Instant,
@@ -90,6 +92,11 @@ pub(crate) fn name(s: Source) -> &'static str {
         Source::Camera => "camera",
         Source::Screen => "screen",
     }
+}
+
+/// Which version of a source a message is about.
+pub(crate) fn stream(m: &JsValue) -> Option<Stream> {
+    Some(source(m)?.version(get(m, "light").is_truthy()))
 }
 
 pub(crate) fn source(m: &JsValue) -> Option<Source> {
@@ -116,6 +123,10 @@ pub(crate) fn unhex(s: &str) -> Option<IdentityKey> {
 }
 
 impl Core {
+    fn ladder(&self, s: Stream) -> &RefCell<Option<Ladder>> {
+        &self.ladders[2 * s.source as usize + usize::from(s.light)]
+    }
+
     fn run(&self, s: Source) -> Option<u32> {
         self.runs[s as usize].get().map(|(run, _)| run)
     }
@@ -137,7 +148,9 @@ impl Core {
             return;
         }
         self.runs[s as usize].set(Some((run, true)));
-        self.ladders[s as usize].take();
+        for s in [s.full(), s.light()] {
+            self.ladder(s).take();
+        }
         self.media.video.show(s, true);
         if !self.pacing.replace(true) {
             let this = self.clone();
@@ -154,14 +167,22 @@ impl Core {
     /// Say what to encode now.
     fn go(&self) {
         let video = &self.media.video;
-        for s in Source::ALL {
+        for stream in Stream::ALL {
+            let s = stream.source;
             if !matches!(self.runs[s as usize].get(), Some((_, true))) {
                 continue;
             }
-            let bps = video.encoder_rate(s);
-            let mut fields = vec![("source", name(s).into()), ("bps", bps.unwrap_or(0).into())];
+            let bps = video.encoder_rate(stream);
+            if stream.light && bps.is_none() && self.ladder(stream).borrow().is_none() {
+                continue; // it was never needed
+            }
+            let mut fields = vec![
+                ("source", name(s).into()),
+                ("light", stream.light.into()),
+                ("bps", bps.unwrap_or(0).into()),
+            ];
             if let Some(bps) = bps {
-                let mut ladder = self.ladders[s as usize].borrow_mut();
+                let mut ladder = self.ladder(stream).borrow_mut();
                 let smooth = video.smooth.load(Ordering::Relaxed);
                 let ladder = ladder.get_or_insert_with(|| Ladder::new(s, smooth, bps));
                 ladder.set_smooth(smooth, bps);
@@ -171,7 +192,7 @@ impl Core {
                     ("width", f.width.into()),
                     ("height", f.height.into()),
                     ("fps", f.fps.into()),
-                    ("key", video.take_key_wanted(s).into()),
+                    ("key", video.take_key_wanted(stream).into()),
                     ("read", video.read_by_all().bits().into()),
                     ("slow", ladder.processor_too_slow().into()),
                     ("smooth", smooth.into()),
@@ -182,8 +203,8 @@ impl Core {
     }
 
     /// A frame came, or was late, from the card or not.
-    fn timed(&self, s: Source, late: bool, m: &JsValue) {
-        if let Some(l) = &mut *self.ladders[s as usize].borrow_mut() {
+    fn timed(&self, s: Stream, late: bool, m: &JsValue) {
+        if let Some(l) = &mut *self.ladder(s).borrow_mut() {
             let interval = Duration::from_secs(1) / l.format().fps;
             let spent = if late { interval } else { Duration::ZERO };
             let card = get(m, "card").is_truthy();
@@ -192,7 +213,7 @@ impl Core {
     }
 
     fn on_worker(&self, m: &JsValue) {
-        match (kind(m).as_str(), source(m)) {
+        match (kind(m).as_str(), stream(m)) {
             ("chunk", Some(s)) => {
                 let data = Uint8Array::new(&get(m, "data")).to_vec();
                 let key = get(m, "key").as_bool().unwrap_or(false);
@@ -213,7 +234,7 @@ impl Core {
                     });
                 }
                 if let Some(who) = get(m, "who").as_string().and_then(|w| unhex(&w)) {
-                    self.media.video.start_over(who, s);
+                    self.media.video.start_over(who, s.source);
                 }
             }
             ("ended", _) => self.ended(m),

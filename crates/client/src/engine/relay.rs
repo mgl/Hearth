@@ -402,14 +402,21 @@ impl Engine {
             ServerMsg::OneTimeLow { .. } => self.upload_one_time(),
             ServerMsg::RoomPeers { room, peers } => self.room_peers(room, peers),
             ServerMsg::RateCap {
-                video_bps,
                 room,
                 bps,
                 loss_pct,
+                light,
+                video_bps,
+                light_video_bps,
             } => {
                 if self.call.as_ref().is_some_and(|c| c.room == room) {
-                    self.media.set_rate_cap(bps, loss_pct.into());
-                    self.media.video.set_cap(video_bps);
+                    self.media.set_rate_cap(bps, loss_pct.into(), light);
+                    self.media.video.set_caps(video_bps, light_video_bps);
+                }
+            }
+            ServerMsg::VideoVersion { room, light } => {
+                if self.call.as_ref().is_some_and(|c| c.room == room) {
+                    self.media.video.set_version(light);
                 }
             }
             ServerMsg::Asking { waiting } => self.asking(waiting),
