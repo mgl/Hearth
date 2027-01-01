@@ -86,15 +86,15 @@ The first release. Hearth has:
 - **Without a mouse or a screen**: everything is reached with the keyboard, and
   the apps for Windows, macOS and Linux tell a screen reader the name and the
   role of what they show. The page in a browser does not yet.
-- **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
-  that works with any relay that has a certificate for browsers. Other browsers
+- **Apps** for Windows, macOS and Linux, and for browsers, on a page
+  that works with any relay that has a certificate for browsers. Older browsers
   are told what to use instead. All in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
   Spanish. A light and a dark theme, sounds for calls and messages, a title
   bar in the app's colors, and one pane at a time in a narrow window.
   The page also fits a phone: its keyboard, its long press and its back button.
   It can be installed like an app, and opens without a network. It also runs in
-  Safari 26.4, and on the home screen of an iPhone.
+  Firefox, in Safari 26.4, and on the home screen of an iPhone.
   An Android prototype, in the same languages and to build from source, reads
   and writes messages, with their formatting, makes voice calls, and notifies of
   messages and calls.

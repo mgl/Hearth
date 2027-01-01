@@ -3,8 +3,8 @@ title: Browser client
 description: How Hearth runs in Chromium, and how it differs from the desktop app.
 ---
 
-Hearth runs in recent Chromium browsers (Chrome, Edge, Brave) and in Safari
-26.4, from the same Rust
+Hearth runs in recent Chromium browsers (Chrome, Edge, Brave), in Firefox
+and in Safari 26.4, from the same Rust
 code as the desktop app, compiled to WebAssembly. GPUI draws through WebGPU, or
 WebGL2 without it.
 
@@ -87,7 +87,7 @@ See [Video](../video/) for the rest.
 
 ## Known limits
 
-- Only recent Chromium browsers and Safari 26.4 are supported. Safari does not
+- It was tried in Chromium, Firefox 162 and Safari's engine. Safari does not
   convert the pictures of a video: they go through a canvas, which costs more.
 - The tests in the CI only run Chromium.
 - Without a passphrase, anyone with access to the browser profile can open the

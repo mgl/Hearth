@@ -19,7 +19,7 @@ interface Texts {
 const texts: Record<string, Texts> = {
   en: {
     title: 'Hearth does not run in this browser yet',
-    why: 'Open this page in Chrome, Edge, Brave or another recent Chromium browser, or install the app.',
+    why: 'Update this browser, or open this page in a recent Chrome, Edge, Firefox or Safari, or install the app.',
     secure: 'Browsers only run Hearth on a page whose address begins with https://.',
     open: 'Open in Hearth',
     install: 'Install the app',
@@ -33,7 +33,7 @@ const texts: Record<string, Texts> = {
   },
   de: {
     title: 'Hearth läuft in diesem Browser noch nicht',
-    why: 'Öffne diese Seite in Chrome, Edge, Brave oder einem anderen aktuellen Chromium-Browser, oder installiere die App.',
+    why: 'Aktualisiere diesen Browser, öffne diese Seite in einem aktuellen Chrome, Edge, Firefox oder Safari, oder installiere die App.',
     secure: 'Browser führen Hearth nur auf einer Seite aus, deren Adresse mit https:// beginnt.',
     open: 'In Hearth öffnen',
     install: 'App installieren',
@@ -47,7 +47,7 @@ const texts: Record<string, Texts> = {
   },
   es: {
     title: 'Hearth aún no funciona en este navegador',
-    why: 'Abre esta página en Chrome, Edge, Brave u otro navegador Chromium reciente, o instala la aplicación.',
+    why: 'Actualiza este navegador, abre esta página en una versión reciente de Chrome, Edge, Firefox o Safari, o instala la aplicación.',
     secure: 'Los navegadores solo ejecutan Hearth en una página cuya dirección empieza por https://.',
     open: 'Abrir en Hearth',
     install: 'Instalar la aplicación',
@@ -61,7 +61,7 @@ const texts: Record<string, Texts> = {
   },
   fr: {
     title: 'Hearth ne fonctionne pas encore dans ce navigateur',
-    why: 'Ouvrez cette page dans Chrome, Edge, Brave ou un autre navigateur Chromium récent, ou installez l’application.',
+    why: 'Mettez ce navigateur à jour, ouvrez cette page dans une version récente de Chrome, Edge, Firefox ou Safari, ou installez l’application.',
     secure: 'Les navigateurs n’exécutent Hearth que sur une page dont l’adresse commence par https://.',
     open: 'Ouvrir dans Hearth',
     install: 'Installer l’application',
@@ -75,7 +75,7 @@ const texts: Record<string, Texts> = {
   },
   pl: {
     title: 'Hearth nie działa jeszcze w tej przeglądarce',
-    why: 'Otwórz tę stronę w Chrome, Edge, Brave lub innej aktualnej przeglądarce Chromium albo zainstaluj aplikację.',
+    why: 'Zaktualizuj tę przeglądarkę, otwórz tę stronę w aktualnej wersji Chrome, Edge, Firefoksa lub Safari albo zainstaluj aplikację.',
     secure: 'Przeglądarki uruchamiają Hearth tylko na stronie, której adres zaczyna się od https://.',
     open: 'Otwórz w Hearth',
     install: 'Zainstaluj aplikację',
@@ -89,7 +89,7 @@ const texts: Record<string, Texts> = {
   },
   'pt-BR': {
     title: 'O Hearth ainda não funciona neste navegador',
-    why: 'Abra esta página no Chrome, Edge, Brave ou outro navegador Chromium recente, ou instale o aplicativo.',
+    why: 'Atualize este navegador, abra esta página em uma versão recente do Chrome, Edge, Firefox ou Safari, ou instale o aplicativo.',
     secure: 'Os navegadores só executam o Hearth em uma página cujo endereço começa com https://.',
     open: 'Abrir no Hearth',
     install: 'Instalar o aplicativo',
@@ -103,7 +103,7 @@ const texts: Record<string, Texts> = {
   },
   ru: {
     title: 'Hearth пока не работает в этом браузере',
-    why: 'Откройте эту страницу в Chrome, Edge, Brave или другом свежем браузере на Chromium либо установите приложение.',
+    why: 'Обновите этот браузер, откройте эту страницу в свежей версии Chrome, Edge, Firefox или Safari либо установите приложение.',
     secure: 'Браузеры запускают Hearth только на странице, адрес которой начинается с https://.',
     open: 'Открыть в Hearth',
     install: 'Установить приложение',
@@ -117,7 +117,7 @@ const texts: Record<string, Texts> = {
   },
   ja: {
     title: 'Hearthはまだこのブラウザーに対応していません',
-    why: 'Chrome、Edge、BraveなどのChromium系の最新ブラウザーでこのページを開くか、アプリをインストールしてください。',
+    why: 'このブラウザーを更新するか、最新のChrome、Edge、Firefox、Safariでこのページを開くか、アプリをインストールしてください。',
     secure: 'ブラウザーでHearthを使うには、アドレスがhttps://で始まるページが必要です。',
     open: 'Hearthで開く',
     install: 'アプリをインストール',
@@ -131,7 +131,7 @@ const texts: Record<string, Texts> = {
   },
   ko: {
     title: 'Hearth는 아직 이 브라우저에서 실행되지 않습니다',
-    why: 'Chrome, Edge, Brave 또는 다른 최신 Chromium 브라우저에서 이 페이지를 열거나 앱을 설치하세요.',
+    why: '이 브라우저를 업데이트하거나, 최신 Chrome, Edge, Firefox 또는 Safari에서 이 페이지를 열거나, 앱을 설치하세요.',
     secure: '브라우저는 주소가 https://로 시작하는 페이지에서만 Hearth를 실행합니다.',
     open: 'Hearth에서 열기',
     install: '앱 설치',
@@ -145,7 +145,7 @@ const texts: Record<string, Texts> = {
   },
   'zh-CN': {
     title: 'Hearth 暂不支持此浏览器',
-    why: '请在 Chrome、Edge、Brave 或其他较新的 Chromium 浏览器中打开此页，或安装应用。',
+    why: '请更新此浏览器，或在较新的 Chrome、Edge、Firefox 或 Safari 中打开此页，或安装应用。',
     secure: '浏览器只在地址以 https:// 开头的页面上运行 Hearth。',
     open: '在 Hearth 中打开',
     install: '安装应用',
@@ -159,15 +159,13 @@ const texts: Record<string, Texts> = {
   },
 };
 
-const apple = navigator.vendor.startsWith('Apple');
 // an iPad says that it is a Mac
-const iphone = apple && navigator.maxTouchPoints > 1;
+const iphone = navigator.vendor.startsWith('Apple') && navigator.maxTouchPoints > 1;
 
-/** Whether this browser lacks what the app needs. Firefox has WebTransport
- * too, but the app was only made for Chromium, which alone says what it is in
- * `userAgentData`, and for Safari, as is every browser of an iPhone. */
+/** Whether this browser lacks what the app needs. WebTransport came last to
+ * Firefox and Safari: a browser that has it has the rest. */
 export function missing(): boolean {
-  return !('WebTransport' in window && (apple || 'userAgentData' in navigator));
+  return !('WebTransport' in window);
 }
 
 function speaks(): string {

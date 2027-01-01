@@ -58,7 +58,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 			const { base } = document.querySelector('main')!.dataset;
 			const agent = (navigator as { userAgentData?: { mobile: boolean } }).userAgentData;
 			// as in web/src/unsupported.ts
-			const runs = 'WebTransport' in window && (!!agent || navigator.vendor.startsWith('Apple'));
+			const runs = 'WebTransport' in window;
 			// an iPad says that it is a Mac
 			const phone =
 				agent?.mobile ?? (/Android|iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));

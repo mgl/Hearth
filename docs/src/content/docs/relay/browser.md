@@ -3,8 +3,8 @@ title: Host the browser client
 description: "Serve Hearth to browsers: hosting, URL parameters and certificates."
 ---
 
-The browser client runs in recent Chromium browsers, and in Safari from
-version 26.4. It needs HTTPS, since
+The browser client runs in recent Chromium browsers, in Firefox, and in
+Safari from version 26.4. It needs HTTPS, since
 browsers only allow the microphone in a secure context.
 
 ## Hosted for you
