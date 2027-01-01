@@ -76,9 +76,85 @@ async fn what_a_crowd_is_told_lets_the_rest_go_first() {
     b.e.maintenance(now_millis());
     assert_eq!(b.e.rounds.turn(reqs[1]), Turn::First);
     assert_eq!(b.e.rounds.turn(reqs[3]), Turn::Crowd);
-    let (req, code) = (reqs[3], ErrorCode::NotFound);
+    let (req, code) = (reqs[3], ErrorCode::QueueFull);
     b.e.server_msg(ServerMsg::Error { req, code });
     assert_eq!(b.e.rounds.turn(reqs[3]), Turn::First);
+}
+
+#[tokio::test]
+async fn recipients_are_named_once_for_a_connection() {
+    let mut b = Bench::new("named-once");
+    let other: IdentityKey = [9; 32];
+    // as the relay gets them: (request, list or none, tags)
+    let sent = |b: &mut Bench| {
+        b.saved();
+        let sent = std::iter::from_fn(|| b.anon_out.sent.try_recv().ok());
+        let of = |m| match m {
+            ClientMsg::Send { req, to, .. } => {
+                Some((req, None, to.iter().map(|r| r.tag[0]).collect()))
+            }
+            ClientMsg::SendAgain {
+                req, list, tags, ..
+            } => Some((
+                req,
+                Some(list),
+                tags.iter().map(|t| t[0]).collect::<Vec<_>>(),
+            )),
+            _ => None,
+        };
+        sent.filter_map(of).collect::<Vec<_>>()
+    };
+    let write = |b: &mut Bench, to: &[IdentityKey], n: u8| {
+        let to = to.iter().map(|d| (*d, [n; 16])).collect();
+        b.e.enqueue_with(to, vec![n], None, false, None, false);
+        b.e.send_outbox();
+        b.e.st.outbox.back().unwrap().req
+    };
+    let first = write(&mut b, &[*PEER, other], 1);
+    assert_eq!(sent(&mut b), [(first, None, vec![1, 1])]);
+    let second = write(&mut b, &[*PEER, other], 2);
+    assert_eq!(sent(&mut b), [(second, Some(first), vec![2, 2])]);
+    // others, or the same in another order, are another list
+    let alone = write(&mut b, &[*PEER], 3);
+    let turned = write(&mut b, &[other, *PEER], 4);
+    assert_eq!(
+        sent(&mut b),
+        [(alone, None, vec![3]), (turned, None, vec![4, 4])]
+    );
+    // each list serves under the name of the message that brought it
+    let third = write(&mut b, &[*PEER, other], 5);
+    let fourth = write(&mut b, &[*PEER], 6);
+    assert_eq!(
+        sent(&mut b),
+        [
+            (third, Some(first), vec![5, 5]),
+            (fourth, Some(alone), vec![6])
+        ]
+    );
+    // a relay that no longer has a list is told all of them from then on,
+    // and loses no message for it
+    let refused = |req| ServerMsg::Error {
+        req,
+        code: ErrorCode::NotFound,
+    };
+    b.e.server_msg(refused(third));
+    assert_eq!(sent(&mut b), [(third, None, vec![5, 5])]);
+    b.e.server_msg(refused(fourth));
+    assert_eq!(sent(&mut b), [(fourth, None, vec![6])]);
+    let fifth = write(&mut b, &[*PEER], 7);
+    assert_eq!(sent(&mut b), [(fifth, None, vec![7])]);
+    // a message that named its recipients and is refused so is dropped
+    let waiting = b.e.st.outbox.len();
+    b.e.server_msg(refused(fifth));
+    assert_eq!((b.e.st.outbox.len(), sent(&mut b)), (waiting - 1, vec![]));
+    // the next connection knows none of them, and keeps them again
+    b.e.anon_event(offline());
+    b.e.anon_event(connected());
+    let again: Vec<_> = sent(&mut b);
+    assert_eq!(again.len(), waiting - 1);
+    assert_eq!(again[0], (first, None, vec![1, 1]));
+    assert_eq!(again[1], (second, Some(first), vec![2, 2]));
+    assert_eq!(again[2], (alone, None, vec![3]));
 }
 
 #[tokio::test]

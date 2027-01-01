@@ -12,12 +12,53 @@ pub static PEER: LazyLock<IdentityKey> = LazyLock::new(random);
 #[cfg(test)]
 pub static DIRECT: LazyLock<ConvId> = LazyLock::new(|| ConvId::Direct(*PEER));
 
+/// What a session was asked to send, as its relay takes it: a message that
+/// does not name its recipients has those that the relay kept
+/// ([`ClientMsg::SendAgain`]).
+pub(crate) struct Asked {
+    /// As it is sent.
+    pub(crate) sent: mpsc::UnboundedReceiver<ClientMsg>,
+    lists: Lists,
+}
+
+impl Asked {
+    fn new(sent: mpsc::UnboundedReceiver<ClientMsg>) -> Self {
+        let lists = Lists::default();
+        Self { sent, lists }
+    }
+
+    fn named(&mut self, m: ClientMsg) -> ClientMsg {
+        match m {
+            ClientMsg::Send { req, to, payload } => {
+                self.lists.keep(req, to.iter().map(Recipient::address));
+                ClientMsg::Send { req, to, payload }
+            }
+            ClientMsg::SendAgain {
+                req,
+                list,
+                tags,
+                payload,
+            } => {
+                let to = self.lists.again(list).expect("a list that the relay has");
+                assert_eq!(to.len(), tags.len(), "a tag for each");
+                let to = to.iter().zip(tags).map(|(a, tag)| a.with(tag)).collect();
+                ClientMsg::Send { req, to, payload }
+            }
+            m => m,
+        }
+    }
+
+    pub(crate) fn try_recv(&mut self) -> Result<ClientMsg, mpsc::error::TryRecvError> {
+        self.sent.try_recv().map(|m| self.named(m))
+    }
+}
+
 pub struct Bench {
     pub(crate) e: Engine,
     /// What the signed-in session was asked to send.
     pub(crate) out: mpsc::UnboundedReceiver<ClientMsg>,
     /// What the anonymous session was asked to send.
-    pub(crate) anon_out: mpsc::UnboundedReceiver<ClientMsg>,
+    pub(crate) anon_out: Asked,
     pub(crate) events: async_channel::Receiver<Event>,
     #[cfg(test)]
     pub(crate) internal: mpsc::UnboundedReceiver<Internal>,
@@ -49,7 +90,7 @@ impl Bench {
                 Arc::default(),
             ),
             out,
-            anon_out,
+            anon_out: Asked::new(anon_out),
             events,
             #[cfg(test)]
             internal: _told,

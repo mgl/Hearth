@@ -26,7 +26,7 @@ impl Engine {
             self.net.set_target(r, Some(self.id.clone()));
             // it follows once the signed-in session is there
             self.anon.clear_target();
-            self.devices_kept = None;
+            self.st.devices_kept = None;
             self.st.sessions.repeat_handshakes(u64::MAX);
             let r = r.clone();
             self.leave_door();
@@ -189,7 +189,7 @@ impl Engine {
                 if signed_prekey.is_none() {
                     // fresh server (or it lost its state): our old one-time keys are gone
                     self.st.prekeys.clear_one_time();
-                    self.devices_kept = None;
+                    self.st.devices_kept = None;
                     self.devices_cost = true;
                     self.st.sessions.repeat_handshakes(u64::MAX);
                 }
@@ -218,8 +218,10 @@ impl Engine {
         match e {
             NetEvent::Connected { .. } => {
                 self.anon_connected = true;
+                self.lists = Some(Lists::default());
+                self.unnamed.clear();
                 self.stocked = false;
-                if !self.devices_kept(rt::Instant::now()) {
+                if !self.devices_kept(now_millis()) {
                     self.publish_devices();
                 }
                 self.join_room();
@@ -230,6 +232,8 @@ impl Engine {
             }
             NetEvent::Offline { .. } => {
                 self.anon_connected = false;
+                self.lists = Some(Lists::default());
+                self.unnamed.clear();
                 self.send_again = None;
                 self.inflight.clear();
                 self.st.outbox.iter_mut().for_each(|o| o.sent = false);
@@ -301,18 +305,41 @@ impl Engine {
             if some > SENDS_AT_ONCE || some > 1 && bytes > BYTES_AT_ONCE {
                 break;
             }
-            let sent = self.anon.send(ClientMsg::Send {
-                req: o.req,
-                to: o
-                    .to
-                    .iter()
-                    .map(|(d, tag)| Recipient {
-                        tag: *tag,
-                        ..self.recipient(*d, o.wakes())
-                    })
-                    .collect(),
-                payload: o.payload.clone(),
-            });
+            let wakes = o.wakes();
+            let address = |(d, _): &(IdentityKey, Tag)| self.recipient(*d, wakes).address();
+            let to: Vec<_> = o.to.iter().map(address).collect();
+            let tags = o.to.iter().map(|(_, tag)| *tag);
+            let (req, payload) = (o.req, o.payload.clone());
+            // the relay has them, if they are those of an earlier message
+            let sent = match self.lists.as_ref().and_then(|l| l.find(&to)) {
+                Some(list) => {
+                    let tags = tags.collect();
+                    let again = ClientMsg::SendAgain {
+                        req,
+                        list,
+                        tags,
+                        payload,
+                    };
+                    let sent = self.anon.send(again);
+                    if let Some(lists) = self.lists.as_mut().filter(|_| sent) {
+                        lists.again(list);
+                        self.unnamed.insert(req);
+                    }
+                    sent
+                }
+                None => {
+                    let named = to.iter().zip(tags).map(|(a, tag)| a.with(tag)).collect();
+                    let sent = self.anon.send(ClientMsg::Send {
+                        req,
+                        to: named,
+                        payload,
+                    });
+                    if let Some(lists) = self.lists.as_mut().filter(|_| sent) {
+                        lists.keep(req, to);
+                    }
+                    sent
+                }
+            };
             self.st.outbox[i].sent = sent;
         }
     }
@@ -343,6 +370,7 @@ impl Engine {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     let o = self.st.outbox.remove(pos).unwrap();
                     self.rounds.answered(req);
+                    self.unnamed.remove(&req);
                     self.dirty = true;
                     if full.is_empty() {
                         self.taken(&o);
@@ -366,6 +394,14 @@ impl Engine {
                         ErrorCode::RateLimited => {
                             self.st.outbox[pos].sent = false;
                             self.send_again = Some(Instant::now() + SEND_AGAIN);
+                        }
+                        // The relay lacks the recipients that we took it to
+                        // have: each message names its own until the next
+                        // connection.
+                        ErrorCode::NotFound if self.unnamed.remove(&req) => {
+                            self.lists = None;
+                            self.st.outbox[pos].sent = false;
+                            self.send_outbox();
                         }
                         // tried again by maintenance, when there is room or
                         // tomorrow

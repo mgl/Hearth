@@ -18,6 +18,7 @@ use anyhow::{Result, bail};
 use hearth_crypto::token::Grant;
 use hearth_crypto::x3dh::verify_signed_prekey;
 use hearth_proto::frame::read_frame;
+use hearth_proto::lists::Lists;
 use hearth_proto::*;
 use opentelemetry::KeyValue;
 use std::collections::HashSet;
@@ -58,6 +59,8 @@ pub(super) struct Control<'a> {
     /// Whether requests have a weight, and faults count.
     checks: bool,
     faults: Faults,
+    /// The recipients of its last messages.
+    lists: Lists,
 }
 
 impl<'a> Control<'a> {
@@ -82,6 +85,7 @@ impl<'a> Control<'a> {
             bytes: TokenBucket::new(BYTES_RATE.0, BYTES_RATE.1),
             checks,
             faults: Faults::new(checks),
+            lists: Lists::default(),
         }
     }
 
@@ -267,6 +271,25 @@ impl<'a> Control<'a> {
                 self.reply(ServerMsg::Bundle { req, bundle })
             }
             ClientMsg::Send { req, to, payload } => {
+                self.lists.keep(req, to.iter().map(Recipient::address));
+                let sent = self.send(to, payload).await;
+                self.answer(req, sent.map(|full| ServerMsg::Sent { req, full }))
+            }
+            ClientMsg::SendAgain {
+                req,
+                list,
+                tags,
+                payload,
+            } => {
+                let Some(to) = self.lists.again(list) else {
+                    // it served too long ago: no fault of the app
+                    return self.refuse(req, ErrorCode::NotFound);
+                };
+                if to.len() != tags.len() {
+                    self.faults.add();
+                    return self.refuse(req, ErrorCode::BadRequest);
+                }
+                let to = to.iter().zip(tags).map(|(a, tag)| a.with(tag)).collect();
                 let sent = self.send(to, payload).await;
                 self.answer(req, sent.map(|full| ServerMsg::Sent { req, full }))
             }
@@ -458,7 +481,7 @@ fn reply(tx: &Outbox, m: ServerMsg) -> Result<()> {
 /// those that wait for the client's own rate, nor those done later.
 fn timed(msg: &ClientMsg) -> Option<&'static str> {
     Some(match msg {
-        ClientMsg::Send { .. } => "send",
+        ClientMsg::Send { .. } | ClientMsg::SendAgain { .. } => "send",
         ClientMsg::FetchBundle { .. } => "fetch_bundle",
         ClientMsg::PublishBundle { .. } => "publish_bundle",
         ClientMsg::UploadOneTime { .. } => "upload_one_time",

@@ -619,6 +619,7 @@ struct State
   loudness: Loudness
   bot: option [BotCommand]
   bots: {[u8; 32]: [BotCommand]}
+  devices_kept: option [u64; 2]
 
 struct Status
   text: str

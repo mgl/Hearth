@@ -192,6 +192,76 @@ async fn messages_are_checked_before_they_fan_out() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recipients_named_once_serve_again_on_their_connection() {
+    let server = relay().await;
+    let mut a = Peer::anonymous(server.addr).await;
+    let mut b = Peer::new(server.addr).await;
+    let mut c = Peer::new(server.addr).await;
+    let to = |who: &Peer, tag| Recipient {
+        tag,
+        ..who.id.public.into()
+    };
+    let payload = b"first".to_vec();
+    let to = vec![to(&b, [1; 16]), to(&c, [2; 16])];
+    a.send(&ClientMsg::Send {
+        req: 1,
+        to,
+        payload,
+    })
+    .await;
+    assert_eq!(
+        a.next().await,
+        ServerMsg::Sent {
+            req: 1,
+            full: vec![]
+        }
+    );
+    let again = |req, list, tags: &[u8]| ClientMsg::SendAgain {
+        req,
+        list,
+        tags: tags.iter().map(|t| [*t; 16]).collect(),
+        payload: b"second".to_vec(),
+    };
+    a.send(&again(2, 1, &[3, 4])).await;
+    assert_eq!(
+        a.next().await,
+        ServerMsg::Sent {
+            req: 2,
+            full: vec![]
+        }
+    );
+    for (peer, tags) in [(&mut b, [1, 3]), (&mut c, [2, 4])] {
+        for (t, text) in tags.into_iter().zip(["first", "second"]) {
+            match peer.next().await {
+                ServerMsg::Deliver { tag, payload, .. } => {
+                    assert_eq!((tag, &payload[..]), ([t; 16], text.as_bytes()));
+                }
+                m => panic!("{m:?}"),
+            }
+        }
+    }
+    // a list is that of its connection, under the name of its message: the
+    // app names them again, and that is no fault
+    let refused = |req, code| ServerMsg::Error { req, code };
+    let mut other = Peer::anonymous(server.addr).await;
+    for req in 3..20 {
+        other.send(&again(req, 1, &[3, 4])).await;
+        assert_eq!(other.next().await, refused(req, ErrorCode::NotFound));
+        a.send(&again(req, 2, &[3, 4])).await;
+        assert_eq!(a.next().await, refused(req, ErrorCode::NotFound));
+    }
+    // no app gives more or fewer tags than recipients
+    for req in 20..30 {
+        a.send(&again(req, 1, &[3])).await;
+        assert_eq!(a.next().await, refused(req, ErrorCode::BadRequest));
+    }
+    a.send(&again(30, 1, &[3, 4, 5])).await;
+    assert!(a.closed().await);
+    assert_eq!((b.sync().await, c.sync().await), (vec![], vec![]));
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn acknowledged_messages_are_not_delivered_again() {
     let server = relay().await;
     let mut a = Peer::anonymous(server.addr).await;

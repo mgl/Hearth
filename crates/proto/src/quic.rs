@@ -13,6 +13,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
+/// How a connection that carries files looks for the size of its packets: see
+/// [`crate::MTU_TOP`].
+pub fn mtu_discovery() -> quinn::MtuDiscoveryConfig {
+    let mut config = quinn::MtuDiscoveryConfig::default();
+    config
+        .upper_bound(crate::MTU_TOP)
+        .minimum_change(crate::MTU_STEP);
+    config
+}
+
 /// RTT signals, written on each ACK.
 #[derive(Debug, Default)]
 pub struct RttProbe {

@@ -27,12 +27,13 @@ const TCP_DELAY: Duration = Duration::from_millis(1500);
 /// How long QUIC has again once TCP won where QUIC worked before.
 const QUIC_AGAIN: Duration = Duration::from_secs(1);
 /// Without a record from the relay this long, a TCP session is gone (we
-/// ping every 10 s; during calls, every second).
+/// ping every 15 s; during calls, every second).
 const TCP_IDLE: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct Connector {
-    endpoints: HashMap<bool, quinn::Endpoint>,
+    /// By whether the relay has IPv6, and whether the connection is signed in.
+    endpoints: HashMap<(bool, bool), quinn::Endpoint>,
     /// Whether QUIC worked last time, or TCP because it did not.
     udp: Option<bool>,
     addresses: Addresses,
@@ -162,7 +163,8 @@ impl Connector {
                 return open_tcp(stream, server, pins.clone()).await;
             }
         };
-        let quic = self.open_quic(addr, server, pins.clone());
+        let small = cfg.identity.is_some();
+        let quic = self.open_quic(addr, server, pins.clone(), small);
         let tcp = async {
             let stream = dial(&routes.await?, server, Some(addr)).await?;
             open_tcp(stream, server, pins.clone()).await
@@ -194,7 +196,7 @@ impl Connector {
         // When a network comes back, whichever knocks again first wins. TCP
         // would then carry the calls for as long as the session lasts.
         if over_tcp(&opened) && self.udp == Some(true) {
-            let quic = self.open_quic(addr, server, pins.clone());
+            let quic = self.open_quic(addr, server, pins.clone(), small);
             if let Ok(Ok(o)) = tokio::time::timeout(QUIC_AGAIN, quic).await {
                 opened = o;
             }
@@ -212,26 +214,24 @@ impl Connector {
         }
     }
 
+    /// `small`: a connection that carries no files, which has no use for
+    /// packets larger than the smallest of QUIC. Neither end looks for how
+    /// large they may be: we do not, and tell the relay that we take no more.
     fn open_quic(
         &mut self,
         addr: SocketAddr,
         server: &str,
         pins: Pins,
+        small: bool,
     ) -> impl Future<Output = Result<Opened>> + use<> {
-        let endpoint = match self.endpoints.get(&addr.is_ipv6()) {
+        let kind = (addr.is_ipv6(), small);
+        let endpoint = match self.endpoints.get(&kind) {
             Some(e) => Ok(e.clone()),
-            None => {
-                let bind: SocketAddr = if addr.is_ipv6() {
-                    "[::]:0".parse().unwrap()
-                } else {
-                    "0.0.0.0:0".parse().unwrap()
-                };
-                quinn::Endpoint::client(bind).inspect(|e| {
-                    self.endpoints.insert(addr.is_ipv6(), e.clone());
-                })
-            }
+            None => endpoint(addr.is_ipv6(), small).inspect(|e| {
+                self.endpoints.insert(kind, e.clone());
+            }),
         };
-        let config = quic_config(pins);
+        let config = quic_config(pins, small);
         let host = host(server).to_owned();
         async move {
             let conn = endpoint?
@@ -251,6 +251,23 @@ impl Connector {
             ))
         }
     }
+}
+
+/// Where the QUIC connections of one kind leave from.
+fn endpoint(v6: bool, small: bool) -> std::io::Result<quinn::Endpoint> {
+    let bind: SocketAddr = match v6 {
+        true => "[::]:0".parse().unwrap(),
+        false => "0.0.0.0:0".parse().unwrap(),
+    };
+    let mut config = quinn::EndpointConfig::default();
+    if small {
+        config
+            .max_udp_payload_size(SMALLEST_PACKETS)
+            .expect("the smallest that QUIC takes");
+    }
+    let socket = std::net::UdpSocket::bind(bind)?;
+    let runtime = Arc::new(quinn::TokioRuntime);
+    quinn::Endpoint::new(config, None, socket, runtime)
 }
 
 /// A TCP stream to the relay by the first of `routes` that works: straight
@@ -314,12 +331,13 @@ fn tls_config(pins: Pins) -> Result<rustls::ClientConfig> {
     Ok(tls)
 }
 
-fn quic_config(pins: Pins) -> Result<quinn::ClientConfig> {
+fn quic_config(pins: Pins, small: bool) -> Result<quinn::ClientConfig> {
     let qc = quinn::crypto::rustls::QuicClientConfig::try_from(tls_config(pins)?)?;
     let mut cc = quinn::ClientConfig::new(Arc::new(qc));
     let mut t = quinn::TransportConfig::default();
-    t.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()))
-        .keep_alive_interval(Some(Duration::from_secs(5)))
+    t.max_idle_timeout(Some(Duration::from_secs(IDLE_SECS).try_into().unwrap()))
+        .keep_alive_interval(Some(Duration::from_secs(KEEP_ALIVE_SECS)))
+        .mtu_discovery_config((!small).then(hearth_proto::quic::mtu_discovery))
         .datagram_receive_buffer_size(Some(256 * 1024))
         .datagram_send_buffer_size(DATAGRAM_SEND_BUFFER)
         .congestion_controller_factory(Arc::new(hearth_proto::quic::ProbedFactory(Arc::new(
@@ -459,15 +477,24 @@ mod tests {
 
     #[test]
     fn transport_settings() {
-        let config = format!("{:?}", quic_config(Pins::default()).unwrap());
+        let of = |small| format!("{:?}", quic_config(Pins::default(), small).unwrap());
         for field in [
             "max_idle_timeout: Some(30000)",
-            "keep_alive_interval: Some(5s)",
+            "keep_alive_interval: Some(15s)",
             "datagram_receive_buffer_size: Some(262144)",
             "datagram_send_buffer_size: 262144",
         ] {
-            assert!(config.contains(field), "{field} not in {config}");
+            for config in [of(false), of(true)] {
+                assert!(config.contains(field), "{field} not in {config}");
+            }
         }
+        let looks = "upper_bound: 1452, minimum_change: 127";
+        assert!(of(false).contains(looks), "{}", of(false));
+        assert!(
+            of(true).contains("mtu_discovery_config: None"),
+            "{}",
+            of(true)
+        );
     }
 
     /// A way to `relay` which passes UDP once it is `open`, and TCP always.

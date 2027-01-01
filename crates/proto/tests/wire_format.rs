@@ -284,6 +284,15 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             },
         ),
         ("client.refuse_all", ClientMsg::RefuseAll { req: 30 }),
+        (
+            "client.send_again",
+            ClientMsg::SendAgain {
+                req: 44,
+                list: 43,
+                tags: vec![[0xE3; 16], [0; 16]],
+                payload: b"opaque ciphertext".to_vec(),
+            },
+        ),
     ]
 }
 
@@ -560,7 +569,7 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 30);
+    assert_eq!(c.len(), 31);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
     assert_eq!(s.len(), 28);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());

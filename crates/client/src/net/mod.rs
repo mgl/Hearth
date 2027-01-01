@@ -42,7 +42,11 @@ use tokio::sync::{mpsc, oneshot};
 
 /// Deadline of a first connection attempt (handshake, hello, welcome).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
-const PING_EVERY: Duration = Duration::from_secs(10);
+/// How often the relay is pinged over what does not tell how far it is: TCP,
+/// and browsers. Twice before it takes us for gone ([`IDLE_SECS`]). QUIC on
+/// the desktop tells, and keeps the connection open by itself: the relay is
+/// asked nothing.
+const PING_EVERY: Duration = Duration::from_secs(KEEP_ALIVE_SECS);
 const MAX_BACKOFF_MS: u64 = 30_000;
 /// Why a session ended that must not come back by itself: the two devices
 /// would cut each other off without end.
@@ -595,12 +599,15 @@ async fn drive<S: Link>(
         return "relay changed".into();
     }
 
+    // what the transport knows by itself of how far the relay is
+    let rtt = session.path().rtt_ms;
     let (tx, mut rx) = mpsc::unbounded_channel::<ClientMsg>();
     let tasks = [
         rt::spawn(async move {
             let mut buf = Vec::with_capacity(1024);
             while let Some(m) = rx.recv().await {
-                if write_msg(&mut send, &m, &mut buf).await.is_err() {
+                let ok = write_msg(&mut send, &m, &mut buf).await;
+                if ok.is_err() {
                     break;
                 }
             }
@@ -613,7 +620,7 @@ async fn drive<S: Link>(
                 }
             }
         }),
-        rt::spawn(ping(net.clone(), tx.clone())),
+        rt::spawn(ping(net.clone(), tx.clone(), events.clone(), rtt.is_some())),
     ];
 
     let _ = events.send(NetEvent::Pins);
@@ -639,7 +646,13 @@ async fn drive<S: Link>(
                 }
             }
             Ok(Some(m)) if inside => on_msg(net, cfg, m, events),
-            Ok(Some(m)) => inside = at_door(net, m, &tx, session.over_tcp(), events),
+            Ok(Some(m)) => {
+                inside = at_door(net, m, &tx, session.over_tcp(), events);
+                // the first, which tells the user that they are connected
+                if let Some(rtt) = session.path().rtt_ms.filter(|_| inside) {
+                    let _ = events.send(NetEvent::Rtt(rtt.max(1)));
+                }
+            }
             Ok(None) => break "server closed the stream".into(),
             Err(e) => break format!("{e:#}"),
         }
@@ -654,17 +667,34 @@ async fn drive<S: Link>(
     reason
 }
 
-/// Pings every second in a call, every [`PING_EVERY`] otherwise.
-async fn ping(net: Arc<Net>, tx: mpsc::UnboundedSender<ClientMsg>) {
+/// Tells how far the relay is every [`PING_EVERY`]: as the transport has it
+/// if it `measures`, or else with a ping, every second in a call.
+async fn ping(
+    net: Arc<Net>,
+    tx: mpsc::UnboundedSender<ClientMsg>,
+    events: mpsc::UnboundedSender<NetEvent>,
+    measures: bool,
+) {
     let mut i = rt::Interval::new(Duration::from_secs(1));
-    let mut n = PING_EVERY.as_secs() - 1; // the first tick pings
+    // the first tick pings; a transport that measures has told already
+    let mut n = PING_EVERY.as_secs() - u64::from(!measures);
     loop {
         i.tick().await;
         let fast = net.fast_ping.load(std::sync::atomic::Ordering::Relaxed);
         n += 1;
-        if (fast || n.is_multiple_of(PING_EVERY.as_secs()))
-            && tx.send(ClientMsg::Ping { t: now_millis() }).is_err()
-        {
+        if !fast && !n.is_multiple_of(PING_EVERY.as_secs()) {
+            continue;
+        }
+        let told = match measures {
+            false => tx.send(ClientMsg::Ping { t: now_millis() }).is_ok(),
+            // not before the relay lets us in
+            true if net.out.lock().is_none() => true,
+            true => {
+                let rtt = net.path().rtt_ms.unwrap_or(1).max(1);
+                events.send(NetEvent::Rtt(rtt)).is_ok()
+            }
+        };
+        if !told {
             break;
         }
     }
@@ -1232,7 +1262,7 @@ mod tests {
         }
 
         #[tokio::test(start_paused = true)]
-        async fn the_relay_is_pinged_at_once_then_every_ten_seconds_or_every_second() {
+        async fn the_relay_is_pinged_at_once_then_every_fifteen_seconds_or_every_second() {
             let net = Arc::new(Net::default());
             net.set_target(&relay("a"), None);
             let start = tokio::time::Instant::now();
@@ -1246,7 +1276,7 @@ mod tests {
                 assert!(matches!(m, Ok(Some(ClientMsg::Ping { .. }))), "{m:?}");
                 at.push(start.elapsed().as_secs());
             }
-            assert_eq!(at, [0, 10, 20, 21, 22]);
+            assert_eq!(at, [0, 15, 30, 31, 32]);
         }
 
         #[tokio::test]
@@ -1294,6 +1324,29 @@ mod tests {
             assert_eq!(net.in_flight(), 1);
             net.forget(1);
             assert_eq!(net.in_flight(), 0);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_transport_that_measures_is_not_pinged() {
+            let net = Arc::new(Net::default());
+            let (tx, mut asked) = mpsc::unbounded_channel();
+            let (events, mut told) = mpsc::unbounded_channel();
+            let start = tokio::time::Instant::now();
+            let pings = tokio::spawn(ping(net.clone(), tx.clone(), events, true));
+            // nothing is told before the relay lets us in
+            tokio::time::sleep(Duration::from_secs(31)).await;
+            assert!(told.try_recv().is_err());
+            *net.out.lock() = Some(tx);
+            for at in [44, 59] {
+                let e = tokio::time::timeout(Duration::from_secs(16), told.recv()).await;
+                assert!(matches!(e, Ok(Some(NetEvent::Rtt(1)))), "{e:?}");
+                assert_eq!(start.elapsed().as_secs(), at);
+            }
+            assert!(asked.try_recv().is_err(), "no ping of ours");
+            // it ends with those who listen
+            drop(told);
+            let ended = tokio::time::timeout(Duration::from_secs(16), pings);
+            ended.await.expect("in time").unwrap();
         }
 
         #[tokio::test]

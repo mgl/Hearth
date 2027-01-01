@@ -24,7 +24,7 @@ const INCOMING: usize = 256;
 /// congested path (as `KERNEL_UNSENT` on the desktop).
 const UNSENT: u32 = 2048;
 /// Without a record from the relay this long, the session is gone (we ping
-/// every 10 s; a WebSocket can stay open long after its path died).
+/// every 15 s; a WebSocket can stay open long after its path died).
 const IDLE: Duration = Duration::from_secs(30);
 
 struct Inner {

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 /// The oldest one that opens.
-pub const FIRST: u8 = 17;
+pub const FIRST: u8 = 18;
 
 /// A state with one of each, as a map gives its entries in no set order.
 fn filled() -> State {
