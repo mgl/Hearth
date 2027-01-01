@@ -1,5 +1,6 @@
 import Hearth.Proto.Media
 import Hearth.Proto.Record
+import Hearth.Proto.Counts
 import Hearth.Crypto.Replay
 import Hearth.Crypto.Pad
 import Hearth.Crypto.File

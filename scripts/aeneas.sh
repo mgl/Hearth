@@ -35,6 +35,8 @@ translate() {
 
 translate proto Proto \
   --start-from crate::media,crate::record \
+  --start-from crate::blob_tokens,crate::blob_chunks,crate::blob_chunk_len \
+  --start-from crate::recipients_at_once,crate::payload_fits \
   --exclude 'crate::media::{impl core::fmt::Debug for _}' \
   --exclude 'crate::media::{impl core::hash::Hash for _}' \
   -- --lib
