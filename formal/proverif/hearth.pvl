@@ -111,3 +111,19 @@ reduc forall k: key, ad: bitstring, m: bitstring; open(k, ad, aead(k, ad, m)) = 
 
 (* An honest party's long-term keys, handed to the attacker. *)
 event Compromised(verkey).
+
+(* --- audit --- *)
+(* What the attacker also has in the code, for the models that give it.
+
+   ML-KEM (prims.rs: KemSecret::decapsulate): a ciphertext that was not made
+   for the key gives a secret all the same, that only the holder of the key
+   computes (implicit rejection), and the party goes on with it. *)
+fun kemrej(kemsk, bitstring): bitstring.
+fun kemdecaps(kemsk, bitstring): bitstring
+  reduc forall sk: kemsk, r: bitstring; kemdecaps(sk, kemct(kempub(sk), r)) = kemss(r)
+  otherwise forall sk: kemsk, x: bitstring; kemdecaps(sk, x) = kemrej(sk, x).
+(* Whoever has the key of a ciphertext finds what it was made of, and can
+   make one of the same secret for another key. ML-KEM does not allow the
+   second (its secret is a hash of the public key too): a proof that holds
+   with it does not rest on that. *)
+reduc forall sk: kemsk, r: bitstring; kemcoins(sk, kemct(kempub(sk), r)) = r.
