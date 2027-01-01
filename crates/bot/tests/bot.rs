@@ -573,3 +573,71 @@ async fn the_kits_make_bots_that_work() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Needs Python with discord.py, and Node.js with discord.js (`sdk/discord`).
+#[tokio::test]
+#[ignore = "run by scripts/kits.sh"]
+async fn bots_for_discord_run_as_they_are() {
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/discord");
+    let sdk = sdk.canonicalize().unwrap();
+    let trial = |program, bot| {
+        let trial = tokio::process::Command::new("python3")
+            .arg(sdk.join("trial.py"))
+            .args([env!("CARGO_BIN_EXE_hearth-bot"), program])
+            .arg(sdk.join(bot))
+            .output();
+        async move { (bot, trial.await.unwrap()) }
+    };
+    let (python, node) = tokio::join!(trial("python3", "bot.py"), trial("node", "bot.js"));
+    for (bot, out) in [python, node] {
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{bot}: {said}");
+    }
+}
+
+/// As above, on a real relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "run by scripts/kits.sh"]
+async fn a_bot_for_discord_works() {
+    let dir = folder("discord");
+    let (_relay, at) = relay().await;
+    let ann = Peer::start(&at, &dir, "Ann");
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/discord/bot.py");
+    let text = format!(
+        "name = 'Dice'\ndata = 'bot'\nrelay = '{at}'\nowners = ['{}']\n\
+         run = ['{}', 'discord', 'python3', '{}']\n",
+        identity_to_string(&ann.0.me),
+        env!("CARGO_BIN_EXE_hearth-bot"),
+        sdk.display()
+    );
+    let bot = Running::start(&dir, &text).await;
+    let id = bot.link.id;
+    ann.knows(id);
+    let known = |c: &ContactView| c.bot.as_ref().is_some_and(|all| all.len() > 1);
+    ann.wait_for(Duration::from_secs(60), "its commands", |e| match e {
+        Event::Contact(c) if c.id == id && known(&c) => Some(()),
+        _ => None,
+    })
+    .await;
+    let conv = ConvId::Direct(id);
+    ann.says(conv, None, "/roll 2d6 3");
+    let rolled = ann.reads("2d6 x3").await;
+    let on = ActOn {
+        message: rolled.id,
+        act: [1; 16],
+    };
+    let act = Act::Press("again".into());
+    ann.0.send(Command::Act { conv, on, act });
+    ann.wait("the edit", |e| match e {
+        Event::MessageChanged(m) if m.id == rolled.id && m.body.starts_with("Again, @Ann") => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    // for one person alone: here, they are alone
+    ann.says(conv, None, "/secret");
+    ann.reads("psst").await;
+    bot.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

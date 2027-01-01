@@ -8,6 +8,7 @@
 
 pub mod bot;
 pub mod config;
+pub mod discord;
 mod known;
 mod new;
 mod script;

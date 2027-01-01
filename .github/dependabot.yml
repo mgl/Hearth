@@ -56,17 +56,18 @@ updates:
         update-types: [minor, patch]
 
   # TypeScript, for the browser build, Playwright, for its tests and
-  # benchmarks, the documentation site and the kit for bots (pnpm-lock.yaml: the npm ecosystem covers pnpm)
+  # benchmarks, the documentation site and the kits for bots (pnpm-lock.yaml:
+  # the npm ecosystem covers pnpm)
   - package-ecosystem: npm
-    directories: [/, /docs, /sdk/typescript]
+    directories: [/, /docs, /sdk/typescript, /sdk/discord]
     schedule:
       interval: weekly
     cooldown:
       default-days: 3
 
-  # what the Python kit for bots is checked with
+  # what the Python kit for bots is checked with, and discord.py
   - package-ecosystem: pip
-    directory: /sdk/python
+    directories: [/sdk/python, /sdk/discord]
     schedule:
       interval: weekly
     cooldown:

@@ -24,7 +24,7 @@ clap.workspace = true
 mimalloc.workspace = true
 serde.workspace = true
 serde_json = "1"
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["io-std", "process"] }
 toml = "1"
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["json"] }
@@ -32,6 +32,10 @@ tracing-subscriber = { workspace = true, features = ["json"] }
 hyper = { version = "1.9", features = ["server", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 http-body-util = "0.1.5"
+# the server that bots written for Discord talk to
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+time = { version = "0.3", features = ["formatting"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [dev-dependencies]
 hearth-server = { path = "../server" }

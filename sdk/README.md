@@ -9,6 +9,7 @@ What bots for Hearth are written with, in [Python](python), [TypeScript](typescr
 - `*/template/` is the bot that `hearth-bot new` writes, with a copy of the kit.
 - `assistant.md`, with that of each language and its tour, becomes the `AGENTS.md` of a new
   bot: what an AI that writes it has to know.
+- `discord/` has bots written for Discord, which `hearth-bot discord` runs.
 - `scripts/kits.sh` tests them, or one of them: `scripts/kits.sh python`.
 - `scripts/package-kits.sh` makes the packages for PyPI, npm and crates.io, and tries
   them.

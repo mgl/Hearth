@@ -28,6 +28,9 @@ exclude_globs = [
     # copied into bots, and tested as the kits of the other languages are
     # (scripts/kits.sh)
     "sdk/**",
+    # tested with the libraries of Discord, which judge what it says (the same
+    # script)
+    "crates/bot/src/discord/**",
     # browser-only glue, not compiled natively
     "crates/client-web/**",
     "crates/client/src/web/**",

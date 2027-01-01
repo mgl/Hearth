@@ -67,6 +67,7 @@ export default defineConfig({
 						'bots/create',
 						'bots/assistant',
 						'bots/features',
+						'bots/discord',
 						'bots/run',
 						'bots/protocol',
 					],
