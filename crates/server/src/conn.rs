@@ -2,6 +2,7 @@
 
 mod auth;
 mod control;
+mod door;
 mod files;
 
 use crate::Shared;
@@ -14,7 +15,7 @@ use crate::rooms::Room;
 use crate::sessions::Session as SignedIn;
 use crate::telemetry::{self, METRICS, rejected};
 use crate::wire::Wire;
-use auth::authenticate;
+use auth::{Who, authenticate};
 use control::{Client, Control};
 use hearth_proto::frame::write_frame;
 use hearth_proto::rate::MAX_VIDEO;
@@ -195,17 +196,15 @@ where
 {
     let mut scratch = Vec::new();
     let transport = [telemetry::transport(web, matches!(conn, Wire::Tcp(_)))];
-    let identity = tokio::time::timeout(
+    let who = tokio::time::timeout(
         HELLO_TIMEOUT,
         authenticate(&shared, binding, web, &mut send, &mut recv, &mut scratch),
     )
     .await
     .map_err(anyhow::Error::from)
     .and_then(|r| r);
-    let result = KeyValue::new("result", if identity.is_ok() { "ok" } else { "failed" });
+    let result = KeyValue::new("result", if who.is_ok() { "ok" } else { "failed" });
     METRICS.handshakes.add(1, &[transport[0].clone(), result]);
-    let identity = identity?;
-    METRICS.connections.add(1, &transport);
 
     let conn_id = shared.next_conn_id.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = outbox();
@@ -215,14 +214,43 @@ where
 
     let writer = tokio::spawn(write_frames(send, rx, bulk_rx));
 
+    let admitted = match who? {
+        Who::Identity(id) => {
+            let let_in = door::wait(&shared, (network, conn_id), id, &tx, &mut recv);
+            let_in.await.map(|()| Ok(id))
+        }
+        Who::Anonymous(entry) => {
+            let entered = door::enter(&shared, network, entry, &tx, &mut recv);
+            entered.await.map(Err)
+        }
+    };
+    let identity = match admitted {
+        Ok(Ok(id)) => Some(id),
+        Ok(Err(entered)) => {
+            shared.members.came(conn_id, &tx, &conn, entered);
+            None
+        }
+        Err(e) => {
+            drop((tx, bulk_tx));
+            let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
+            return Err(e);
+        }
+    };
+    METRICS.connections.add(1, &transport);
+
     // in place of any previous connection of the same identity
     let session = identity.map(|identity| {
         let twice = !shared.cluster.alone();
         let (tx, conn) = (tx.clone(), conn.clone());
-        let session = SignedIn::new(identity, conn_id, now_millis(), tx, conn, twice);
+        let standing = shared.members.welcome(&identity);
+        let now = now_millis();
+        let session = SignedIn::new(identity, conn_id, now, tx, conn, twice, standing);
         shared.sessions.open(&session);
+        // it may have changed before the session was there to be told
+        shared.members.tell(&session, 0);
         session
     });
+    let standing = session.as_ref().and_then(|s| s.standing());
     let mailbox = match &session {
         Some(session) => front::sign_in(&shared, session).await,
         None => Default::default(),
@@ -245,8 +273,13 @@ where
             name,
             wake_key: shared.waker.key(),
             wake: mailbox.bundle.and_then(|b| b.wake),
+            standing,
         })
         .await?;
+        if standing == Some(Standing::Operator) {
+            let waiting = shared.members.waiting();
+            tx.send(ServerMsg::Asking { waiting }).await?;
+        }
         if web {
             let hashes = shared.certs.web_hashes();
             if !hashes.is_empty() {
@@ -293,8 +326,9 @@ where
         front::leave(&shared, &r, conn_id);
     }
     // with its share of `tx`, which the writer waits to see gone
-    if let Some(session) = session {
-        front::sign_out(&shared, &session);
+    match session {
+        Some(session) => front::sign_out(&shared, &session),
+        None => shared.members.gone(conn_id),
     }
     METRICS.connections.add(-1, &transport);
     drop(tx);

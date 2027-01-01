@@ -384,6 +384,7 @@ pub(super) mod tests {
                 waking: Default::default(),
                 name: String::new(),
                 tcp: false,
+                standing: None,
             });
         }
 
@@ -723,6 +724,7 @@ pub(super) mod tests {
                     waking: Default::default(),
                     name: String::new(),
                     tcp: false,
+                    standing: None,
                 });
             } else {
                 let (addr, pins) = ("127.0.0.1:9".into(), vec![]);
@@ -1140,6 +1142,7 @@ pub(super) mod tests {
             waking: Default::default(),
             name: String::new(),
             tcp: false,
+            standing: None,
         });
         let token = Token {
             nonce: random(),

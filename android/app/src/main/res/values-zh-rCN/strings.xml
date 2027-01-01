@@ -30,6 +30,8 @@
     <string name="removed_how">你的主设备已将它从你的身份中移除。原有内容会留在这里，直到你卸载 Hearth。</string>
     <string name="connecting">正在连接…</string>
     <string name="offline">离线：%1$s</string>
+    <string name="not_let_in">此中继为私有，尚未允许你加入。请查看电脑上的 Hearth。</string>
+    <string name="refused">此中继不再允许你使用。请查看电脑上的 Hearth。</string>
     <string name="no_conversations">还没有对话。请在电脑上添加联系人。</string>
     <string name="wants_to_reach_you">想联系你：请在电脑上回应</string>
     <string name="compare">电脑上也会显示一个数字。只有与此相同才继续：否则就是别人在应答。</string>

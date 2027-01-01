@@ -60,6 +60,11 @@ All is well.
 It ends with 0 when all is well, 1 when something is wrong, and 2 when the relay
 does not run: enough for a scheduled check. `--json` is for other programs.
 
+## Choose who uses it
+
+Anyone with the address can, unless the relay is [private](../private/): people
+then ask to join, and you answer in the app or with a command.
+
 ## What can go wrong
 
 The relay looks at itself every 15 seconds. What passes by itself is not told.
@@ -126,7 +131,8 @@ With several relays, keep a copy of the file of `cluster.secret` instead.
 
 **After a disk is lost**, put these files in the new, empty data folder before the
 relay starts. The apps come back by themselves and give it again what it needs to
-know of them. The messages that waited and the files that it stored are lost.
+know of them. The messages that waited and the files that it stored are lost,
+and people ask to join a [private relay](../private/) again.
 
 **To move to another machine** and lose nothing, announce a maintenance, stop the
 relay, copy the whole data folder, start the relay there, then change the address in the DNS.

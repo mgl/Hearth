@@ -30,6 +30,8 @@
     <string name="removed_how">メインのデバイスがこのスマートフォンをあなたの ID から外しました。ここにあるデータは Hearth をアンインストールするまで残ります。</string>
     <string name="connecting">接続中…</string>
     <string name="offline">オフライン：%1$s</string>
+    <string name="not_let_in">このリレーは非公開で、まだ参加が承認されていません。パソコンの Hearth をご確認ください。</string>
+    <string name="refused">このリレーは利用できなくなりました。パソコンの Hearth をご確認ください。</string>
     <string name="no_conversations">まだ会話がありません。パソコンで連絡先を追加してください。</string>
     <string name="wants_to_reach_you">連絡を希望しています。パソコンで応答してください</string>
     <string name="compare">パソコンにも数字が表示されます。同じ数字の場合だけ続けてください。違う場合は、別の人が応答しています。</string>

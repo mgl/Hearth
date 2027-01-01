@@ -30,6 +30,8 @@
     <string name="removed_how">Tu dispositivo principal lo ha quitado de tu identidad. Lo que tenía sigue aquí hasta que desinstales Hearth.</string>
     <string name="connecting">Conectando…</string>
     <string name="offline">Sin conexión: %1$s</string>
+    <string name="not_let_in">Este relay es privado y aún no te ha dejado entrar. Mira Hearth en tu ordenador.</string>
+    <string name="refused">Este relay ya no te deja entrar. Mira Hearth en tu ordenador.</string>
     <string name="no_conversations">Aún no hay conversaciones. Añade un contacto en tu ordenador.</string>
     <string name="wants_to_reach_you">Quiere hablar contigo: responde en tu ordenador</string>
     <string name="compare">Tu ordenador también muestra un número. Continúa solo si es este: si no, está respondiendo otra persona.</string>

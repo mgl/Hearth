@@ -112,9 +112,7 @@ impl Connector {
                 key: Box::new(id.key().clone()),
                 sig: Box::new(id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat())),
             },
-            None => ClientMsg::Anonymous {
-                version: PROTOCOL_VERSION,
-            },
+            None => cfg.anonymous(),
         };
         super::greet(session, send, recv, &hello, &mut Vec::new()).await
     }
@@ -500,6 +498,7 @@ mod tests {
         NetConfig {
             server: at.to_string(),
             identity: None,
+            entries: None,
             pins: Pins::default(),
             proxy: Default::default(),
         }
@@ -600,6 +599,7 @@ mod tests {
         let mut cfg = NetConfig {
             server: relay.addr.to_string(),
             identity: None,
+            entries: None,
             pins: Pins::default(),
             proxy: crate::ProxySettings {
                 mode: ProxyMode::Manual,

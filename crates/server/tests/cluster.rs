@@ -322,6 +322,7 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
         name: String::new(),
         wake_key,
         wake: None,
+        standing: None,
     };
     assert_eq!(alice.welcome, welcome);
     // whichever relay stops, the bundle is there; and none comes back

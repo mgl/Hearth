@@ -26,6 +26,20 @@ where
     R: AsyncRead + Unpin,
     T: DeserializeOwned,
 {
+    read_small_frame(r, scratch, MAX_FRAME).await
+}
+
+/// [`read_frame`] from someone who may not send more than `max` bytes yet:
+/// nothing is kept, nor decoded, of a longer one.
+pub async fn read_small_frame<R, T>(
+    r: &mut R,
+    scratch: &mut Vec<u8>,
+    max: usize,
+) -> Result<Option<T>, ProtoError>
+where
+    R: AsyncRead + Unpin,
+    T: DeserializeOwned,
+{
     let mut len = [0u8; 4];
     match r.read_exact(&mut len).await {
         Ok(_) => {}
@@ -33,7 +47,7 @@ where
         Err(e) => return Err(e.into()),
     }
     let len = u32::from_be_bytes(len) as usize;
-    if len > MAX_FRAME {
+    if len > max {
         return Err(ProtoError::TooLarge(len));
     }
     scratch.clear();
@@ -100,6 +114,13 @@ mod tests {
             assert_eq!(got, Some(biggest));
             let r = write_frame(&mut a, &vec![1u8; MAX_FRAME - 2]).await;
             assert!(matches!(r, Err(ProtoError::TooLarge(n)) if n == MAX_FRAME + 1));
+
+            for (most, fits) in [(8, true), (7, false)] {
+                let (mut a, mut b) = tokio::io::duplex(64);
+                write_frame(&mut a, &[7u8; 8]).await.unwrap();
+                let got = read_small_frame::<_, [u8; 8]>(&mut b, &mut Vec::new(), most).await;
+                assert_eq!(got.is_ok(), fits, "{got:?}");
+            }
         })
         .await
     }

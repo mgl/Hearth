@@ -30,6 +30,8 @@
     <string name="removed_how">Главное устройство отвязало его от вашей личности. Всё, что на нём было, останется здесь, пока вы не удалите Hearth.</string>
     <string name="connecting">Подключение…</string>
     <string name="offline">Нет соединения: %1$s</string>
+    <string name="not_let_in">Этот ретранслятор закрытый и пока не открыл вам доступ. Посмотрите в Hearth на компьютере.</string>
+    <string name="refused">Этот ретранслятор закрыл вам доступ. Посмотрите в Hearth на компьютере.</string>
     <string name="no_conversations">Пока нет бесед. Добавьте контакт на компьютере.</string>
     <string name="wants_to_reach_you">Хочет связаться с вами: ответьте на компьютере</string>
     <string name="compare">Компьютер тоже показывает число. Продолжайте, только если оно такое же: иначе отвечает кто-то другой.</string>

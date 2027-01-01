@@ -1,11 +1,12 @@
 //! What a client asks for on its control stream.
 
-use super::CurrentRoom;
 use super::files::{Chunk, Files};
+use super::{CurrentRoom, door};
 use crate::Shared;
 use crate::cluster::front;
 use crate::conduct::{Faults, weight};
 use crate::limits::*;
+use crate::members;
 use crate::networks::Network;
 use crate::outbox::Outbox;
 use crate::rooms::Member;
@@ -143,6 +144,51 @@ impl<'a> Control<'a> {
                 };
                 self.answer(req, granted.map(tokens))
             }
+            ClientMsg::GetEntries { req, blinded } => {
+                // there are none at a relay that is not private
+                if me.standing().is_none() {
+                    return self.refuse(req, ErrorCode::BadRequest);
+                }
+                let (shared, id) = (self.shared.clone(), me.identity);
+                let grant = move || shared.members.grant(&id, &blinded);
+                let granted = tokio::task::spawn_blocking(grant).await;
+                let granted = granted.unwrap_or(Err(ErrorCode::Internal));
+                let tokens = |Grant { evaluated, proof }| ServerMsg::Tokens {
+                    req,
+                    evaluated,
+                    proof,
+                };
+                self.answer(req, granted.map(tokens))
+            }
+            ClientMsg::MyDevices { devices, ticket } => {
+                // as for a person, at a relay that is not private
+                if me.standing().is_none() {
+                    return Ok(());
+                }
+                let vouched = members::vouch(self.shared, &me.identity, &devices, ticket).await;
+                vouched.or_else(|code| self.refuse(0, code))
+            }
+            ClientMsg::GetMembers { req, after } => {
+                if me.standing() != Some(Standing::Operator) {
+                    return self.refuse(req, ErrorCode::NotOperator);
+                }
+                let (members, more) = self.shared.members.page(after.as_ref());
+                self.reply(ServerMsg::Members { req, members, more })
+            }
+            ClientMsg::Decide { req, who, what } => {
+                if me.standing() != Some(Standing::Operator) {
+                    return self.refuse(req, ErrorCode::NotOperator);
+                }
+                let decided = members::decide(self.shared, Some(&me.identity), who, what).await;
+                self.answer(req, decided.map(|()| ServerMsg::Decided { req }))
+            }
+            ClientMsg::RefuseAll { req } => {
+                if me.standing() != Some(Standing::Operator) {
+                    return self.refuse(req, ErrorCode::NotOperator);
+                }
+                let refused = members::refuse_all(self.shared).await;
+                self.answer(req, refused.map(|_| ServerMsg::Decided { req }))
+            }
             ClientMsg::PublishBundle {
                 key,
                 signed_prekey,
@@ -204,6 +250,18 @@ impl<'a> Control<'a> {
 
     async fn anonymous(&mut self, msg: ClientMsg) -> Result<()> {
         match msg {
+            // only when it was asked to: looking at a token takes a while
+            ClientMsg::Enter { .. } if !self.shared.members.asked(self.client.conn_id) => Ok(()),
+            ClientMsg::Enter { token } => match door::check(self.shared, token).await {
+                Some(as_of) => {
+                    self.shared.members.came_again(self.client.conn_id, as_of);
+                    Ok(())
+                }
+                None => {
+                    let key = self.shared.members.entry_key();
+                    self.reply(ServerMsg::Entry { key })
+                }
+            },
             ClientMsg::FetchBundle { req, identity } => {
                 let bundle = front::fetch_bundle(self.shared, identity).await;
                 self.reply(ServerMsg::Bundle { req, bundle })
@@ -421,7 +479,15 @@ fn timed(msg: &ClientMsg) -> Option<&'static str> {
         | ClientMsg::BlobGet { .. }
         | ClientMsg::LeaveRoom
         | ClientMsg::DownlinkBudget { .. }
-        | ClientMsg::WatchVideos(_) => return None,
+        | ClientMsg::WatchVideos(_)
+        | ClientMsg::Enter { .. }
+        | ClientMsg::GetEntries { .. }
+        | ClientMsg::AskToJoin { .. }
+        | ClientMsg::Vouched { .. }
+        | ClientMsg::MyDevices { .. }
+        | ClientMsg::GetMembers { .. }
+        | ClientMsg::Decide { .. }
+        | ClientMsg::RefuseAll { .. } => return None,
     })
 }
 

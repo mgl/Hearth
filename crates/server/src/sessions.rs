@@ -6,7 +6,7 @@ use crate::outbox::Outbox;
 use crate::store::{MAX_QUEUE_MSGS, Queued};
 use crate::wire::Wire;
 use bytes::Bytes;
-use hearth_proto::{Health, IdentityKey, ServerMsg};
+use hearth_proto::{Health, IdentityKey, ServerMsg, Standing};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -76,6 +76,8 @@ pub struct Session {
     conn: Wire,
     /// Whether two owners send each message.
     twice: bool,
+    /// At a private relay, as the client is told when it is welcomed.
+    standing: Option<Standing>,
     inbox: Mutex<Inbox>,
 }
 
@@ -87,6 +89,7 @@ impl Session {
         tx: Outbox,
         conn: Wire,
         twice: bool,
+        standing: Option<Standing>,
     ) -> Arc<Self> {
         let inbox = Inbox {
             held: Some(Vec::new()),
@@ -99,6 +102,7 @@ impl Session {
             tx,
             conn,
             twice,
+            standing,
             inbox: Mutex::new(inbox),
         })
     }
@@ -210,6 +214,20 @@ impl Session {
             tokio::time::sleep(Duration::from_millis(200)).await;
             conn.close(2, b"replaced");
         });
+    }
+
+    pub fn standing(&self) -> Option<Standing> {
+        self.standing
+    }
+
+    /// The client stands so at a private relay, where so many ask to join. It
+    /// must come back to hear that this changed.
+    pub fn stands(&self, standing: Option<Standing>, outside: bool, waiting: u32) {
+        if outside || standing != self.standing {
+            self.conn.close(4, b"standing");
+        } else if standing == Some(Standing::Operator) && self.inbox.lock().greeted {
+            let _ = self.tx.try_send(ServerMsg::Asking { waiting });
+        }
     }
 
     pub fn one_time_low(&self, remaining: u32) {
@@ -343,19 +361,23 @@ pub(crate) mod tests {
         let (end, _) = tokio::io::duplex(64);
         let (conn, ..) = hearth_proto::tcp::start(end, 64, Duration::from_secs(60));
         let who = hearth_crypto::prims::random();
-        (Session::new(who, 1, 1, tx, Wire::Tcp(conn), twice), rx)
+        (
+            Session::new(who, 1, 1, tx, Wire::Tcp(conn), twice, None),
+            rx,
+        )
     }
 
     impl Session {
         /// The same for `identity`.
         pub fn of(&self, identity: IdentityKey) -> Arc<Self> {
             let (tx, conn) = (self.tx.clone(), self.conn.clone());
-            Self::new(identity, 1, 1, tx, conn, self.twice)
+            Self::new(identity, 1, 1, tx, conn, self.twice, None)
         }
 
         /// Another connection of the same identity, from before.
         pub fn earlier(&self, conn_id: u64, tx: Outbox) -> Arc<Self> {
-            Self::new(self.identity, conn_id, 0, tx, self.conn.clone(), self.twice)
+            let conn = self.conn.clone();
+            Self::new(self.identity, conn_id, 0, tx, conn, self.twice, None)
         }
     }
 
@@ -492,7 +514,7 @@ pub(crate) mod tests {
         all.open(&old);
         let who = old.identity;
         let (tx, mut rx) = outbox::sized(10, OUTBOX_BYTES);
-        let new = Session::new(who, 2, 0, tx, old.conn.clone(), false);
+        let new = Session::new(who, 2, 0, tx, old.conn.clone(), false, None);
         all.open(&new);
         assert_eq!(old_rx.try_recv(), Ok(ServerMsg::Replaced));
         assert_eq!(all.deliver(&who, 1, message(1)), None);

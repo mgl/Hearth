@@ -137,6 +137,6 @@ the data folder: the certificate, the queued messages and the files stay.
 - Only open port 7443. Its [commands](../operate/) only work on the
   machine itself, for who can read the data folder. Metrics leave over OTLP to
   the collector you configure.
-- Limit who can reach it with your firewall if the relay is for a known
-  group: anyone with the address can otherwise connect and use its storage
-  within the limits above.
+- Anyone with the address can use the relay and its storage, within the limits
+  above. If it is for people you know, [make it private](../private/): the others
+  have to ask, and you choose.

@@ -7,9 +7,9 @@ use crate::talk::{Asked, Place, Ref, Told};
 use crate::webhooks::{self, Post};
 use anyhow::{Context, Result, bail, ensure};
 use hearth_client::{
-    AlertSettings, ClientConfig, ClientHandle, Command, ConnState, ConvId, Event, IdentityKey,
-    Invite, MessageStatus, MessageView, MsgId, Preferences, Privacy, Snapshot, make_picture,
-    start_in_runtime,
+    AlertSettings, ClientConfig, ClientHandle, Command, ConnState, ConvId, DoorView, Event,
+    IdentityKey, Invite, MessageStatus, MessageView, MsgId, Outside, Preferences, Privacy,
+    Snapshot, make_picture, start_in_runtime,
 };
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -76,6 +76,7 @@ impl LeftOut {
 }
 
 pub struct Bot {
+    name: String,
     known: Known,
     client: ClientHandle,
     /// Asked of the client, in order.
@@ -125,6 +126,7 @@ impl Bot {
             None => None,
         };
         let mut bot = Self {
+            name: config.name.clone(),
             known: Known::new(client.me, config, &snapshot),
             client,
             doing: VecDeque::new(),
@@ -341,6 +343,7 @@ impl Bot {
             Event::Connection(ConnState::Offline { reason, .. }) => {
                 tracing::warn!("not connected: {reason}");
             }
+            Event::Door(d) => self.at_door(d),
             Event::Error(why) => {
                 let why = why.to_string();
                 match self.doing.front_mut() {
@@ -352,6 +355,25 @@ impl Bot {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A private relay: ask to join, and have whoever runs it answer.
+    fn at_door(&mut self, d: DoorView) {
+        match d.outside {
+            Some(Outside::Unknown) => self.client.send(Command::AskToJoin {
+                name: self.name.clone(),
+                note: "bot".into(),
+            }),
+            Some(Outside::Waiting) => tracing::warn!(
+                "the relay is private: whoever runs it has to accept this bot, in the app or with \
+                 `hearth-server requests`"
+            ),
+            Some(Outside::Refused) => tracing::error!("the relay refused this bot"),
+            Some(Outside::Crowded) => {
+                tracing::warn!("the relay is private, and takes no more requests for now")
+            }
+            None => {}
         }
     }
 

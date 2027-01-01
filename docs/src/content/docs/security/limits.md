@@ -23,7 +23,8 @@ known; to report anything else, see
   key. Blobs expire after the relay's retention period (30 days by default).
   A relay that keeps them in a bucket shows its provider the same sizes and
   times, but not who sends or fetches.
-- The relay is not told which devices belong together, but it can guess when
+- The relay is not told which devices belong together, unless it is
+  [private](../metadata/#private-relays), but it can guess when
   they get the same messages at the same time. It could also give someone who
   has just added you an old list of your devices, until your first message to
   them.

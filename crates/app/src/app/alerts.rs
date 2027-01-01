@@ -9,7 +9,6 @@ pub(crate) enum About {
     Conv(ConvId, Option<String>),
     Call(CallId),
     /// The app itself.
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     App,
 }
 

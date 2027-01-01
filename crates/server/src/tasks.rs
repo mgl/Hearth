@@ -171,6 +171,7 @@ pub async fn maintain(shared: Arc<Shared>) {
         }
         cluster::owner::tell_refused(&shared);
         shared.networks.forget(hearth_proto::now_millis());
+        crate::members::forget(&shared).await;
         shared.blobs.expire(hearth_proto::now_millis()).await;
         shared.store.repair().await;
         let expire = move |s: &mut Share| s.expire(first, hearth_proto::now_millis());

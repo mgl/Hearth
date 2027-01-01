@@ -78,6 +78,7 @@ export default defineConfig({
 						'relay/deploy',
 						'relay/configuration',
 						'relay/operate',
+						'relay/private',
 						'relay/cluster',
 						'relay/bucket',
 						'relay/scale',

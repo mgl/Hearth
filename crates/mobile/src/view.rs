@@ -101,7 +101,13 @@ pub enum Account {
 pub enum Connection {
     Connecting,
     Connected,
-    Offline { reason: String },
+    Offline {
+        reason: String,
+    },
+    /// The relay is private, and did not let this phone in yet.
+    NotLetIn,
+    /// Whoever runs it took this phone's owner off it.
+    Refused,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

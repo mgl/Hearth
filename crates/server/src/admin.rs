@@ -8,10 +8,10 @@
 use crate::config::Config;
 use crate::health::{self, Status};
 use crate::store::{replace, write_private};
-use crate::{Shared, alerts};
+use crate::{Shared, alerts, members};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::prims::random;
-use hearth_proto::{Maintenance, hex};
+use hearth_proto::{Decision, Maintenance, MemberInfo, hex, short_code};
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -46,6 +46,15 @@ pub enum Ask {
     Maintenance(Option<Maintenance>),
     /// Send an alert, to see that it comes.
     TryAlert,
+    /// Who may use the relay, who asks to, and who was refused.
+    Members,
+    /// About the one of these whose code is `who`.
+    Decide {
+        who: String,
+        what: Decision,
+    },
+    /// Refuse all those who wait.
+    RefuseAll,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,6 +63,15 @@ pub enum Told {
     /// Why not.
     Refused(String),
     Status(Box<Status>),
+    Members {
+        /// Whether that counts.
+        private: bool,
+        all: Vec<MemberInfo>,
+    },
+    /// So many.
+    AllRefused(usize),
+    /// What the one concerned is called.
+    Decided(String),
 }
 
 async fn answer(shared: &Arc<Shared>, ask: Ask) -> Result<Told> {
@@ -72,7 +90,34 @@ async fn answer(shared: &Arc<Shared>, ask: Ask) -> Result<Told> {
             alerts::send(&alerts, &text).await?;
             Told::Done
         }
+        Ask::Members => Told::Members {
+            private: shared.members.private(),
+            all: shared.members.everyone(),
+        },
+        Ask::RefuseAll => {
+            let refused = members::refuse_all(shared).await;
+            Told::AllRefused(refused.map_err(|e| anyhow::anyhow!("not done: {e:?}"))?)
+        }
+        Ask::Decide { who, what } => {
+            let all = shared.members.everyone();
+            let m = find(&all, &who)?;
+            let decided = members::decide(shared, None, m.id, what).await;
+            decided.map_err(|e| anyhow::anyhow!("not done: {e:?}"))?;
+            Told::Decided(m.name.clone())
+        }
     })
+}
+
+/// The one of `all` whose code is `code`, as people type it.
+fn find<'a>(all: &'a [MemberInfo], code: &str) -> Result<&'a MemberInfo> {
+    let plain = |s: &str| s.replace('-', "").to_uppercase();
+    let code = plain(code.trim());
+    let mut found = all.iter().filter(|m| plain(&short_code(&m.id)) == code);
+    match (found.next(), found.next()) {
+        (Some(m), None) => Ok(m),
+        (None, _) => bail!("nobody has this code: `hearth-server members` shows them"),
+        _ => bail!("two people have this code: answer in the app"),
+    }
 }
 
 /// Where the commands come, for the relay whose data is in `dir`.
@@ -186,4 +231,34 @@ pub fn back_up(config: &Config, to: &Path) -> Result<usize> {
         write_private(&to, &data).with_context(of)?;
     }
     Ok(files.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_proto::Standing;
+
+    #[test]
+    fn a_code_names_one_person_however_it_is_typed() {
+        let of = |id: [u8; 32]| MemberInfo {
+            id,
+            name: String::new(),
+            note: String::new(),
+            since: 0,
+            standing: Standing::Waiting,
+            devices: 0,
+        };
+        let mut twin = [0xAB; 32];
+        twin[31] = 0;
+        let all = [of([0xAB; 32]), of([1; 32])];
+        for typed in ["ABAB-ABAB", "abababab", " abab-abab\n"] {
+            assert_eq!(find(&all, typed).unwrap().id, [0xAB; 32]);
+        }
+        for wrong in ["", "ABAB", "ABAB-ABAC"] {
+            let why = find(&all, wrong).unwrap_err().to_string();
+            assert!(why.starts_with("nobody"), "{wrong}: {why}");
+        }
+        let all = [of([0xAB; 32]), of(twin)];
+        assert!(find(&all, "ABAB-ABAB").is_err());
+    }
 }

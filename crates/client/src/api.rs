@@ -14,7 +14,9 @@ use crate::group::Person;
 use crate::parts::{Act, ActOn, Answer, Parts};
 use crate::rights::{Access, Role, RoleId};
 use hearth_crypto::sender_key::GroupId;
-use hearth_proto::{Health, IdentityKey, WakeAddress, WakeKey};
+use hearth_proto::{
+    Decision, Health, IdentityKey, MemberInfo, Outside, Standing, WakeAddress, WakeKey,
+};
 use hearth_video::Source;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -233,6 +235,22 @@ pub enum Command {
     /// Call the relay so, for this device only; an empty name goes back to
     /// the one it announces. Answered by [`Event::RelayNames`].
     RenameRelay(String),
+    /// Ask whoever runs a private relay to let us in ([`DoorView::outside`]),
+    /// once: they see this name and note, and nothing else of us.
+    AskToJoin {
+        name: String,
+        note: String,
+    },
+    /// The people of the private relay that we run, answered by
+    /// [`Event::Members`].
+    ListMembers,
+    /// Let someone in there, or not, or no more. Answered by the new list.
+    Decide {
+        who: IdentityKey,
+        what: Decision,
+    },
+    /// Refuse all those who ask to join, answered the same way.
+    RefuseAll,
     /// Add the contact an invite names and, for a profile without a relay,
     /// use theirs. With another relay than theirs, the contact is added and
     /// an [`Event::Error`] says that they cannot be reached from it.
@@ -1763,6 +1781,18 @@ pub enum LinkStep {
     Copying,
 }
 
+/// Where we stand at a private relay. Nothing in it: the relay is open to all,
+/// or did not answer yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoorView {
+    /// It does not let us in: nothing is sent nor received until it does.
+    pub outside: Option<Outside>,
+    /// It does, and we may run it.
+    pub standing: Option<Standing>,
+    /// How many people wait for our answer, if we run it.
+    pub waiting: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub me: IdentityKey,
@@ -1788,6 +1818,7 @@ pub struct Snapshot {
     /// `None` until one is set.
     pub relay: Option<Relay>,
     pub relay_names: RelayNames,
+    pub door: DoorView,
     pub voice: VoiceSettings,
     pub loudness: Loudness,
     pub push_to_talk: PushToTalk,
@@ -1846,6 +1877,10 @@ pub enum Event {
     Relay(Relay),
     /// After a change, of the relay or of a name.
     RelayNames(RelayNames),
+    /// After a change.
+    Door(DoorView),
+    /// Those who are in, who ask to be, and who were refused.
+    Members(Vec<MemberInfo>),
     Profile {
         display_name: String,
         picture: Option<Arc<Vec<u8>>>,

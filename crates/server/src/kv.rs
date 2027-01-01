@@ -32,11 +32,13 @@ pub enum Table {
     Records,
     /// When each record was last used.
     Used,
+    /// Those who may use a private relay, and those who ask to.
+    Members,
 }
 
 /// Each with its name on disk, and the bytes that gather in memory before
 /// they are sorted into a file.
-const TABLES: [(Table, &str, u64); 8] = [
+const TABLES: [(Table, &str, u64); 9] = [
     (Table::Waiting, "waiting", 8 << 20),
     (Table::Payloads, "payloads", 32 << 20),
     (Table::Bundles, "bundles", 8 << 20),
@@ -45,6 +47,7 @@ const TABLES: [(Table, &str, u64); 8] = [
     (Table::Seen, "seen", 2 << 20),
     (Table::Records, "records", 8 << 20),
     (Table::Used, "used", 2 << 20),
+    (Table::Members, "members", 2 << 20),
 ];
 /// What was read lately, kept in memory.
 const CACHE: u64 = 64 << 20;

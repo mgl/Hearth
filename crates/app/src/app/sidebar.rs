@@ -921,6 +921,9 @@ impl HearthApp {
     pub(super) fn status(&self, p: Pal) -> (Hsla, String) {
         match &self.conn {
             _ if self.removed => (p.danger, t!("Offline · removed").into()),
+            ConnState::Connecting { .. } if let Some(door) = self.outside_status() => {
+                (p.warning, door.into())
+            }
             ConnState::Connected { rtt_ms, tcp: false } => {
                 (p.success, t!("Online · %{ms} ms", ms = rtt_ms).into())
             }
@@ -1010,13 +1013,21 @@ impl HearthApp {
                 ))
             })
             .child(
-                Button::new("settings")
-                    .icon(I::Settings)
-                    .quiet(p)
-                    .tooltip_with_action(t!("Settings"), &OpenSettings, Some("HearthApp"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_settings(window, cx)
-                    })),
+                div()
+                    .relative()
+                    .child(
+                        Button::new("settings")
+                            .icon(I::Settings)
+                            .quiet(p)
+                            .tooltip_with_action(t!("Settings"), &OpenSettings, Some("HearthApp"))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_settings(window, cx)
+                            })),
+                    )
+                    // people wait for our answer
+                    .when(self.door.waiting > 0, |d| {
+                        d.child(div().absolute().top_0().right_0().child(dot(p.primary, 8.)))
+                    }),
             )
     }
 }

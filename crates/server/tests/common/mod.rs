@@ -137,12 +137,31 @@ impl Peer {
 
     /// Signs in with `id`.
     pub async fn with(addr: SocketAddr, id: hearth_crypto::identity::Identity) -> Self {
+        Self::greet(addr, id, true).await.welcomed()
+    }
+
+    /// The same at a relay that may not let it in: `welcome` says.
+    pub async fn knock(addr: SocketAddr, id: hearth_crypto::identity::Identity) -> Self {
         Self::greet(addr, id, true).await
+    }
+
+    /// An anonymous connection that the relay may not let in.
+    pub async fn knock_anonymously(addr: SocketAddr) -> Self {
+        Self::greet(addr, hearth_crypto::identity::Identity::generate(), false).await
     }
 
     /// An anonymous connection; its `id` is one the relay never learns.
     pub async fn anonymous(addr: SocketAddr) -> Self {
-        Self::greet(addr, hearth_crypto::identity::Identity::generate(), false).await
+        Self::knock_anonymously(addr).await.welcomed()
+    }
+
+    fn welcomed(self) -> Self {
+        let w = &self.welcome;
+        assert!(
+            matches!(w, hearth_proto::ServerMsg::Welcome { .. }),
+            "{w:?}"
+        );
+        self
     }
 
     async fn greet(addr: SocketAddr, id: hearth_crypto::identity::Identity, sign_in: bool) -> Self {
@@ -166,6 +185,7 @@ impl Peer {
         } else {
             ClientMsg::Anonymous {
                 version: PROTOCOL_VERSION,
+                entry: None,
             }
         };
         let mut p = Self {
@@ -178,11 +198,6 @@ impl Peer {
         };
         p.send(&hello).await;
         p.welcome = p.next().await;
-        assert!(
-            matches!(p.welcome, ServerMsg::Welcome { .. }),
-            "{:?}",
-            p.welcome
-        );
         p
     }
 

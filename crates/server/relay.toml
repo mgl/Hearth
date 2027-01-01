@@ -15,6 +15,11 @@
 # for themselves.
 name = ""
 
+# Only people who were let in may use the relay. Others can ask to join, from
+# their app: `hearth-server requests` shows them, and an operator can answer in
+# the app too. Those who already use the relay when it becomes private stay.
+private = false
+
 # Address and port, over UDP (QUIC) and TCP (networks that block UDP).
 listen = "0.0.0.0:7443"
 
@@ -37,6 +42,11 @@ new_per_ip = 100
 # tell which program is at the other end: nothing can. Bots and other programs
 # that follow the protocol see no difference.
 check_clients = true
+# People who may wait for an answer at a private relay. Beyond it, or with 0,
+# nobody else can ask until some are answered.
+requests = 500
+# Requests to join per day from one of these addresses.
+requests_per_ip = 10
 
 [messages]
 # Disk space for the messages that wait for people who are away. Beyond it,

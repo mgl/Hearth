@@ -76,9 +76,12 @@ impl HearthApp {
             } => {
                 self.display_name = display_name;
                 self.faces.set_me(picture);
+                self.name_known_at_door(window, cx);
             }
             Event::Relay(r) => self.relay = Some(r),
             Event::RelayNames(n) => self.relay_names = n,
+            Event::Door(d) => self.door_changed(d, window, cx),
+            Event::Members(all) => self.members = all,
             Event::Passphrase(on) => {
                 self.passphrase = on;
                 cx.emit(Asked::LockChanged);
@@ -373,6 +376,7 @@ impl HearthApp {
         crate::i18n::saved(settings.language.clone());
         self.use_settings(settings, window, cx);
         self.start.ready = true;
+        self.door_changed(s.door, window, cx);
         self.ask_name(window, cx);
         #[cfg(target_arch = "wasm32")]
         if self.is_set_up() {

@@ -70,6 +70,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
             name: String::new(),
             wake_key: key,
             wake: None,
+            standing: None,
         }
     );
 

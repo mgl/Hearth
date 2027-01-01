@@ -40,6 +40,13 @@ fn wake_address() -> WakeAddress {
     }
 }
 
+fn token() -> Token {
+    Token {
+        nonce: [0xB2; 32],
+        mac: [0xB3; 32],
+    }
+}
+
 fn bundle() -> PrekeyBundle {
     PrekeyBundle {
         key: public(1),
@@ -192,6 +199,7 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             "client.anonymous",
             ClientMsg::Anonymous {
                 version: PROTOCOL_VERSION,
+                entry: Some(token()),
             },
         ),
         (
@@ -237,6 +245,45 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                 payload: b"online".to_vec(),
             },
         ),
+        ("client.enter", ClientMsg::Enter { token: token() }),
+        (
+            "client.get_entries",
+            ClientMsg::GetEntries {
+                req: 27,
+                blinded: vec![[0xB4; 32]],
+            },
+        ),
+        (
+            "client.ask_to_join",
+            ClientMsg::AskToJoin {
+                name: "Zoé".into(),
+                note: "from the chess club".into(),
+            },
+        ),
+        ("client.vouched", ClientMsg::Vouched { ticket: key(0xD5) }),
+        (
+            "client.my_devices",
+            ClientMsg::MyDevices {
+                devices: vec![key(0xD6)],
+                ticket: Some(key(0xD7)),
+            },
+        ),
+        (
+            "client.get_members",
+            ClientMsg::GetMembers {
+                req: 28,
+                after: Some(key(0xD8)),
+            },
+        ),
+        (
+            "client.decide",
+            ClientMsg::Decide {
+                req: 29,
+                who: key(0xD9),
+                what: Decision::Operator,
+            },
+        ),
+        ("client.refuse_all", ClientMsg::RefuseAll { req: 30 }),
     ]
 }
 
@@ -254,6 +301,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 name: "Chez Zoé".into(),
                 wake_key: Some(WakeKey([4; 65])),
                 wake: Some(Box::new(wake_address())),
+                standing: Some(Standing::Operator),
             },
         ),
         (
@@ -417,6 +465,31 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 }),
             }),
         ),
+        (
+            "server.outside",
+            ServerMsg::Outside {
+                name: "Chez Zoé".into(),
+                state: Outside::Waiting,
+            },
+        ),
+        ("server.entry", ServerMsg::Entry { key: key(0xDA) }),
+        (
+            "server.members",
+            ServerMsg::Members {
+                req: 28,
+                members: vec![MemberInfo {
+                    id: key(0xDB),
+                    name: "Zoé".into(),
+                    note: "from the chess club".into(),
+                    since: 1_700_000_000_000,
+                    standing: Standing::Waiting,
+                    devices: 2,
+                }],
+                more: true,
+            },
+        ),
+        ("server.decided", ServerMsg::Decided { req: 29 }),
+        ("server.asking", ServerMsg::Asking { waiting: 3 }),
     ]
 }
 
@@ -475,9 +548,9 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 22);
+    assert_eq!(c.len(), 30);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
-    assert_eq!(s.len(), 22);
+    assert_eq!(s.len(), 27);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
 }
 

@@ -3,7 +3,7 @@
 use crate::Command;
 use anyhow::{Result, bail};
 use bytesize::ByteSize;
-use hearth_proto::{MAX_NOTE, Maintenance, now_millis};
+use hearth_proto::{Decision, MAX_NOTE, Maintenance, MemberInfo, Standing, now_millis, short_code};
 use hearth_server::admin::{self, Ask, Told};
 use hearth_server::config::Config;
 use hearth_server::health::{Share, Status};
@@ -45,8 +45,97 @@ pub async fn run(command: Command, config: &Config) -> Result<ExitCode> {
             admin::ask(config, Ask::TryAlert).await?;
             println!("Sent.");
         }
+        Command::Requests => print!("{}", requests(&members(config).await?, now_millis())),
+        Command::Members => print!("{}", people(&members(config).await?)),
+        Command::Accept { code, operator } => {
+            let what = match operator {
+                true => Decision::Operator,
+                false => Decision::Accept,
+            };
+            let who = decide(config, code, what).await?;
+            match operator {
+                true => println!("{who} is in, and may answer requests in the app."),
+                false => println!("{who} is in."),
+            }
+        }
+        Command::Refuse { code: None, .. } => {
+            let Told::AllRefused(count) = admin::ask(config, Ask::RefuseAll).await? else {
+                bail!("the relay is of another version");
+            };
+            println!("Requests refused: {count}.");
+        }
+        Command::Refuse {
+            code: Some(code), ..
+        } => {
+            let who = decide(config, code, Decision::Refuse).await?;
+            println!("{who} is not let in.");
+        }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+async fn members(config: &Config) -> Result<Vec<MemberInfo>> {
+    let Told::Members { private, all } = admin::ask(config, Ask::Members).await? else {
+        bail!("the relay is of another version");
+    };
+    if !private {
+        eprintln!("This relay is open to all: set `private = true` to choose who uses it.");
+    }
+    Ok(all)
+}
+
+async fn decide(config: &Config, who: String, what: Decision) -> Result<String> {
+    let code = who.to_uppercase();
+    match admin::ask(config, Ask::Decide { who, what }).await? {
+        Told::Decided(name) if name.is_empty() => Ok(code),
+        Told::Decided(name) => Ok(name),
+        _ => bail!("the relay is of another version"),
+    }
+}
+
+/// Those who wait, the first who asked first.
+fn requests(all: &[MemberInfo], now: u64) -> String {
+    let waits = |m: &&MemberInfo| m.standing == Standing::Waiting;
+    let mut waiting: Vec<_> = all.iter().filter(waits).collect();
+    waiting.sort_by_key(|m| m.since);
+    if waiting.is_empty() {
+        return "Nobody asks to join.\n".into();
+    }
+    let mut out = String::new();
+    for m in waiting {
+        let ago = span(Duration::from_millis(now.saturating_sub(m.since)));
+        let _ = writeln!(out, "{}  {}, {ago} ago", short_code(&m.id), m.name);
+        if !m.note.is_empty() {
+            let _ = writeln!(out, "           {}", m.note);
+        }
+    }
+    out.push_str("\nAnswer with `hearth-server accept CODE` or `hearth-server refuse CODE`.\n");
+    out
+}
+
+/// Those who are in, then those who were refused.
+fn people(all: &[MemberInfo]) -> String {
+    let mut all: Vec<_> = all.iter().collect();
+    all.retain(|m| m.standing != Standing::Waiting);
+    if all.is_empty() {
+        return "Nobody yet.\n".into();
+    }
+    all.sort_by_key(|m| (!m.standing.is_in(), m.name.to_lowercase()));
+    let mut out = String::new();
+    for m in all {
+        let name = match m.name.as_str() {
+            "" => "(there before the relay was private)",
+            name => name,
+        };
+        let _ = write!(out, "{}  {name}", short_code(&m.id));
+        match m.standing {
+            Standing::Operator => out.push_str(", operator"),
+            Standing::Refused => out.push_str(", refused"),
+            _ => {}
+        }
+        out.push('\n');
+    }
+    out
 }
 
 async fn status(config: &Config, json: bool) -> Result<ExitCode> {
@@ -185,6 +274,40 @@ mod tests {
         let note = |n| plan(0, minutes(0), minutes(1), "é".repeat(n));
         assert!(note(MAX_NOTE).is_ok() && note(MAX_NOTE + 1).is_err());
         assert!(plan(0, minutes(0), minutes(1), "a\nb".into()).is_err());
+    }
+
+    #[test]
+    fn people_are_shown_with_their_codes() {
+        let of = |id: u8, name: &str, note: &str, standing| MemberInfo {
+            id: [id; 32],
+            name: name.into(),
+            note: note.into(),
+            since: u64::from(10 - id) * MINUTE,
+            standing,
+            devices: 0,
+        };
+        let all = [
+            of(1, "Zoé", "from school", Standing::Waiting),
+            of(2, "Bob", "", Standing::Waiting),
+            of(3, "Eve", "", Standing::Refused),
+            of(4, "", "", Standing::Member),
+            of(5, "Ada", "", Standing::Operator),
+        ];
+        assert_eq!(
+            requests(&all, 11 * MINUTE),
+            "0202-0202  Bob, 3 minutes ago\n\
+             0101-0101  Zoé, 2 minutes ago\n\
+             \x20          from school\n\n\
+             Answer with `hearth-server accept CODE` or `hearth-server refuse CODE`.\n"
+        );
+        assert_eq!(
+            people(&all),
+            "0404-0404  (there before the relay was private)\n\
+             0505-0505  Ada, operator\n\
+             0303-0303  Eve, refused\n"
+        );
+        assert_eq!(requests(&all[2..], 0), "Nobody asks to join.\n");
+        assert_eq!(people(&all[..2]), "Nobody yet.\n");
     }
 
     #[test]

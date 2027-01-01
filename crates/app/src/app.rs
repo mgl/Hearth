@@ -41,6 +41,7 @@ mod conversation;
 #[cfg(not(target_arch = "wasm32"))]
 mod detached;
 mod dialogs;
+mod door;
 mod events;
 mod faces;
 mod files;
@@ -87,7 +88,7 @@ pub(crate) use alerts::ToRead;
 pub(crate) use alerts::{About, Notices, whose};
 use calls::{SPEAKING, volume_slider};
 use conversation::COLUMN_W;
-use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
+use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help, typed};
 use faces::Faces;
 use files::{FileSlot, Lookup, Offers};
 use gpui_component::scroll::ScrollableElement;
@@ -315,6 +316,11 @@ pub struct HearthApp {
     /// What can be shown, once known, in the dialog that asks.
     screens: Option<Vec<ScreenView>>,
     conn: ConnState,
+    /// Where we stand at a private relay, what we write to be let in, and who
+    /// uses it if we run it.
+    door: DoorView,
+    asking: Option<door::Asking>,
+    members: Vec<MemberInfo>,
     /// Why the last attempt to connect failed, until one works.
     trouble: Option<SharedString>,
     contacts: BTreeMap<IdentityKey, ContactView>,
@@ -569,6 +575,9 @@ impl HearthApp {
             waking: Default::default(),
             screens: None,
             conn: ConnState::Connecting { attempt: 0 },
+            door: DoorView::default(),
+            asking: None,
+            members: Vec::new(),
             trouble: None,
             contacts: BTreeMap::new(),
             blocked: BTreeMap::new(),

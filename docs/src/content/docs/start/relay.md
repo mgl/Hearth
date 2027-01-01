@@ -106,6 +106,7 @@ address. Two things can stand in the way:
 
 ## Next
 
+- [Private relay](../../relay/private/): only the people you let in can use it.
 - [Deploy a relay](../../relay/deploy/): networks that block UDP, monitoring,
   Kubernetes.
 - [Configuration](../../relay/configuration/): size of the files, how long

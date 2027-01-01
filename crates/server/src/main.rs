@@ -72,6 +72,26 @@ enum Command {
     Backup { folder: PathBuf },
     /// Send an alert to `alerts.url`, to see that it comes.
     TryAlert,
+    /// Show who asks to join a private relay, each with a code.
+    Requests,
+    /// Show the members of a private relay.
+    Members,
+    /// Let in the one who has this code.
+    Accept {
+        code: String,
+        /// They may answer requests too, in their app.
+        #[arg(long)]
+        operator: bool,
+    },
+    /// Do not let in the one who has this code, or no more.
+    #[command(visible_alias = "remove")]
+    Refuse {
+        #[arg(required_unless_present = "all")]
+        code: Option<String>,
+        /// All those who ask to join: after a flood of false requests.
+        #[arg(long, conflicts_with = "code")]
+        all: bool,
+    },
 }
 
 fn key_value(s: &str) -> Result<(String, String), String> {

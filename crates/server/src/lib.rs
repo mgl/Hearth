@@ -21,6 +21,7 @@ pub mod health;
 mod ids;
 mod kv;
 mod limits;
+mod members;
 mod networks;
 mod outbox;
 mod rooms;
@@ -74,6 +75,8 @@ pub(crate) struct Shared {
     pub waker: wake::Waker,
     pub health: health::Watch,
     pub tokens: tokens::Tokens,
+    /// Who may use the relay, if it is private.
+    pub members: members::Members,
     /// Cancelled when the relay shuts down: connections close.
     pub closing: tokio_util::sync::CancellationToken,
     /// Every connection's task, waited for at shutdown.
@@ -132,6 +135,21 @@ impl ServerHandle {
         self.shared.store.record_count() as usize
     }
 
+    /// Who may use the relay if it is private, who asks to and who was
+    /// refused.
+    pub fn members(&self) -> Vec<hearth_proto::MemberInfo> {
+        self.shared.members.everyone()
+    }
+
+    /// Let `who` in or not, as whoever runs the relay.
+    pub async fn decide(
+        &self,
+        who: hearth_proto::IdentityKey,
+        what: hearth_proto::Decision,
+    ) -> Result<(), hearth_proto::ErrorCode> {
+        members::decide(&self.shared, None, who, what).await
+    }
+
     /// SHA-256 hashes of the browser certificates to pin (current, next).
     /// Empty when a CA certificate is configured.
     pub fn web_hashes(&self) -> Vec<[u8; 32]> {
@@ -153,6 +171,16 @@ impl ServerHandle {
         *self.shared.blobs.limits.write() = new.files.clone();
         self.shared.store.set_limits(&new.messages);
         *self.shared.rooms.limits.write() = new.calls.clone();
+        self.shared.members.set_most(new.connections.requests);
+        if config.private != new.private {
+            let (shared, on) = (self.shared.clone(), new.private);
+            tokio::spawn(async move {
+                match members::set_private(&shared, on).await {
+                    Ok(()) => tracing::info!(private = on, "who may use the relay has changed"),
+                    Err(e) => tracing::error!("`private` not applied: {e:?}"),
+                }
+            });
+        }
         *config = new.clone();
         Ok(true)
     }
@@ -260,6 +288,9 @@ async fn run(config: Config) -> Result<ServerHandle> {
     };
     blobs.bucket = bucket;
     let waker = wake::Waker::new(&config.wake, &certs.wake_key())?;
+    let now = hearth_proto::now_millis();
+    let known = store.members();
+    let known = known.map_err(|e| anyhow::anyhow!("read the members: {e:?}"))?;
     let shared = Arc::new(Shared {
         store,
         sessions: Default::default(),
@@ -275,11 +306,16 @@ async fn run(config: Config) -> Result<ServerHandle> {
         blobs,
         waker,
         health: health::Watch::new(config.data.as_deref()),
-        tokens: tokens::Tokens::new(hearth_proto::now_millis(), secret),
+        tokens: tokens::Tokens::new(now, secret.clone()),
+        members: members::Members::new(known, now, secret),
         closing: Default::default(),
         conns: Default::default(),
         started: std::time::Instant::now(),
     });
+    // before the first client
+    shared.members.set_most(config.connections.requests);
+    let private = members::set_private(&shared, config.private).await;
+    private.map_err(|e| anyhow::anyhow!("keep who may use the relay: {e:?}"))?;
     telemetry::register_gauges(&shared);
 
     let mut tasks = vec![

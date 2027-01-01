@@ -54,9 +54,7 @@ impl Connector {
                     binding,
                 }
             }
-            None => ClientMsg::Anonymous {
-                version: PROTOCOL_VERSION,
-            },
+            None => cfg.anonymous(),
         };
         super::greet(session, send, recv, &hello, &mut buf).await
     }

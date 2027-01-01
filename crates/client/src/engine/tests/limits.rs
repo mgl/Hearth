@@ -407,6 +407,7 @@ async fn a_relay_has_the_name_it_says_unless_the_user_gave_it_another() {
             keep_files: 2_592_000,
             waking: Default::default(),
             tcp,
+            standing: None,
             name: says.into(),
         });
         names(b.told())

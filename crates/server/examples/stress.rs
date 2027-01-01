@@ -320,7 +320,10 @@ impl Endpoints {
         let conn = e.connect(relay, "localhost")?.await?;
         let version = PROTOCOL_VERSION;
         let hello = match who {
-            None => ClientMsg::Anonymous { version },
+            None => ClientMsg::Anonymous {
+                version,
+                entry: None,
+            },
             Some(id) => {
                 let mut binding = [0; 32];
                 conn.export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, b"")

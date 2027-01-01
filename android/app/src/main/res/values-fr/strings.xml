@@ -30,6 +30,8 @@
     <string name="removed_how">Votre appareil principal l’a retiré de votre identité. Ce qu’il avait reste ici jusqu’à ce que vous désinstalliez Hearth.</string>
     <string name="connecting">Connexion…</string>
     <string name="offline">Hors ligne : %1$s</string>
+    <string name="not_let_in">Ce relais est privé et ne vous a pas encore laissé entrer. Regardez Hearth sur votre ordinateur.</string>
+    <string name="refused">Ce relais ne vous laisse plus entrer. Regardez Hearth sur votre ordinateur.</string>
     <string name="no_conversations">Aucune conversation pour l’instant. Ajoutez un contact sur votre ordinateur.</string>
     <string name="wants_to_reach_you">Souhaite vous joindre : répondez sur votre ordinateur</string>
     <string name="compare">Votre ordinateur affiche lui aussi un nombre. Ne continuez que si c’est celui-ci : sinon, quelqu’un d’autre répond.</string>

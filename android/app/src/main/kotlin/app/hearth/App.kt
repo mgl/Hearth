@@ -99,6 +99,8 @@ fun ConnectionBar(connection: Connection) {
             is Connection.Connected -> return
             is Connection.Connecting -> stringResource(R.string.connecting)
             is Connection.Offline -> stringResource(R.string.offline, connection.reason)
+            is Connection.NotLetIn -> stringResource(R.string.not_let_in)
+            is Connection.Refused -> stringResource(R.string.refused)
         }
     Text(
         text,

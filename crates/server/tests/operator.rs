@@ -3,7 +3,8 @@
 mod common;
 
 use common::Peer;
-use hearth_proto::{Health, Maintenance, ServerMsg, now_millis};
+use hearth_crypto::identity::Identity;
+use hearth_proto::{ClientMsg, Health, Maintenance, ServerMsg, now_millis, short_code};
 use hearth_server::admin::{self, Ask, Told};
 use hearth_server::config::AlertFormat;
 use hearth_server::{Config, health::Status};
@@ -158,6 +159,39 @@ async fn the_program_says_how_the_relay_does() {
         code == 1 && says.contains("connections.max"),
         "{code} {says}"
     );
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_program_answers_those_who_ask_to_join() {
+    let dir = Folder::new("join");
+    let mut config = config(&dir.0);
+    let server = hearth_server::start(config.clone()).await.unwrap();
+    let (code, says) = run(&config, &["members"]).await;
+    assert!(code == 0 && says.contains("open to all"), "{says}");
+    server.shutdown().await;
+    config.private = true;
+    let server = hearth_server::start(config.clone()).await.unwrap();
+    let mut asks = Vec::new();
+    for name in ["Ann", "Bob", "Eve"] {
+        let mut p = Peer::knock(server.addr, Identity::generate()).await;
+        let (name, note) = (name.into(), String::new());
+        p.send(&ClientMsg::AskToJoin { name, note }).await;
+        assert!(matches!(p.next().await, ServerMsg::Outside { .. }));
+        asks.push(short_code(&p.id.public));
+    }
+    let (code, says) = run(&config, &["requests"]).await;
+    assert!(code == 0 && !says.contains("open to all"), "{says}");
+    assert!(asks.iter().all(|a| says.contains(a)), "{says}");
+    let (code, says) = run(&config, &["accept", &asks[0], "--operator"]).await;
+    assert!(code == 0 && says.contains("Ann"), "{says}");
+    let (code, says) = run(&config, &["refuse", &asks[1]]).await;
+    assert!(code == 0 && says.contains("Bob"), "{says}");
+    let (code, says) = run(&config, &["refuse", "--all"]).await;
+    assert!(code == 0 && says.contains("refused: 1"), "{says}");
+    let (_, says) = run(&config, &["members"]).await;
+    assert!(says.contains("Ann") && says.contains(&asks[0]), "{says}");
+    assert_ne!(run(&config, &["accept", "0000-0000"]).await.0, 0);
     server.shutdown().await;
 }
 

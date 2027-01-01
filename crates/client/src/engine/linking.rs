@@ -81,6 +81,12 @@ pub(super) struct Joining {
     copying: Option<rt::Task>,
 }
 
+impl Linking {
+    pub(super) fn code(&self) -> &LinkCode {
+        &self.code
+    }
+}
+
 impl Engine {
     // ------------------------------------------------------ the main device
 
@@ -117,7 +123,7 @@ impl Engine {
                 }
             }
         });
-        self.emit(Event::Linking(LinkStep::Code(code.text().to_string())));
+        let text = code.text().to_string();
         self.linking = Some(Linking {
             code,
             net,
@@ -126,6 +132,9 @@ impl Engine {
             device: None,
             asks: None,
         });
+        // a private relay knows the code before anyone can type it
+        self.tell_devices();
+        self.emit(Event::Linking(LinkStep::Code(text)));
     }
 
     /// The code serves no more. Whether one did.
@@ -134,6 +143,7 @@ impl Engine {
             return false;
         };
         rt::spawn(async move { l.net.shutdown().await });
+        self.tell_devices();
         true
     }
 
@@ -330,6 +340,7 @@ impl Engine {
             let me = self.me();
             self.devices_left(&me, &gone);
         }
+        self.tell_devices();
         self.emit(Event::OwnDevices(self.own_devices()));
     }
 
@@ -379,6 +390,9 @@ impl Engine {
             offered: None,
             copying: None,
         });
+        if let Some(ticket) = self.ticket() {
+            self.net.knock(ClientMsg::Vouched { ticket });
+        }
         self.emit(Event::Linking(LinkStep::Waiting));
         let (device, person) = (Device::of(&self.id), self.me());
         self.ask(&Ask::Hello {
@@ -386,6 +400,11 @@ impl Engine {
             person,
             commit: commit(&share),
         });
+    }
+
+    /// What has a private relay let this device in, for the code typed here.
+    pub(super) fn ticket(&self) -> Option<[u8; 32]> {
+        self.joining.as_ref().map(|j| *j.code.ticket())
     }
 
     fn ask(&mut self, a: &Ask) {

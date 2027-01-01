@@ -32,6 +32,8 @@
     <string name="removed_how">Your main device took it off your identity. What it had stays here until you uninstall Hearth.</string>
     <string name="connecting">Connecting…</string>
     <string name="offline">Offline: %1$s</string>
+    <string name="not_let_in">This relay is private, and has not let you in yet. Look at Hearth on your computer.</string>
+    <string name="refused">This relay does not let you in any more. Look at Hearth on your computer.</string>
     <string name="no_conversations">No conversations yet. Add a contact on your computer.</string>
     <string name="wants_to_reach_you">Wants to reach you: answer on your computer</string>
     <string name="compare">Your computer shows a number too. Go on only if it is this one: otherwise someone else is answering.</string>

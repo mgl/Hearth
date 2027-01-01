@@ -187,7 +187,11 @@ async fn read_loop<R: AsyncRead>(
             }
             // dropped when the application falls behind, like QUIC's buffer
             KIND_DATAGRAM => {
-                let _ = datagrams.try_send(Bytes::from(payload));
+                let sent = datagrams.try_send(Bytes::from(payload));
+                // whoever goes on after the end is not listened to
+                if matches!(sent, Err(mpsc::error::TrySendError::Closed(_))) {
+                    break;
+                }
             }
             // KIND_CLOSE, or a kind this version does not know
             _ => break,
@@ -260,6 +264,21 @@ mod tests {
     use super::*;
 
     const IDLE: Duration = Duration::from_secs(5);
+
+    #[tokio::test]
+    async fn a_peer_that_goes_on_after_the_end_is_dropped() {
+        crate::within(async {
+            let (a, mut b) = tokio::io::duplex(4096);
+            let (session, ..) = start(a, 8192, Duration::from_secs(600));
+            session.close(1, b"");
+            drop(session);
+            // the stream fails once nobody reads it
+            while write_record(&mut b, KIND_DATAGRAM, b"more").await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+    }
 
     #[tokio::test]
     async fn control_and_datagrams_both_ways() {

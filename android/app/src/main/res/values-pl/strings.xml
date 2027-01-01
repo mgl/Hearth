@@ -30,6 +30,8 @@
     <string name="removed_how">Urządzenie główne odłączyło go od twojej tożsamości. To, co na nim było, zostaje tu do odinstalowania Hearth.</string>
     <string name="connecting">Łączenie…</string>
     <string name="offline">Offline: %1$s</string>
+    <string name="not_let_in">Ten serwer jest prywatny i jeszcze cię nie wpuścił. Sprawdź w Hearth na komputerze.</string>
+    <string name="refused">Ten serwer już cię nie wpuszcza. Sprawdź w Hearth na komputerze.</string>
     <string name="no_conversations">Nie ma jeszcze rozmów. Dodaj kontakt na komputerze.</string>
     <string name="wants_to_reach_you">Chce się z tobą skontaktować: odpowiedz na komputerze</string>
     <string name="compare">Twój komputer też pokazuje liczbę. Kontynuuj tylko, jeśli to ta sama: w przeciwnym razie odpowiada ktoś inny.</string>

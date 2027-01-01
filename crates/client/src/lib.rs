@@ -84,7 +84,8 @@ pub use hearth_crypto::safety::safety_number;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};
 pub use hearth_proto::{
-    Health, IdentityKey, Maintenance, Trouble, WakeAddress, WakeKey, now_millis,
+    Decision, Health, IdentityKey, MAX_ASKER_NAME, MAX_ASKER_NOTE, Maintenance, MemberInfo,
+    Outside, Standing, Trouble, WakeAddress, WakeKey, now_millis, short_code,
 };
 pub use hearth_video::Source;
 pub use photo::{Look, look};
@@ -328,7 +329,7 @@ fn assemble(
         st.start_on(s, cfg!(target_arch = "wasm32"))?;
     }
     let net = Arc::new(net::Net::new(st.proxy.clone()));
-    let anon = Arc::new(net::Net::new(st.proxy.clone()));
+    let anon = Arc::new(net::Net::anonymous(st.proxy.clone(), net.clone()));
     if let Some(r) = st.relay.as_ref().filter(|_| !st.removed) {
         net.set_target(r, Some(identity.clone()));
     }

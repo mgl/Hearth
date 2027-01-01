@@ -26,7 +26,8 @@ counter for each person with something waiting.
   it is full, messages to people who are away are refused, and their senders
   see an error. One device's queue is at most 10,000 messages or 64 MiB,
   unless [the settings](../configuration/) say otherwise.
-- `connections.per_ip` (32), `connections.new_per_ip` (100 a day) and
+- `connections.per_ip` (32), `connections.new_per_ip` (100 a day),
+  `connections.requests_per_ip` (10 a day, on a [private relay](../private/)) and
   `files.daily_upload_per_ip` (30 GiB) are low for an office behind one address.
 
 ### System limits

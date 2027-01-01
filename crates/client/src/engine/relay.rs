@@ -28,6 +28,8 @@ impl Engine {
             self.anon.clear_target();
             self.devices_kept = None;
             self.st.sessions.repeat_handshakes(u64::MAX);
+            let r = r.clone();
+            self.leave_door();
             self.emit(Event::Relay(r.clone()));
             self.emit(Event::RelayNames(self.st.relay_names.clone()));
             self.dirty = true;
@@ -54,7 +56,7 @@ impl Engine {
     }
 
     /// What the relay calls itself may change at each connection.
-    fn relay_says_its_name(&mut self, name: &str) {
+    pub(super) fn relay_says_its_name(&mut self, name: &str) {
         let name = clean(name, MAX_RELAY_NAME, false);
         if name != self.st.relay_names.announced {
             self.st.relay_names.announced = name;
@@ -162,8 +164,10 @@ impl Engine {
                 name,
                 waking,
                 tcp,
+                standing,
             } => {
                 self.connected = true;
+                self.welcomed(standing);
                 self.back_after(keep_messages, now_millis());
                 self.relay_keeps_files = Some(keep_files);
                 self.emit(Event::KeepsFiles(keep_files));
@@ -202,6 +206,8 @@ impl Engine {
                     self.upload_one_time();
                 }
             }
+            NetEvent::Outside { name, state } => self.not_let_in(&name, state),
+            NetEvent::TurnedAway(code) => self.turned_away_at_door(code),
             NetEvent::Msg(m) => self.server_msg(*m),
         }
     }
@@ -229,7 +235,11 @@ impl Engine {
                 self.st.outbox.iter_mut().for_each(|o| o.sent = false);
             }
             NetEvent::Msg(m) => self.server_msg(*m),
-            NetEvent::Connecting { .. } | NetEvent::Rtt(_) | NetEvent::Pins => {}
+            NetEvent::Connecting { .. }
+            | NetEvent::Rtt(_)
+            | NetEvent::Pins
+            | NetEvent::Outside { .. }
+            | NetEvent::TurnedAway(_) => {}
         }
     }
 
@@ -402,7 +412,12 @@ impl Engine {
                     self.media.video.set_cap(video_bps);
                 }
             }
+            ServerMsg::Asking { waiting } => self.asking(waiting),
             ServerMsg::Welcome { .. }
+            | ServerMsg::Outside { .. }
+            | ServerMsg::Entry { .. }
+            | ServerMsg::Members { .. }
+            | ServerMsg::Decided { .. }
             | ServerMsg::Bundle { .. }
             | ServerMsg::Pong { .. }
             | ServerMsg::Replaced

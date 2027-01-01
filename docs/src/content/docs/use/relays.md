@@ -23,6 +23,22 @@ A relay can [announce its name](../../relay/configuration/), and you can give it
 that only you see, when you add it or later. Without either, Hearth shows its
 address.
 
+## Private relays
+
+Some relays only open to the people that their operator lets in. Hearth then asks
+who you are: write your name, and how they know you. They see that and a short
+code, which Hearth shows you too, so that you can tell it to them. Nothing else
+of you reaches them.
+
+You can close Hearth while you wait. Once they accept, you are in, and so is each
+device that you [link](../devices/) later. If they refuse, you can ask again after
+30 days.
+
+If you already use this relay on another device, do not ask: choose **Link to my
+other device**.
+
+To run one yourself, see [Private relay](../../relay/private/).
+
 ## One identity for each relay
 
 You have another identity on each relay, made when you add it. The people who

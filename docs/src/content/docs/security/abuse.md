@@ -32,6 +32,9 @@ For each network (an IPv4 address, or an IPv6 /64), it:
 - takes a place in a full voice channel back from a network that holds more
   than half of them.
 
+A [private relay](../../relay/private/#against-attacks) reads nothing but a request
+to join from those it has not let in, and keeps most of its room for the others.
+
 ### Modified apps
 
 No relay can tell a modified app from the original: the code is public, and a

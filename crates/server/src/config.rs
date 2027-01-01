@@ -20,6 +20,8 @@ pub const DEFAULTS: &str = include_str!("../relay.toml");
 pub struct Config {
     /// Told to the apps; empty: none.
     pub name: String,
+    /// Only for those whom an operator let in (`members.rs`).
+    pub private: bool,
     pub listen: SocketAddr,
     /// `None`: in memory only.
     #[serde(deserialize_with = "path")]
@@ -59,6 +61,9 @@ pub struct Connections {
     pub new_per_ip: usize,
     /// Hold clients to what our apps do (`conduct.rs`).
     pub check_clients: bool,
+    /// Those who may wait for an answer at a private relay.
+    pub requests: usize,
+    pub requests_per_ip: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -469,6 +474,7 @@ mod tests {
             c,
             Config {
                 name: String::new(),
+                private: false,
                 listen: "0.0.0.0:7443".parse().unwrap(),
                 data: Some("hearth-server-data".into()),
                 connections: Connections {
@@ -476,6 +482,8 @@ mod tests {
                     per_ip: 32,
                     new_per_ip: 100,
                     check_clients: true,
+                    requests: 500,
+                    requests_per_ip: 10,
                 },
                 messages: Messages {
                     storage: 4 << 30,

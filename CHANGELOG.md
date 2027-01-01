@@ -43,6 +43,10 @@ The first release. Hearth has:
   contacts and in your groups. Showing when you are online is off by default.
 - **Privacy choices**: who can send you a request, add you to a group or call
   you, and a lock that asks for the passphrase again when you are away.
+- **Private relays**: whoever runs a relay can choose who uses it. People ask to
+  join from their app, and an operator accepts, refuses or removes them, in the
+  app or with a command. The relay reads nothing else from those it has not let
+  in.
 - **Several relays** in one app, side by side: a bar at the left goes from one
   to another, and messages and calls arrive from all of them. Each relay knows
   you under another identity, and can announce its name.

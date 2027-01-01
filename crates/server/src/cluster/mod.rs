@@ -29,6 +29,7 @@ mod secret;
 
 use crate::Shared;
 use crate::config;
+use crate::members::Member;
 use crate::rooms::Elsewhere;
 use crate::store::{Published, Queued, StoredBundle, StoredRecord};
 use anyhow::{Context, Result};
@@ -466,6 +467,8 @@ pub enum Event {
         conn: u64,
         payload: Bytes,
     },
+    /// Who may use the relays, if they are private.
+    Members(Vec<(IdentityKey, Member)>),
 }
 
 #[cfg(test)]

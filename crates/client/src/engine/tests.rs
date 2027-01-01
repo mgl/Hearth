@@ -37,6 +37,7 @@ fn connected() -> NetEvent {
         waking: Default::default(),
         name: String::new(),
         tcp: false,
+        standing: None,
     }
 }
 
@@ -565,6 +566,7 @@ async fn the_relay_gets_one_time_keys_when_it_runs_low() {
             waking: Default::default(),
             name: String::new(),
             tcp: false,
+            standing: None,
         });
         b.saved();
         let kept = usize::from(has_bundle);
