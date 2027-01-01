@@ -1198,7 +1198,8 @@ impl HearthApp {
             .gap_4()
             .child(card(rows, p))
             .child(section_title(t!("My relays"), p))
-            .child(self.start.relays.clone());
+            .child(self.start.relays.clone())
+            .child(card([self.relay_bar_row(p, cx)], p));
         // the browser has its own proxy
         if cfg!(target_arch = "wasm32") {
             return connection;

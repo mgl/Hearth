@@ -4,9 +4,9 @@ description: Keep up with people on different relays in one app, and go from one
 ---
 
 You can be on several relays at once: the one of your friends, the one of your
-club, your own. Each has a place in the bar at the left of the window. All of
-them stay connected: messages arrive, notifications show and calls ring from
-those that are not on screen too.
+club, your own. Each has a place in the bar at the left of the window, which shows
+once you have two. All of them stay connected: messages arrive, notifications show
+and calls ring from those that are not on screen too.
 
 - **A click** goes to a relay, and so do <kbd>Ctrl</kbd>+<kbd>1</kbd> to
   <kbd>9</kbd>. In a narrow window, the bar is beside the list of
@@ -18,6 +18,10 @@ those that are not on screen too.
   not on it.
 - **A right click** renames a relay for you, moves it, or removes it. Settings,
   **Connection** has the same list.
+
+**While the bar is hidden**, the name of the relay, above your conversations,
+opens the list of your relays, with their unread messages, and adds one. Settings,
+**Connection** can keep the bar always shown, or always hidden.
 
 A relay can [announce its name](../../relay/configuration/), and you can give it one
 that only you see, when you add it or later. Without either, Hearth shows its

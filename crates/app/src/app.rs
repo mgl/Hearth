@@ -129,7 +129,8 @@ actions!(
     ]
 );
 
-/// Narrower than that, the window shows the conversations or the open one.
+/// Narrower than that, the window shows the conversations or the open one. The
+/// bar of the relays changes nothing to it.
 const NARROW: f32 = 720. + relays::RAIL_W;
 
 /// Width of what shows, without the shadow around the window on Linux.
@@ -220,6 +221,9 @@ pub(crate) struct Start {
     pub(crate) ready: bool,
     /// All the relays, for the settings.
     pub(crate) relays: gpui::AnyView,
+    /// The name of the relay, which leads to the others while their bar is
+    /// hidden.
+    pub(crate) relay_menu: gpui::AnyView,
 }
 
 /// What it asks of the window, where the other relays are.
@@ -402,6 +406,9 @@ pub struct HearthApp {
     aimed: text::Aimed,
     /// The picture seen on its own.
     viewer: Option<viewer::Viewer>,
+    /// The bar of the relays is beside this.
+    relay_bar: bool,
+    several_relays: bool,
     /// Which of the names offered for an `@`, or of the emojis for a `:`, is
     /// selected; `None` once they are refused.
     mention: Option<usize>,
@@ -628,6 +635,8 @@ impl HearthApp {
             menu: None,
             aimed: text::Aimed::default(),
             viewer: None,
+            relay_bar: false,
+            several_relays: false,
             mention: None,
             modal: None,
             settings: None,

@@ -159,6 +159,11 @@ impl HearthApp {
             .border_r_1()
             .border_color(p.side_border)
             .child(match (self.titled, &self.relay) {
+                _ if !self.relay_bar && (self.relay.is_some() || self.several_relays) => h_flex()
+                    .h(scaled(if self.titled { 48. } else { 56. }))
+                    .flex_none()
+                    .px_2()
+                    .child(self.start.relay_menu.clone()),
                 (_, Some(_)) => h_flex()
                     .h(scaled(if self.titled { 48. } else { 56. }))
                     .flex_none()

@@ -127,7 +127,7 @@ enum Shown {
 
 /// What there is between the title bar, the relays and the edges of the
 /// window.
-fn room(window: &Window) -> gpui::Bounds<Pixels> {
+fn room(window: &Window, relay_bar: bool) -> gpui::Bounds<Pixels> {
     let (around, covered) = (window_paddings(window), covered(window));
     let mut room = gpui::Bounds::from_corners(
         point(around.left + covered.left, around.top + covered.top),
@@ -141,23 +141,23 @@ fn room(window: &Window) -> gpui::Bounds<Pixels> {
         room.size.height -= TITLE_BAR_HEIGHT;
     }
     // a narrow window shows them with the conversations only
-    if !is_narrow(window) {
+    if relay_bar && !is_narrow(window) {
         room.origin.x += px(relays::RAIL_W);
         room.size.width -= px(relays::RAIL_W);
     }
     room
 }
 
-fn room_size(window: &Window) -> Size<f32> {
-    room(window).size.map(f32::from)
-}
-
-/// A place of the window, from the corner of the room.
-fn inside(at: Point<Pixels>, window: &Window) -> Point<f32> {
-    (at - room(window).origin).map(f32::from)
-}
-
 impl HearthApp {
+    fn room_size(&self, window: &Window) -> Size<f32> {
+        room(window, self.relay_bar).size.map(f32::from)
+    }
+
+    /// A place of the window, from the corner of the room.
+    fn inside(&self, at: Point<Pixels>, window: &Window) -> Point<f32> {
+        (at - room(window, self.relay_bar).origin).map(f32::from)
+    }
+
     pub(super) fn open_viewer(&mut self, id: MsgId, window: &mut Window, cx: &mut Context<Self>) {
         let message = self.visible.iter().rev().find(|m| m.id == id);
         let dims = message.and_then(|m| m.attachment.as_ref()?.dims);
@@ -167,7 +167,7 @@ impl HearthApp {
         let (Some(dims), true) = (dims, film.is_some() || picture.is_some()) else {
             return;
         };
-        let place = Place::new(dims, room_size(window));
+        let place = Place::new(dims, self.room_size(window));
         let picture = match (film, picture) {
             (Some(film), _) => Shown::Film(film),
             (_, None) => return,
@@ -262,11 +262,11 @@ impl HearthApp {
     }
 
     fn viewer_released(&mut self, e: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.inside(e.position, window);
         let Some(v) = &mut self.viewer else { return };
         let Some(press) = v.press.take().filter(|p| !p.moved) else {
             return;
         };
-        let at = inside(e.position, window);
         if !v.place.contains(press.at) {
             self.close_viewer(window, cx);
             return;
@@ -288,7 +288,7 @@ impl HearthApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let room = room_size(window);
+        let room = self.room_size(window);
         let v = self.viewer.as_mut()?;
         if v.place.room != room {
             v.place.room = room;
@@ -410,7 +410,8 @@ impl HearthApp {
                 .bg(gpui::black().opacity(0.88))
                 .cursor(
                     match (
-                        v.place.contains(inside(window.mouse_position(), window)),
+                        v.place
+                            .contains(self.inside(window.mouse_position(), window)),
                         v.place.zoom,
                     ) {
                         (false, _) => gpui::CursorStyle::Arrow,
@@ -421,7 +422,7 @@ impl HearthApp {
                 .on_key_down(cx.listener(Self::viewer_key))
                 .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
                     let by = f32::from(e.delta.pixel_delta(px(20.)).y);
-                    let at = inside(e.position, window);
+                    let at = this.inside(e.position, window);
                     if let Some(v) = &mut this.viewer {
                         v.place.zoom((by / 200.).exp(), at);
                         cx.notify();
@@ -431,9 +432,10 @@ impl HearthApp {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, e: &MouseDownEvent, window, _| {
+                        let at = this.inside(e.position, window);
                         if let Some(v) = &mut this.viewer {
                             v.press = Some(Press {
-                                at: inside(e.position, window),
+                                at,
                                 off: v.place.off,
                                 moved: false,
                             });
@@ -441,12 +443,13 @@ impl HearthApp {
                     }),
                 )
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                    let at = this.inside(e.position, window);
                     let Some(v) = &mut this.viewer else { return };
                     if e.pressed_button != Some(MouseButton::Left) {
                         v.press = None;
                     }
                     if let Some(press) = &mut v.press {
-                        let by = inside(e.position, window) - press.at;
+                        let by = at - press.at;
                         press.moved |= by.x.abs().max(by.y.abs()) > STILL;
                         if press.moved {
                             v.place.go(press.off + by);

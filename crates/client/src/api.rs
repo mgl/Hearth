@@ -1434,6 +1434,15 @@ pub struct PickerSettings {
     pub tone: u8,
 }
 
+/// When the app shows the bar that goes from one relay to another.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RelayBar {
+    #[default]
+    WhenSeveral,
+    Always,
+    Never,
+}
+
 /// The most that our videos take of the connection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VideoQuality {
@@ -1502,6 +1511,7 @@ pub struct Preferences {
     /// Minutes without the user in a call before its videos stop
     /// ([`Absence`]); `None`: they never do.
     pub absent_after: Option<u16>,
+    pub relay_bar: RelayBar,
 }
 
 impl Preferences {
@@ -1521,6 +1531,7 @@ impl Default for Preferences {
             history: 5000,
             video: VideoQuality::Best,
             absent_after: Some(10),
+            relay_bar: RelayBar::WhenSeveral,
         }
     }
 }

@@ -52,8 +52,9 @@ pub struct Opener {
     pub start: Starter,
     pub on_start: OnStart,
     pub together: Together,
-    /// All the relays, for the settings.
+    /// See [`Start::relays`].
     pub relays: AnyView,
+    pub relay_menu: AnyView,
     /// To try first (`HEARTH_PASSPHRASE`).
     pub passphrase: Option<String>,
 }
@@ -193,6 +194,7 @@ impl Boot {
             given: !self.first.is_empty(),
             ready: false,
             relays: self.opener.relays.clone(),
+            relay_menu: self.opener.relay_menu.clone(),
         };
         let app = cx.new(|cx| HearthApp::new(client, start, window, cx));
         #[cfg(not(target_arch = "wasm32"))]

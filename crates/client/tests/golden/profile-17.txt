@@ -391,6 +391,7 @@ struct Preferences
   history: u32
   video: VideoQuality
   absent_after: option u16
+  relay_bar: RelayBar
 
 struct PrekeyHeader
   key: PublicKey
@@ -974,6 +975,11 @@ enum ProxyMode
   0 System
   1 Off
   2 Manual
+
+enum RelayBar
+  0 WhenSeveral
+  1 Always
+  2 Never
 
 enum Row
   0 Buttons [Button]

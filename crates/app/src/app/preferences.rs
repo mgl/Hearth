@@ -406,6 +406,29 @@ impl HearthApp {
         )
     }
 
+    pub(super) fn relay_bar_row(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        let choices = self.choices(
+            "relay-bar",
+            [
+                (RelayBar::WhenSeveral, t!("With several relays").into()),
+                (RelayBar::Always, t!("Always").into()),
+                (RelayBar::Never, t!("Never").into()),
+            ],
+            self.preferences.relay_bar,
+            |this, bar, window, cx| this.prefer(|p| p.relay_bar = bar, window, cx),
+            cx,
+        );
+        wide(
+            t!("Show the bar of relays"),
+            t!(
+                "Without it, the name of the relay, above your conversations, opens the list of \
+                 your relays."
+            ),
+            choices,
+            p,
+        )
+    }
+
     /// What the relay does with the messages of who is away.
     pub(super) fn mailbox_row(&self, p: Pal) -> Option<Div> {
         let keep = kept_for(self.keep_messages?);
