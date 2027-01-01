@@ -536,19 +536,18 @@ pub(crate) fn status(shared: &Shared) -> Status {
 }
 
 /// The disk `dir` is on.
-#[cfg(unix)]
 fn disk(dir: &Path) -> Option<Share> {
-    let s = rustix::fs::statvfs(dir).ok()?;
-    // without what is set aside for the administrator, who has the rest
-    let free = s.f_bavail * s.f_frsize;
-    let used = s.f_blocks.saturating_sub(s.f_bfree) * s.f_frsize;
-    let max = used + free;
-    Some(Share { used, max })
-}
-
-#[cfg(not(unix))]
-fn disk(_: &Path) -> Option<Share> {
-    None
+    #[cfg(not(unix))]
+    let (_, measured) = (dir, None);
+    #[cfg(unix)]
+    let measured = rustix::fs::statvfs(dir).ok().map(|s| {
+        // without what is set aside for the administrator, who has the rest
+        let free = s.f_bavail * s.f_frsize;
+        let used = s.f_blocks.saturating_sub(s.f_bfree) * s.f_frsize;
+        let max = used + free;
+        Share { used, max }
+    });
+    measured
 }
 
 /// The time of processors that this process took so far, in hundredths of a
@@ -586,9 +585,12 @@ pub(crate) async fn take_turns(shared: Arc<Shared>) {
     loop {
         let asked = Instant::now();
         tokio::time::sleep(TURN).await;
-        let late = asked.elapsed() >= TURN + LATE_TURN;
-        shared.health.turns.note(late);
+        shared.health.turns.note(is_late_turn(asked.elapsed()));
     }
+}
+
+fn is_late_turn(took: Duration) -> bool {
+    took >= TURN + LATE_TURN
 }
 
 async fn look(shared: &Arc<Shared>, processor: &mut Processor) -> Facts {
@@ -739,6 +741,17 @@ mod tests {
     }
 
     #[test]
+    fn what_takes_long_is_late() {
+        let (requests, disk) = (Pace::default(), Pace::default());
+        for ms in [499, 500, 999, 1000] {
+            requests.request(Duration::from_millis(ms));
+            disk.disk(Duration::from_millis(ms));
+        }
+        assert_eq!((requests.take(), disk.take()), (late(1, 4), late(3, 4)));
+        assert_eq!(disk.take(), late(0, 0), "counted once");
+    }
+
+    #[test]
     fn a_share_is_over_so_many_percent() {
         assert!(share(90, 100).is_over(90) && !share(89, 100).is_over(90));
         assert!(!share(0, 0).is_over(90), "nothing allowed or used");
@@ -879,7 +892,6 @@ mod tests {
             assert!(problem.signs(&well()).gone, "{problem:?}");
             let text = problem.says(&bad);
             assert!(text.contains(says), "{text}");
-            assert!(!problem.over().is_empty());
             let (mut alarms, mut looks) = (Alarms::default(), 0);
             while alarms.look(&bad).iter().all(|p| *p != problem) {
                 looks += 1;
@@ -894,10 +906,14 @@ mod tests {
             }
         }
         // a little room is not enough to say that there is some again
-        let signs = Disk.signs(&with(&|f| {
-            f.disk = Some(share(97 * GIB + GIB / 2 + 1, 100 * GIB))
-        }));
-        assert!(!signs.shows && !signs.gone);
+        let signs = |more| {
+            let used = 97 * GIB + GIB / 2 + more;
+            Disk.signs(&with(&|f| f.disk = Some(share(used, 100 * GIB))))
+        };
+        assert!(!signs(1).shows && !signs(1).gone);
+        assert!(signs(0).gone);
+        let ends: std::collections::HashSet<_> = Problem::ALL.map(Problem::over).into();
+        assert_eq!(ends.len(), Problem::ALL.len(), "each has its own");
     }
 
     #[test]
@@ -961,8 +977,38 @@ mod tests {
     fn the_disk_is_measured() {
         let d = disk(&std::env::temp_dir()).unwrap();
         assert!(d.max > d.used && d.used > 0, "{d:?}");
-        assert!(d.max > 1 << 20, "{d:?}");
+        // others write on it meanwhile
+        let s = rustix::fs::statvfs(std::env::temp_dir()).unwrap();
+        let left = s.f_bavail * s.f_frsize;
+        assert!(left.abs_diff(d.left()) < left / 2, "{left} {d:?}");
+        let used = (s.f_blocks - s.f_bfree) * s.f_frsize;
+        assert!(used.abs_diff(d.used) < used / 2, "{used} {d:?}");
         assert_eq!(disk(Path::new("/nowhere")), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_time_of_processors_goes_up() {
+        let (start, from) = (Instant::now(), processor_time().unwrap());
+        while processor_time().unwrap() < from + 5 {
+            assert!(start.elapsed() < Duration::from_secs(20));
+        }
+    }
+
+    #[test]
+    fn a_turn_is_late_from_350_ms_on() {
+        let late = [349, 350, 351].map(|ms| is_late_turn(Duration::from_millis(ms)));
+        assert_eq!(late, [false, true, true]);
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_runs_takes_turns() {
+        let all = relays(1).await;
+        let start = Instant::now();
+        while all[0].shared.health.turns.all.load(Relaxed) == 0 {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     #[tokio::test]
@@ -970,9 +1016,13 @@ mod tests {
         let all = relays(1).await;
         let shared = &all[0].shared;
         // its own look comes first, and the next one in 15 s
+        let start = Instant::now();
         while shared.health.last.lock().0.now == 0 {
+            assert!(start.elapsed() < Duration::from_secs(10), "it never looks");
             tokio::task::yield_now().await;
         }
+        shared.health.last.lock().0.disk = Some(share(1, 2));
+        assert_eq!(shared.health.disk(), Some(share(1, 2)));
         let (s, mut rx) = session(10, false);
         shared.sessions.open(&s);
         tell(shared, 0);

@@ -85,6 +85,12 @@ The first release. Hearth has:
   computers. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
+- **Relays that are easy to look after**: a relay tells its operator, on a phone
+  or in a messenger, when something is full, slow or failing, and what to do about
+  it. `hearth-server status` shows how it does, `maintenance` announces a stop to
+  everyone in their app, and `backup` copies the keys that make the relay. The
+  app says when its relay is slow, full or stopped for maintenance. Files leave
+  room on the disk for messages.
 - **Protection against abuse**: limits for each network on the relay, which
   also holds modified apps to what Hearth's apps do, a mailbox that strangers
   cannot fill, and an app that neither a flood nor a message made to crash it

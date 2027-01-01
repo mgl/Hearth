@@ -28,6 +28,9 @@ impl Engine {
         if let Some(keep) = self.relay_keeps_files {
             self.emit(Event::KeepsFiles(keep));
         }
+        if self.relay_health != Health::default() {
+            self.emit(Event::RelayHealth(self.relay_health.clone()));
+        }
         for p in self.people_heard() {
             self.emit_presence(&p);
         }
@@ -113,6 +116,10 @@ mod tests {
         assert!(b.e.media.video.unseen());
         b.e.tell_connection(connected(20));
         b.e.back_after(3600, 1);
+        b.e.relay_does(Health {
+            trouble: Some(Trouble::Slow),
+            maintenance: None,
+        });
         let call = random();
         b.e.direct(
             *PEER,
@@ -143,6 +150,9 @@ mod tests {
         assert!(has(|e| matches!(e, Event::MaxFile(MAX_FILE))));
         assert!(has(|e| matches!(e, Event::Preparing(2))));
         assert!(has(|e| matches!(e, Event::KeepsMessages(3600))));
+        assert!(has(
+            |e| matches!(e, Event::RelayHealth(h) if h.trouble == Some(Trouble::Slow))
+        ));
         assert!(has(
             |e| matches!(e, Event::Call(Some(c)) if c.conv == *DIRECT)
         ));

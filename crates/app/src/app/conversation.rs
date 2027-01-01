@@ -349,9 +349,14 @@ impl HearthApp {
 
     pub(super) fn render_conversation(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let Some(conv) = self.current else {
-            return self.render_welcome(p, cx).into_any_element();
+            let strips = self.render_condition(false, p, cx);
+            let welcome = self.render_welcome(p, cx);
+            return v_flex()
+                .size_full()
+                .children(strips)
+                .child(div().flex_1().min_h_0().child(welcome))
+                .into_any_element();
         };
-        let offline = !matches!(self.conn, ConnState::Connected { .. });
         let drop_bg = p.primary.opacity(0.06);
         // the pictures of the messages drawn from here on show at this turn
         self.next_turn(cx);
@@ -385,23 +390,7 @@ impl HearthApp {
                     .border_color(p.border)
                     .child(self.render_header(conv, p, cx).flex_1()),
             )
-            .when(offline, |d| {
-                d.child(
-                    h_flex()
-                        .gap_2()
-                        .px_5()
-                        .py_1p5()
-                        .bg(p.warning.opacity(0.12))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .text_xs()
-                        .text_color(p.fg)
-                        .child(icon(I::WifiOff, 13., p.warning))
-                        .child(t!(
-                            "Offline: your messages will be sent when you reconnect."
-                        )),
-                )
-            })
+            .children(self.render_condition(true, p, cx))
             .when(self.visible.is_empty() && !self.is_request(conv), |d| {
                 d.child(self.render_empty(conv, p))
             })

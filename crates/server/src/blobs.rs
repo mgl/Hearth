@@ -704,6 +704,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn files_leave_room_on_the_disk() {
+        let b = Blobs::memory(limits());
+        upload(&b, &[1; 300], T0).await;
+        // a tenth of it stays free
+        let disk = |used| Some(Share { used, max: 1000 });
+        b.fit(disk(700));
+        assert_eq!(create(&b, 201, T0), Err(ErrorCode::QuotaExceeded));
+        assert_eq!(b.refused.load(Relaxed), 1);
+        b.cancel(create(&b, 200, T0).unwrap());
+        b.fit(disk(950));
+        assert_eq!(create(&b, 1, T0), Err(ErrorCode::QuotaExceeded));
+        assert_eq!(b.refused.load(Relaxed), 2);
+        b.fit(None);
+        b.cancel(create(&b, 2000, T0).unwrap());
+    }
+
+    #[tokio::test]
     async fn what_makes_room_leaves_the_disk() {
         let dir = std::env::temp_dir().join(format!("hearth-room-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

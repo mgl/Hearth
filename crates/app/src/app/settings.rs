@@ -1146,7 +1146,10 @@ impl HearthApp {
             .child(div().flex_1().min_w_0().child(status))
             .children(self.reconnect_button(p, cx));
         let trouble = self.trouble.clone().map(|t| small(t, p));
-        let status = v_flex().gap_1().child(status).children(trouble);
+        let health = self.conditions(now_millis()).into_iter();
+        let health = health.map(|c| small(c.text, p));
+        let status = v_flex().gap_1().child(status);
+        let status = status.children(trouble).children(health);
         let mut rows = vec![status];
         if crate::asks_relay() {
             let typed = s.relay.read(cx).value().trim().to_string();

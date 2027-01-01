@@ -406,6 +406,17 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 payload: vec![0, 1, 2, 255].into(),
             },
         ),
+        (
+            "server.health",
+            ServerMsg::Health(Health {
+                trouble: Some(Trouble::NotStoring),
+                maintenance: Some(Maintenance {
+                    start: 1_766_000_000_000,
+                    end: 1_766_000_600_000,
+                    note: "disk".into(),
+                }),
+            }),
+        ),
     ]
 }
 
@@ -466,7 +477,7 @@ fn every_variant_is_recorded() {
     // postcard writes the variant index first; the next index must not decode
     assert_eq!(c.len(), 22);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
-    assert_eq!(s.len(), 21);
+    assert_eq!(s.len(), 22);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
 }
 

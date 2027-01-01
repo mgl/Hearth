@@ -114,8 +114,8 @@ dropped, file storage, how long requests and the disk take, and errors logged. M
 single user. The Grafana dashboard and the alert rules are in
 [deploy/](https://github.com/mgl/hearth/blob/main/deploy/README.md#observability).
 
-Without a collector, the log is enough: an hourly `status` line, and a warning
-before a limit is reached.
+Without a collector, `hearth-server status` shows how the relay does, and the
+relay can [tell you of problems](../operate/) on your phone or in a messenger.
 
 ![Grafana dashboard of the relay under load](../../../assets/grafana-relay.png)
 
@@ -127,14 +127,16 @@ may not talk to each other: upgrade them together. A new third number (0.1.0 to
 0.1.1) breaks nothing. What breaks is marked **Breaking** in the
 [changelog](https://github.com/mgl/hearth/blob/main/CHANGELOG.md). Keep
 the data folder: the certificate, the queued messages and the files stay.
+[Look after a relay](../operate/#update-it) has the steps.
 
 ## Security
 
 - The relay holds no key that opens content: messages, files and voice are
   encrypted on the apps. What it does see is listed in
   [known limits](../../security/limits/).
-- Only open port 7443. The relay has no admin interface; metrics leave over
-  OTLP to the collector you configure.
+- Only open port 7443. Its [commands](../operate/) only work on the
+  machine itself, for who can read the data folder. Metrics leave over OTLP to
+  the collector you configure.
 - Limit who can reach it with your firewall if the relay is for a known
   group: anyone with the address can otherwise connect and use its storage
   within the limits above.

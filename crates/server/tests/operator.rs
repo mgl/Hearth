@@ -8,7 +8,10 @@ use hearth_server::admin::{self, Ask, Told};
 use hearth_server::config::AlertFormat;
 use hearth_server::{Config, health::Status};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+const TEN: Duration = Duration::from_secs(10);
 
 struct Folder(PathBuf);
 
@@ -51,13 +54,15 @@ async fn the_commands_reach_the_relay_that_runs() {
     assert!(none.to_string().contains("no relay runs"), "{none:#}");
     let server = hearth_server::start(config.clone()).await.unwrap();
     let mut here = Peer::new(server.addr).await;
+    let start = Instant::now();
     let s = loop {
         // from its first look on
         let s = status(&config).await;
         if s.disk.is_some() || cfg!(not(unix)) {
             break s;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(start.elapsed() < TEN, "it never looks");
+        tokio::time::sleep(Duration::from_millis(20)).await;
     };
     assert_eq!((s.name.as_str(), s.connections.used), ("Chess", 1));
     assert_eq!(s.connections.max, config.connections.max as u64);
@@ -88,6 +93,7 @@ async fn the_commands_reach_the_relay_that_runs() {
 
     // and it holds over a restart
     server.shutdown().await;
+    assert!(!dir.0.join("admin.json").exists());
     let stopped = admin::ask(&config, Ask::Status).await.unwrap_err();
     assert!(stopped.to_string().contains("no relay runs"), "{stopped:#}");
     let server = hearth_server::start(config.clone()).await.unwrap();
@@ -97,6 +103,61 @@ async fn the_commands_reach_the_relay_that_runs() {
     assert_eq!(back.next().await, ServerMsg::Health(Health::default()));
     admin::ask(&config, Ask::Maintenance(None)).await.unwrap();
     assert_eq!(back.sync().await, [], "nothing changed");
+
+    // what the disk refuses is told
+    std::fs::create_dir(dir.0.join("maintenance.json")).unwrap();
+    assert!(admin::ask(&config, Ask::Maintenance(None)).await.is_err());
+    server.shutdown().await;
+}
+
+/// Runs the program as an operator does: how it ends and what it says.
+async fn run(config: &Config, args: &[&str]) -> (i32, String) {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_hearth-server"));
+    command.args(args);
+    command.arg("--data").arg(config.data.as_ref().unwrap());
+    let run = tokio::task::spawn_blocking(move || command.output());
+    let out = run.await.unwrap().unwrap();
+    let text = [out.stdout, out.stderr].concat();
+    (out.status.code().unwrap(), String::from_utf8(text).unwrap())
+}
+
+#[tokio::test]
+async fn the_program_says_how_the_relay_does() {
+    let dir = Folder::new("program");
+    let mut config = config(&dir.0);
+    let (code, says) = run(&config, &["status"]).await;
+    assert!(code == 2 && says.contains("no relay runs"), "{code} {says}");
+    let server = hearth_server::start(config.clone()).await.unwrap();
+    let (code, says) = run(&config, &["status"]).await;
+    assert!(code == 0 && says.contains("All is well."), "{code} {says}");
+    let (code, says) = run(&config, &["status", "--json"]).await;
+    let json: serde_json::Value = serde_json::from_str(&says).unwrap();
+    assert_eq!((code, &json["name"]), (0, &"Chess".into()));
+
+    let args = ["maintenance", "--lasts", "1 hour", "--note", "a new disk"];
+    let (code, says) = run(&config, &args).await;
+    assert!(code == 0 && says.contains("over in 1 hour"), "{says}");
+    assert_eq!(
+        status(&config).await.maintenance.unwrap().note,
+        "a new disk"
+    );
+    assert_eq!(run(&config, &["maintenance", "--over"]).await.0, 0);
+    assert_eq!(status(&config).await.maintenance, None);
+    server.shutdown().await;
+
+    config.connections.max = 1;
+    let server = hearth_server::start(config.clone()).await.unwrap();
+    let _here = Peer::new(server.addr).await;
+    let start = Instant::now();
+    while status(&config).await.problems.is_empty() {
+        assert!(start.elapsed() < 2 * TEN, "nothing wrong is seen");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (code, says) = run(&config, &["status"]).await;
+    assert!(
+        code == 1 && says.contains("connections.max"),
+        "{code} {says}"
+    );
     server.shutdown().await;
 }
 
@@ -123,7 +184,8 @@ async fn who_has_not_the_secret_is_not_answered() {
 
 /// Takes one request: its content type and its body.
 async fn posted(listener: &tokio::net::TcpListener, status: &str) -> (String, String) {
-    let (mut stream, _) = listener.accept().await.unwrap();
+    let asked = tokio::time::timeout(TEN, listener.accept()).await;
+    let (mut stream, _) = asked.expect("no request").unwrap();
     let (read, mut write) = stream.split();
     let mut read = BufReader::new(read);
     let (mut kind, mut length) = (String::new(), 0);

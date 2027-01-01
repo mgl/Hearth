@@ -267,6 +267,8 @@ pub struct Engine {
     /// For how many seconds the relay keeps messages, once it said so.
     relay_keeps: Option<u64>,
     relay_keeps_files: Option<u64>,
+    /// How it does, as it said last.
+    relay_health: Health,
     anon_connected: bool,
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
@@ -428,6 +430,7 @@ impl Engine {
             woken_at: None,
             relay_keeps: None,
             relay_keeps_files: None,
+            relay_health: Health::default(),
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),

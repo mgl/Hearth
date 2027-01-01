@@ -31,6 +31,8 @@ services:
       HEARTH_FILES_STORAGE:
       HEARTH_FILES_KEEP:
       HEARTH_FILES_DAILY_UPLOAD:
+      HEARTH_ALERTS_URL:
+      HEARTH_ALERTS_FORMAT:
     volumes:
       - relay-data:/data
     read_only: true

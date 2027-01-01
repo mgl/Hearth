@@ -235,6 +235,7 @@ impl HearthApp {
             Event::File { conv, id, data } => self.on_file(conv, id, data, window, cx),
             Event::MaxFile(max) => self.max_file = Some(max),
             Event::KeepsMessages(secs) => self.keep_messages = Some(secs),
+            Event::RelayHealth(h) => self.relay_does(h),
             Event::KeepsFiles(secs) => self.keep_files = Some(secs),
             Event::Away { from, to } => self.tell_away(from, to, window, cx),
             Event::FileSaved { id, .. } => {

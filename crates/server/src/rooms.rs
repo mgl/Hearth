@@ -616,6 +616,20 @@ mod tests {
         assert_eq!(r.budget(t0 + Duration::from_secs(10)), MAX_WIRE);
     }
 
+    #[tokio::test]
+    async fn those_who_lose_much_are_counted() {
+        let rooms = Rooms::new(crate::Config::default().calls);
+        let (a, ..) = member(1);
+        let (b, ..) = member(2);
+        let (c, ..) = member(3);
+        for (m, lost) in [(&a, 9), (&b, 10), (&c, 50)] {
+            m.rate.lock().loss.add(100, lost);
+        }
+        let room = Arc::new(room(vec![a, b, c]));
+        rooms.rooms.lock().insert(room.id, room);
+        assert_eq!(rooms.listeners(), Late { late: 2, all: 3 });
+    }
+
     #[test]
     fn the_queue_holds_150_ms_at_the_measured_rate() {
         assert_eq!((QUEUE_MS, MIN_QUEUE), (150, 1500));

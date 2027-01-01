@@ -58,6 +58,8 @@ hearth-server --config relay.toml
 | `bucket.endpoint`, `.name`, `.region`, `.key`, `.secret` | | [an S3 bucket](../bucket/) for the files |
 | `cluster.nodes`, `.node`, `.secret` | | [several relays](../cluster/) that make one service |
 | `cluster.copy_files_after` | `5 minutes` | how long a relay is gone before its files are copied to another |
+| `alerts.url` | | where the relay [tells you of problems](../operate/#be-told-of-problems); empty: only in the log |
+| `alerts.format` | `text` | what that address expects: `text` (ntfy, `hearth-bot`), `slack` (also Mattermost and Rocket.Chat) or `discord` |
 | `log.level` | `info` | a level, or one per module: `info,quinn=warn`; `debug` shows the addresses of clients |
 | `log.format` | `text` | `text` or `json` |
 

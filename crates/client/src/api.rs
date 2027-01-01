@@ -14,7 +14,7 @@ use crate::group::Person;
 use crate::parts::{Act, ActOn, Answer, Parts};
 use crate::rights::{Access, Role, RoleId};
 use hearth_crypto::sender_key::GroupId;
-use hearth_proto::{IdentityKey, WakeAddress, WakeKey};
+use hearth_proto::{Health, IdentityKey, WakeAddress, WakeKey};
 use hearth_video::Source;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -1884,6 +1884,9 @@ pub enum Event {
     KeepsMessages(u64),
     /// For how many seconds it keeps files.
     KeepsFiles(u64),
+    /// How the relay does, after a change. It holds what was announced while
+    /// the relay is stopped.
+    RelayHealth(Health),
     /// Whether a passphrase now protects the profile (it is saved with it).
     Passphrase(bool),
     /// A copy of the profile, to keep in a file.

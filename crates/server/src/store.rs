@@ -1634,6 +1634,7 @@ pub(crate) mod tests {
         assert_eq!(store.queued(), (20, 190 + 4 - 9));
         assert!(Store::open(Some(&dir)).is_err(), "in use");
         store.synced().await.unwrap();
+        assert!(store.writes().take().all > 0);
         store.close().await;
         assert!(store.with(&B, |s| s.pending(&B)).await.is_err());
         assert!(store.synced().await.is_err());

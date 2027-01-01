@@ -33,6 +33,7 @@ impl Engine {
             self.dirty = true;
             self.max_file = MAX_FILE;
             self.st.last_there = 0;
+            self.relay_does(Health::default());
             self.upload_again();
         }
     }
@@ -58,6 +59,16 @@ impl Engine {
         if name != self.st.relay_names.announced {
             self.st.relay_names.announced = name;
             self.relay_named();
+        }
+    }
+
+    pub(super) fn relay_does(&mut self, mut health: Health) {
+        if let Some(m) = &mut health.maintenance {
+            m.note = clean(&m.note, MAX_NOTE, false);
+        }
+        if health != self.relay_health {
+            self.relay_health = health.clone();
+            self.emit(Event::RelayHealth(health));
         }
     }
 
@@ -157,6 +168,8 @@ impl Engine {
                 self.relay_keeps_files = Some(keep_files);
                 self.emit(Event::KeepsFiles(keep_files));
                 self.relay_says_its_name(&name);
+                // it says so next if something is wrong
+                self.relay_does(Health::default());
                 self.share_presence_again();
                 self.over_tcp = tcp;
                 // those for the last connection
@@ -375,6 +388,7 @@ impl Engine {
                     ));
                 }
             }
+            ServerMsg::Health(health) => self.relay_does(health),
             ServerMsg::OneTimeLow { .. } => self.upload_one_time(),
             ServerMsg::RoomPeers { room, peers } => self.room_peers(room, peers),
             ServerMsg::RateCap {

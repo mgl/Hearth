@@ -72,6 +72,31 @@ groups:
             One write in 20 takes more than {{ $value | humanizeDuration }},
             and each message waits for one.
 
+      - alert: HearthRelaySlow
+        expr: hearth_relay_slow > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} is slow"
+          description: >-
+            People wait longer than they should, and their app tells them so.
+            `hearth-server status` says what the relay lacks.
+
+      - alert: HearthRelayDiskNearlyFull
+        expr: |
+          1 - hearth_relay_disk_used_bytes / hearth_relay_disk_size_bytes < 0.1
+          and hearth_relay_disk_size_bytes - hearth_relay_disk_used_bytes < 5 * 1024 ^ 3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The disk of relay {{ $labels.instance }} is nearly full"
+          description: >-
+            {{ $value | humanizePercentage }} is left. The oldest files go
+            early, then new ones are refused, to keep room for messages. Free
+            some space, or lower `files.storage`.
+
       - alert: HearthRelayBucketFailing
         expr: sum by (job, instance, operation) (increase(hearth_relay_storage_duration_seconds_count{operation=~"bucket_.*", result="failed"}[15m])) > 3
         labels:

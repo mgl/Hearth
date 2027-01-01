@@ -36,6 +36,7 @@ mod backup;
 mod bots;
 mod calls;
 mod cards;
+mod condition;
 mod conversation;
 #[cfg(not(target_arch = "wasm32"))]
 mod detached;
@@ -422,6 +423,9 @@ pub struct HearthApp {
     max_file: Option<u64>,
     /// For how many seconds it keeps the messages of who is away.
     keep_messages: Option<u64>,
+    /// How it does, and what of it the user has closed.
+    relay_health: Health,
+    health_seen: Health,
     /// Files to save as soon as they arrive.
     save_when_ready: HashSet<MsgId>,
     /// What the antivirus says of those saved.
@@ -636,6 +640,8 @@ impl HearthApp {
             asked: HashSet::new(),
             max_file: None,
             keep_messages: None,
+            relay_health: Health::default(),
+            health_seen: Health::default(),
             saving: HashMap::new(),
             scans: HashMap::new(),
             lookup: None,
