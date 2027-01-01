@@ -36,6 +36,8 @@ impl Engine {
             self.emit(Event::IncomingCall { call, from });
         }
         self.emit_call();
+        self.tell_rounds();
+        self.emit(Event::Preparing(self.opening.files));
     }
 
     /// How the connection is doing. How long the relay takes to answer, which
@@ -54,6 +56,10 @@ impl Engine {
     pub(super) fn is_busy(&self) -> bool {
         self.dirty
             || !self.held.is_empty()
+            || self.send_again.is_some()
+            || !self.newcomers.is_empty()
+            // nothing moves without the relay
+            || self.anon_connected && !self.rounds.is_empty()
             || self.call.is_some()
             || !self.ringing.is_empty()
             || self.notes.is_busy()
@@ -66,6 +72,9 @@ impl Engine {
 
     /// What is looked at a few times a second.
     pub(super) fn tick(&mut self) {
+        self.send_more();
+        self.name_newcomers(Some(Instant::now()));
+        self.rounds_go_on(Instant::now());
         self.notes_progress();
         self.ring();
         self.sounds_progress();
@@ -110,6 +119,7 @@ mod tests {
         );
         b.e.peer_calls(*PEER, now_millis(), call);
         b.e.command(Command::StartCall(*PEER));
+        b.e.opening.files = 2;
         told(&mut b);
 
         b.e.command(Command::Watch(true));
@@ -129,6 +139,7 @@ mod tests {
             Event::Connection(ConnState::Connected { rtt_ms: 20, .. })
         )));
         assert!(has(|e| matches!(e, Event::MaxFile(MAX_FILE))));
+        assert!(has(|e| matches!(e, Event::Preparing(2))));
         assert!(has(|e| matches!(e, Event::KeepsMessages(3600))));
         assert!(has(
             |e| matches!(e, Event::Call(Some(c)) if c.conv == *DIRECT)

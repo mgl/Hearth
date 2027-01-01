@@ -248,9 +248,27 @@ impl HearthApp {
         }
     }
 
+    /// Save a message's file, once the user knows that it is a program if it
+    /// is one from someone else.
+    pub(super) fn save(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
+        let name = m.attachment.as_ref().map_or("", |a| &a.name);
+        match caution::program(name).filter(|_| !m.outgoing) {
+            Some(program) => {
+                let asked = Modal::Program(Box::new(m.clone()), program);
+                self.open_modal(asked, window, cx)
+            }
+            None => self.save_now(m, window, cx),
+        }
+    }
+
     /// Save a message's file where the user chooses.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn save(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_now(
+        &mut self,
+        m: &MessageView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(a) = &m.attachment else { return };
         // a folder on a disk that is gone, for one, is asked again
         let folder = self.preferences.downloads.as_ref().filter(|d| d.is_dir());
@@ -290,7 +308,12 @@ impl HearthApp {
     /// Hand a message's file to the browser's downloads; fetches it first
     /// when needed.
     #[cfg(target_arch = "wasm32")]
-    pub(super) fn save(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_now(
+        &mut self,
+        m: &MessageView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(a) = m.attachment.clone() else {
             return;
         };
@@ -739,6 +762,16 @@ pub(super) fn file_card(
         _ if let Offers::Play(Some(why)) = &offers => {
             (format!("{} · {why}", fmt_size(a.size)).into(), p.muted_fg)
         }
+        // the end of a long name does not show
+        _ if let Some(program) = caution::program(&a.name) => (
+            t!(
+                "%{size} · Program (.%{end})",
+                size = fmt_size(a.size),
+                end = program.end
+            )
+            .into(),
+            p.muted_fg,
+        ),
         _ => (fmt_size(a.size).into(), p.muted_fg),
     };
     let refused = matches!(offers, Offers::Play(Some(_)));

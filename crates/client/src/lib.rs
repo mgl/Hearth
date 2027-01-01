@@ -10,11 +10,13 @@ pub mod api;
 mod audio;
 mod backups;
 mod calls;
+pub mod caution;
 mod clean;
 pub mod commands;
 mod congestion;
 mod content;
 pub mod decoded;
+mod delta;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;
 mod engine;
@@ -60,8 +62,10 @@ mod web;
 pub mod fuzz {
     pub use crate::admins::Admin;
     pub use crate::content::{
-        Beat, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part, Said,
+        Beat, Card, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part,
+        Said,
     };
+    pub use crate::delta::GroupDelta;
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;
     pub use crate::rights::BotAccess;
@@ -79,7 +83,7 @@ pub use hearth_crypto::{identity_to_string, parse_identity};
 pub use hearth_proto::{IdentityKey, WakeAddress, WakeKey, now_millis};
 pub use hearth_video::Source;
 pub use photo::{Look, look};
-pub use picture::{make_picture, preview};
+pub use picture::{Make, make_picture, preview};
 pub use profiles::{MAX_RELAYS, Profiles};
 pub use rights::{Access, Channel, ROLE_COLORS, Role, RoleId, Room};
 #[cfg(not(target_arch = "wasm32"))]
@@ -95,7 +99,7 @@ use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{start_remote, video_worker_main, worker_main};
+pub use web::{make_aside, picture_worker_main, start_remote, video_worker_main, worker_main};
 
 /// Handle owned by the UI. Cheap to clone; all methods are non-blocking.
 #[derive(Clone)]

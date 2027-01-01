@@ -5,8 +5,8 @@
 
 use hearth_client::commands::BotCommand;
 use hearth_client::fuzz::{
-    Admin, Beat, Bench, BotAccess, Change, DirectContent, FileRef, GroupContent, GroupState,
-    Message, Own, Part, Said,
+    Admin, Beat, Bench, BotAccess, Card, Change, DirectContent, FileRef, GroupContent, GroupDelta,
+    GroupState, Message, Own, Part, Said,
 };
 use hearth_client::{
     Access, Audience, Callers, Channel, Command, ConvAlerts, ConvId, GroupId, GroupInvite,
@@ -119,16 +119,17 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 let key = keys
                     .entry((from, group))
                     .or_insert_with(OwnSenderKey::generate);
-                bench.group_message(key.encrypt(group, from, &[me], &encode(&c).unwrap()));
+                let m = bench.sealed_by(key, group, from, &encode(&c).unwrap());
+                bench.group_message(m);
             };
-            match what % 30 {
+            match what % 32 {
                 0 | 1 => {
                     let message = Message {
                         reply: (b % 2 == 0).then(|| Reply {
                             to: [a >> 2 & 3; 16],
                             quote: (b % 4 == 0).then(|| name.clone()),
                         }),
-                        file: (what % 30 == 1).then(|| file(b)),
+                        file: (what % 32 == 1).then(|| file(b)),
                         lifetime: (b % 3 == 0).then_some(b.into()),
                         ..Message::text(id, ts, name)
                     };
@@ -208,9 +209,15 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         secret: [who >> 6; 32],
                         lifetime: (b % 3 == 0).then_some(b.into()),
                         past: a < 128,
+                        gone: vec![[a; 4]; usize::from(a % 2)],
+                        era: 0,
                     };
-                    match b % 8 {
-                        5 => bench.own(Own::Group(state)),
+                    let old = bench.state_of(&group);
+                    let delta = old.and_then(|old| GroupDelta::between(old, &state));
+                    match (b % 8, delta) {
+                        (5, _) => bench.own(Own::Group(state)),
+                        (6, Some(d)) => bench.direct(from, DirectContent::GroupChanged(d)),
+                        (7, Some(d)) => say(bench, GroupContent::Changed(Box::new(d))),
                         _ => bench.direct(from, DirectContent::GroupState(state)),
                     }
                 }
@@ -276,14 +283,14 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 }
                 7 | 8 if b % 4 == 0 => {
                     let change = change(b >> 2, name);
-                    match what % 30 {
+                    match what % 32 {
                         7 => bench.direct(from, DirectContent::Change { id, change }),
                         _ => say(bench, GroupContent::Change { id, change }),
                     }
                 }
                 7 | 8 => {
                     let message = Message {
-                        file: (what % 30 == 8).then(|| file(b)),
+                        file: (what % 32 == 8).then(|| file(b)),
                         ..Message::text(id, ts, name.clone())
                     };
                     let channel = name;
@@ -541,6 +548,38 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                             };
                             bench.direct(from, DirectContent::ToBot { group, content })
                         }
+                    }
+                }
+                30 | 31 => {
+                    let commands = vec![BotCommand {
+                        name: name.clone(),
+                        about: name.clone(),
+                    }];
+                    let commands = (b % 8 < 4).then_some(commands);
+                    let cards = vec![Card {
+                        id: other,
+                        name: name.clone(),
+                        commands: commands.clone(),
+                    }];
+                    let status = (b % 2 == 0).then(|| Status {
+                        text: name.clone(),
+                        until: Some(ts),
+                    });
+                    match (what % 32, a >> 2 & 3) {
+                        (30, 0) => bench.direct(from, DirectContent::WhichGroup { group }),
+                        (30, _) => bench.direct(from, DirectContent::Cards { group, cards }),
+                        (_, 0) => say(bench, GroupContent::Status(status)),
+                        (_, 1) => say(bench, GroupContent::Cards(cards)),
+                        (_, 2) => say(bench, GroupContent::Voice(Some(name))),
+                        _ => say(
+                            bench,
+                            GroupContent::Member {
+                                name,
+                                picture: None,
+                                status,
+                                commands,
+                            },
+                        ),
                     }
                 }
                 21 if a % 2 == 0 => bench.command(Command::AddContact { id: from, name }),

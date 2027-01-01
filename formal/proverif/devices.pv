@@ -7,15 +7,19 @@
    crates/client/src/engine/devices.rs (speaker), crates/client/src/engine/
    linking.rs (Ask::Hello, Answer::Root, Ask::Join, Answer::Profile).
 
-   Alice's main device holds her root key, whose public half is her ID,
-   and signs the list of the keys of her devices. The ID of a device is a
-   hash of its keys and of the root it belongs to, and every signature it
-   makes covers it (signature.pv). To add a device, the main device shows a
+   Alice's main device holds her root key, whose ID people share, and signs
+   the list of the keys of her devices: for each, its Ed25519 key and the
+   hash of all its keys (Device). An ID is the Ed25519 key moved by a hash
+   of all that it stands for (signature.pv); that of a device stands for its
+   keys and for the root it belongs to, and every signature it makes covers
+   it. The one signature of this model is the pair that signature.pv
+   proves, which a quantum computer does not forge: the attacker has one
+   here, and finds the number behind any point. To add a device, the main device shows a
    code; Alice types it on the new one (a private channel: her eyes). From
    the code come the keys that seal what the two devices say through the
    relay:
-     new:  Hello(device key)            main: Root(ID)
-     new:  Join(device key)             main: signs the new list,
+     new:  Hello(device keys)           main: Root(ID)
+     new:  Join(device keys)            main: signs the new list,
                                               Profile(copy of the profile)
    Mallory has a root of her own and devices of her own, and plays the
    relay. Bob checks lists against the ID that Alice gave him, then takes
@@ -35,107 +39,149 @@
    Variant code-leaks: Mallory sees the code (expected: 3 and 4 fail; the
    code is the secret of the exchange). Mutants: m-no-owner (the ID of a
    device does not say to whom it belongs), m-no-root-sig (Bob does not
-   check that the root signed the list).
+   check that the root signed the list), m-tweak-no-point (the number that
+   moves the Ed25519 key of a list is a hash of the hash of the keys, not
+   of that key itself: Mallory lists, with the hash of keys of her own, the
+   Ed25519 key that gives the ID of Alice's device).
 
    The main device also refuses a Join from another device than the one
    that said Hello: without the code, nobody else can send one, so the
    model needs that check for none of its properties. *)
 
+(* two points added, or one taken from the other, by whoever has them *)
+reduc forall x: scalar, y: scalar; plus(pk(x), pk(y)) = pk(add(x, y)).
+reduc forall x: scalar, y: scalar; minus(pk(x), pk(y)) = pk(sub(x, y)).
+
 free rA: sigkey [private].       (* Alice's root key *)
 free dA1, dA2: sigkey [private]. (* her main device, and the new one *)
+free eR, e1, e2: scalar [private]. (* the Ed25519 numbers of the three *)
 free eyes: channel [private].    (* the code, read on one screen and typed on the other *)
-const ctx_list, ctx_id, ctx_owner, ctx_say, v1, v2, info_ask, info_answer,
-      hello, join, root, profile, none: bitstring.
+const ctx_list, ctx_keys, ctx_id, ctx_point, ctx_owner, ctx_say, v1, v2, info_ask,
+      info_answer, hello, join, root, profile, none, nobody: bitstring.
 
-event RootSigned(verkey, verkey).
-event Accepted(verkey, verkey).
-event Says(verkey, verkey, bitstring).
-event Heard(verkey, verkey, bitstring).
-event Joins(verkey, verkey).
-event Adds(verkey, verkey).
-event Answers(verkey, verkey, bitstring).
-event Takes(verkey, verkey, bitstring).
+(* a root, then a device: its ID as a device of that root *)
+event RootSigned(point, point).
+event Accepted(point, point).
+(* a root, then the key of a device *)
+event Says(point, verkey, bitstring).
+event Heard(point, verkey, bitstring).
+(* a root, then the keys of a device as a list has them *)
+event Joins(point, bitstring).
+event Adds(point, bitstring).
+event Answers(bitstring, point, bitstring).
+event Takes(bitstring, point, bitstring).
+(* Alice's ID *)
+event Alice(point).
 
-query r: verkey, d: verkey, p: bitstring, x: bitstring;
-  event(Accepted(vk(rA), d)) ==> event(RootSigned(vk(rA), d));
+query r: point, d: point, k: bitstring, p: bitstring, x: bitstring;
+  event(Accepted(r, d)) && event(Alice(r)) ==> event(RootSigned(r, d));
   event(Heard(r, vk(dA2), x)) ==> event(Says(r, vk(dA2), x));
-  event(Adds(vk(rA), d)) ==> event(Joins(vk(rA), d));
-  event(Takes(vk(dA2), r, p)) ==> event(Answers(vk(dA2), r, p));
-  attacker(p) && event(Answers(d, r, p));
-  event(Takes(vk(dA2), r, p));
+  event(Adds(r, k)) ==> event(Joins(r, k));
+  event(Takes(k, r, p)) ==> event(Answers(k, r, p));
+  attacker(p) && event(Answers(k, r, p));
+  event(Takes(k, r, p));
   event(Heard(r, vk(dA2), x)).
 
-(* device_id. Its owner travels as a hash of the root and the keys, so that
-   the public key does not show the root to the relay. *)
-letfun owner(r: verkey, d: verkey) = hash((ctx_owner, r, d)).
-letfun id_owned(d: verkey, o: bitstring) = hash((ctx_id, d, o)).  (*-m-no-owner*)
+(* hash_keys, owner_of, id_owned, device_id. The owner of a device travels
+   as a hash of the root and the keys, so that the public key does not show
+   the root to the relay. *)
+letfun keys_of(e: point, d: verkey) = hash((ctx_keys, e, d)).
+letfun owner(r: point, keys: bitstring) = hash((ctx_owner, r, keys)).
+letfun all(keys: bitstring, o: bitstring) = hash((ctx_id, keys, o)).  (*-m-no-owner*)
 (*+m-no-owner
-letfun id_owned(d: verkey, o: bitstring) = hash((ctx_id, d)).
+letfun all(keys: bitstring, o: bitstring) = hash((ctx_id, keys)).
 *)
-letfun list1(rk: sigkey, v: bitstring, d1: verkey) = sign(rk, (ctx_list, vk(rk), v, d1)).
-letfun list2(rk: sigkey, v: bitstring, d1: verkey, d2: verkey) = sign(rk, (ctx_list, vk(rk), v, d1, d2)).
+letfun id_owned(e: point, keys: bitstring, o: bitstring) =      (*-m-tweak-no-point*)
+  moved(e, number((ctx_point, e, all(keys, o)))).               (*-m-tweak-no-point*)
+(*+m-tweak-no-point
+letfun id_owned(e: point, keys: bitstring, o: bitstring) =
+  moved(e, number((ctx_point, all(keys, o)))).
+*)
+letfun device_id(r: point, e: point, keys: bitstring) = id_owned(e, keys, owner(r, keys)).
+(* a list of one or two devices, signed as everything is: with the ID *)
+letfun list1(rk: sigkey, r: point, v: bitstring, d1: bitstring) = sign(rk, (ctx_list, r, v, d1)).
+letfun list2(rk: sigkey, r: point, v: bitstring, d1: bitstring, d2: bitstring) =
+  sign(rk, (ctx_list, r, v, d1, d2)).
 
 (* LinkCode: each way has its own key, from the code alone; no associated
    data, the kind of message is inside (the Ask and Answer enums) *)
 letfun ask_key(code: bitstring) = hkdf(code, code, info_ask).
 letfun answer_key(code: bitstring) = hkdf(code, code, info_answer).
 
-let Main =
+let Main(idA: point, dev1: bitstring) =
   new code: bitstring; new copy: bitstring;
   (* the list before *)
-  event RootSigned(vk(rA), vk(dA1));
-  out(c, (vk(rA), v1, vk(dA1), list1(rA, v1, vk(dA1))));
+  let (m1: point, mk1: bitstring) = dev1 in
+  event RootSigned(idA, device_id(idA, m1, mk1));
+  out(c, (pk(eR), vk(rA), v1, dev1, list1(rA, idA, v1, dev1)));
   out(eyes, code);
   (*+code-leaks
   out(c, code);
   *)
   in(c, sealed1: bitstring);
-  let (=hello, d: verkey) = open(ask_key(code), none, sealed1) in
-  out(c, aead(answer_key(code), none, (root, vk(rA))));
+  let (=hello, d: bitstring) = open(ask_key(code), none, sealed1) in
+  out(c, aead(answer_key(code), none, (root, idA)));
   in(c, sealed2: bitstring);
-  let (=join, d2: verkey) = open(ask_key(code), none, sealed2) in
+  let (=join, d2: bitstring) = open(ask_key(code), none, sealed2) in
   if d2 = d then
-  event Adds(vk(rA), d2);
-  event RootSigned(vk(rA), vk(dA1));
-  event RootSigned(vk(rA), d2);
-  out(c, (vk(rA), v2, vk(dA1), d2, list2(rA, v2, vk(dA1), d2)));
-  event Answers(d, vk(rA), copy);
+  let (n2: point, nk2: bitstring) = d2 in
+  event Adds(idA, d2);
+  event RootSigned(idA, device_id(idA, n2, nk2));
+  out(c, (pk(eR), vk(rA), v2, dev1, d2, list2(rA, idA, v2, dev1, d2)));
+  event Answers(d, idA, copy);
   out(c, aead(answer_key(code), none, (profile, copy))).
 
-let New =
+let New(dev2: bitstring) =
   in(eyes, code: bitstring);
-  out(c, aead(ask_key(code), none, (hello, vk(dA2))));
+  out(c, aead(ask_key(code), none, (hello, dev2)));
   in(c, sealed1: bitstring);
-  let (=root, r: verkey) = open(answer_key(code), none, sealed1) in
-  event Joins(r, vk(dA2));
-  out(c, aead(ask_key(code), none, (join, vk(dA2))));
+  let (=root, r: point) = open(answer_key(code), none, sealed1) in
+  event Joins(r, dev2);
+  out(c, aead(ask_key(code), none, (join, dev2)));
   in(c, sealed2: bitstring);
   let (=profile, p: bitstring) = open(answer_key(code), none, sealed2) in
-  event Takes(vk(dA2), r, p);
+  event Takes(dev2, r, p);
   (* from now on it speaks for r *)
-  let o = owner(r, vk(dA2)) in
+  let (e: point, keys: bitstring) = dev2 in
+  let o = owner(r, keys) in
+  let id = id_owned(e, keys, o) in
   ! in(c, m: bitstring);
     event Says(r, vk(dA2), m);
-    out(c, (vk(dA2), o, sign(dA2, (ctx_say, id_owned(vk(dA2), o), m)))).
+    out(c, (pk(e2), vk(dA2), o, sign(dA2, (ctx_say, id, m)))).
 
-(* d signs m, and is on a list of r *)
-let Hears(r: verkey, d: verkey) =
-  in(c, (o: bitstring, m: bitstring, sig: bitstring));
-  if id_owned(d, o) = id_owned(d, owner(r, d)) then
-  if checksig(d, (ctx_say, id_owned(d, o), m), sig) = true then
-  event Heard(r, d, m).
+(* someone signs m with the public key that they show, and their ID is that
+   of the device d of a list of r: identity::verify, then speaker *)
+let Hears(r: point, d: point) =
+  in(c, (e: point, k: verkey, o: bitstring, m: bitstring, sig: bitstring));
+  let id = id_owned(e, keys_of(e, k), o) in
+  if checksig(k, (ctx_say, id, m), sig) = true then
+  if id = d then
+  event Heard(r, k, m).
 
-(* Bob, given an ID, checks a list of one or two devices *)
+(* Bob, given an ID, checks a list of one or two devices that comes with a
+   public key: SignedDevices::verify *)
 let Bob =
-  ! in(c, (r: verkey, v: bitstring, d1: verkey, sig: bitstring));
-    if checksig(r, (ctx_list, r, v, d1), sig) = true then  (*-m-no-root-sig*)
-    event Accepted(r, d1);
-    Hears(r, d1)
-  | ! in(c, (r: verkey, v: bitstring, d1: verkey, d2: verkey, sig: bitstring));
-    if checksig(r, (ctx_list, r, v, d1, d2), sig) = true then  (*-m-no-root-sig*)
-    event Accepted(r, d1); event Accepted(r, d2);
-    Hears(r, d2).
+  ! in(c, (r: point, e: point, k: verkey, v: bitstring, d1: bitstring, sig: bitstring));
+    if id_owned(e, keys_of(e, k), nobody) = r then
+    if checksig(k, (ctx_list, r, v, d1), sig) = true then  (*-m-no-root-sig*)
+    let (p1: point, k1: bitstring) = d1 in
+    let i1 = device_id(r, p1, k1) in
+    event Accepted(r, i1);
+    Hears(r, i1)
+  | ! in(c, (r: point, e: point, k: verkey, v: bitstring, d1: bitstring, d2: bitstring, sig: bitstring));
+    if id_owned(e, keys_of(e, k), nobody) = r then
+    if checksig(k, (ctx_list, r, v, d1, d2), sig) = true then  (*-m-no-root-sig*)
+    let (p1: point, k1: bitstring) = d1 in
+    let (p2: point, k2: bitstring) = d2 in
+    let i1 = device_id(r, p1, k1) in
+    let i2 = device_id(r, p2, k2) in
+    event Accepted(r, i1); event Accepted(r, i2);
+    Hears(r, i2).
 
 process
-  out(c, (vk(rA), vk(dA1), vk(dA2)));
-  (Main | New | Bob)
+  let idA = id_owned(pk(eR), keys_of(pk(eR), vk(rA)), nobody) in
+  let dev1 = (pk(e1), keys_of(pk(e1), vk(dA1))) in
+  let dev2 = (pk(e2), keys_of(pk(e2), vk(dA2))) in
+  event Alice(idA);
+  out(c, (idA, pk(eR), vk(rA), pk(e1), vk(dA1), pk(e2), vk(dA2)));
+  (Main(idA, dev1) | New(dev2) | Bob | EdQuantumComputer)

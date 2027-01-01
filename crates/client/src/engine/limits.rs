@@ -128,7 +128,7 @@ impl Engine {
     fn reader(&self, o: &OutboxItem) -> ConvId {
         match (o.msg, &o.to[..]) {
             (Some((conv @ ConvId::Group(_), _)), _) => conv,
-            (_, [one, ..]) => ConvId::Direct(self.owner(one).unwrap_or(*one)),
+            (_, [(one, _), ..]) => ConvId::Direct(self.owner(one).unwrap_or(*one)),
             (Some((conv, _)), []) => conv,
             (None, []) => ConvId::Direct(self.me()),
         }

@@ -54,6 +54,7 @@ impl HearthApp {
             }
             _ => None,
         };
+        self.on_copied(None);
         self.linking = step;
     }
 
@@ -169,9 +170,10 @@ impl HearthApp {
                                 .on_click(self.sends(Command::CancelLinking)),
                         ),
                 ),
-            LinkStep::Copying => {
-                v_flex().child(note(t!("Copying your profile to the new device…"), p))
-            }
+            LinkStep::Copying => v_flex()
+                .gap_3()
+                .child(note(t!("Copying your profile to the new device…"), p))
+                .children(self.copy_bar()),
             LinkStep::Idle | LinkStep::Waiting | LinkStep::Compare { .. } if main => h_flex()
                 .child(
                     Button::new("device-link")
@@ -247,6 +249,7 @@ impl HearthApp {
                     .gap_4()
                     .children(check)
                     .child(note(text, p))
+                    .children(self.copy_bar())
                     .when(idle, |d| {
                         d.child(entry(t!("Code"), Input::new(code), p)).child(entry(
                             t!("Name of this device"),

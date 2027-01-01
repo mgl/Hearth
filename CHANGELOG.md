@@ -19,6 +19,12 @@ The first release. Hearth has:
 - **Roles and moderation** in groups: roles with a color, channels that only some
   read or write in, moderators who delete messages, remove and ban members. Who
   joins gets the last 200 messages and the pinned ones, if the group wants it.
+- **Large groups**: up to 1,000 members, 100 channels, 50 voice rooms and 50
+  roles. A message costs each member the same whatever their number.
+- **What takes time shows how far it is**, and never holds the window: the
+  invitations of a large group and the first message there, member by member,
+  photos being prepared, files, the copy of a profile to another device, backups
+  and passphrases.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, quoted, selected and copied, marked as unread, or set to disappear.
   Read receipts, off by default. The pictures, files and pinned messages of each
@@ -76,7 +82,8 @@ The first release. Hearth has:
 - **Protection against abuse**: limits for each network on the relay, a mailbox
   that strangers cannot fill, and an app that neither a flood nor a message made
   to crash it stops. Whoever sends or misses a message that a limit stopped is
-  told.
+  told. Hearth warns before it opens a link that passes for another site, or saves
+  a file that can run a program.
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
   names a whole group, and each member decides whether it counts. Browsers and

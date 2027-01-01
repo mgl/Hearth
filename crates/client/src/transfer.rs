@@ -163,19 +163,18 @@ pub fn view(f: &FileRef) -> AttachmentView {
 /// Reports progress to the UI at most every [`PROGRESS_EVERY`].
 struct Progress {
     events: async_channel::Sender<Event>,
-    conv: ConvId,
-    id: MsgId,
+    /// The message it is of, or none for the copy of a profile.
+    of: Option<(ConvId, MsgId)>,
     total: u64,
     last: Option<Instant>,
 }
 
 impl Progress {
-    /// Of a transfer that no conversation shows.
-    fn untold(total: u64) -> Self {
+    /// Of the copy of a profile, for another of our devices.
+    fn of_copy(events: async_channel::Sender<Event>, total: u64) -> Self {
         Self {
-            events: async_channel::bounded(1).0, // nobody receives
-            conv: ConvId::Direct([0; 32]),
-            id: [0; 16],
+            events,
+            of: None,
             total,
             last: None,
         }
@@ -187,11 +186,15 @@ impl Progress {
             return;
         }
         self.last = Some(now);
-        let _ = self.events.try_send(Event::Transfer {
-            conv: self.conv,
-            id: self.id,
-            done,
-            total: self.total,
+        let total = self.total;
+        let _ = self.events.try_send(match self.of {
+            Some((conv, id)) => Event::Transfer {
+                conv,
+                id,
+                done,
+                total,
+            },
+            None => Event::Copied { done, total },
         });
     }
 }
@@ -539,9 +542,13 @@ async fn fetch(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec<u8
 }
 
 /// Seal `data` for another of our devices and leave it on the relay.
-pub async fn give(wallet: &Wallet, data: Vec<u8>) -> Result<FileRef, Text> {
+pub async fn give(
+    wallet: &Wallet,
+    data: Vec<u8>,
+    events: async_channel::Sender<Event>,
+) -> Result<FileRef, Text> {
     let (size, file) = (data.len() as u64, OutFile::from_bytes("", data));
-    let mut progress = Progress::untold(size);
+    let mut progress = Progress::of_copy(events, size);
     let parts = upload(wallet, &file, Vec::new(), &mut progress, |_| {}).await?;
     Ok(FileRef {
         parts,
@@ -554,11 +561,15 @@ pub async fn give(wallet: &Wallet, data: Vec<u8>) -> Result<FileRef, Text> {
 }
 
 /// Fetch what another of our devices left ([`give`]).
-pub async fn take(net: &Net, f: &FileRef) -> Result<Vec<u8>, Text> {
+pub async fn take(
+    net: &Net,
+    f: &FileRef,
+    events: async_channel::Sender<Event>,
+) -> Result<Vec<u8>, Text> {
     if f.size > MAX_IN_MEMORY || f.parts.len() != part_count(f.size) {
         return Err("it is too large.".to_string().into());
     }
-    fetch(net, f, &mut Progress::untold(f.size)).await
+    fetch(net, f, &mut Progress::of_copy(events, f.size)).await
 }
 
 /// What a transfer needs to run and to tell how it goes.
@@ -571,11 +582,10 @@ pub struct Context {
 }
 
 impl Context {
-    fn progress(&self, (conv, id): (ConvId, MsgId), total: u64) -> Progress {
+    fn progress(&self, of: (ConvId, MsgId), total: u64) -> Progress {
         Progress {
             events: self.events.clone(),
-            conv,
-            id,
+            of: Some(of),
             total,
             last: None,
         }
@@ -802,8 +812,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let p = Progress {
             events: tx,
-            conv: ConvId::Direct([3; 32]),
-            id: [9; 16],
+            of: Some((ConvId::Direct([3; 32]), [9; 16])),
             total: 100,
             last: None,
         };
@@ -1085,13 +1094,24 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn what_a_device_leaves_another_takes_unless_too_large() {
         let (net, _) = relay(Relay::default());
-        let mut left = give(&wallet(&net), content()).await.unwrap();
-        assert_eq!(take(&net, &left).await.unwrap(), content());
+        let (tx, told) = async_channel::unbounded();
+        let mut left = give(&wallet(&net), content(), tx.clone()).await.unwrap();
+        let size = content().len() as u64;
+        let last = |told: &async_channel::Receiver<Event>| {
+            let all: Vec<_> = std::iter::from_fn(|| told.try_recv().ok()).collect();
+            match all.last() {
+                Some(Event::Copied { done, total }) => (*done, *total),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(last(&told), (size, size), "how far it is");
+        assert_eq!(take(&net, &left, tx.clone()).await.unwrap(), content());
+        assert_eq!(last(&told), (size, size));
         let max = MAX_IN_MEMORY;
         for (size, says) in [(max, "no longer"), (max + 1, "too large")] {
             (left.size, left.parts) = (size, vec![MISSING; 2]);
             assert!(
-                take(&net, &left)
+                take(&net, &left, tx.clone())
                     .await
                     .unwrap_err()
                     .to_string()

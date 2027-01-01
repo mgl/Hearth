@@ -163,9 +163,9 @@ async fn messages_calls_and_connections_are_counted() {
     let mut woken = Vec::new();
     for req in 10..110 {
         let to = Recipient {
-            who,
             pass: Some(common::PASS),
             wake: true,
+            ..who.into()
         };
         let (to, payload) = (vec![to], vec![0]);
         anon.send(&ClientMsg::Send { req, to, payload }).await;

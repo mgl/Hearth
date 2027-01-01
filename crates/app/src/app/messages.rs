@@ -509,10 +509,9 @@ impl HearthApp {
                 .object_fit(gpui::ObjectFit::Cover)
         });
         let url = preview.url.clone();
+        let opens = !self.is_request(m.conv);
         // the site as the link names it: what it says of itself may be a lie
-        let site = url.split("//").nth(1).unwrap_or_default();
-        let site = site.split(['/', '?', '#']).next().unwrap_or_default();
-        let site = site.rsplit('@').next().unwrap_or_default().to_string();
+        let site = caution::target(&url).map_or_else(String::new, |t| t.site);
         let texts = v_flex()
             .flex_1()
             .min_w_0()
@@ -530,7 +529,6 @@ impl HearthApp {
             });
         h_flex()
             .id(SharedString::from(format!("link-{}", hex(&id))))
-            .pressable(Role::Link, preview.title.clone(), p)
             .w(px(440.))
             .max_w_full()
             .items_start()
@@ -540,13 +538,16 @@ impl HearthApp {
             .border_1()
             .border_color(p.border)
             .bg(p.muted.opacity(0.3))
-            .cursor_pointer()
-            .hover(|s| s.bg(p.muted.opacity(0.6)))
             .child(texts)
             .children(picture)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.open_link(&url, window, cx);
-            }))
+            .when(opens, |d| {
+                d.pressable(Role::Link, preview.title.clone(), p)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.muted.opacity(0.6)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_link(&url, window, cx);
+                    }))
+            })
     }
 
     /// A message; `grouped` with the one before, it does not name its author.
@@ -785,12 +786,20 @@ impl HearthApp {
         })
     }
 
-    /// Follow a link of a message.
+    /// Follow a link of a message, once the user knows where it leads if it
+    /// may lie about that.
     pub(super) fn open_link(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) {
         match Link::parse(link) {
             Some(invite) => self.open_add_contact(Some(invite), window, cx),
             None if link.starts_with("hearth") => {}
-            None => cx.open_url(link),
+            None => match caution::target(link) {
+                Some(to) if to.doubt.is_some() => self.open_modal(Modal::Link(to), window, cx),
+                Some(to) => cx.open_url(&to.url),
+                None => window.push_notification(
+                    Notification::warning(t!("This link is not a valid address.")),
+                    cx,
+                ),
+            },
         }
     }
 

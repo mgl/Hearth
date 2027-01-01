@@ -45,6 +45,10 @@ It:
   wrote;
 - never lets one member push the messages of the others out of a group;
 - asks before it joins more than 50 groups of one contact;
+- shows where a link really leads before it opens one that passes for another, and
+  opens none from a stranger;
+- warns before it saves a program, and marks files as coming from the internet on
+  Windows;
 - drops a message that makes it fail, instead of stopping at each start (not in
   the browser);
 - removes from names the invisible characters and those that change the

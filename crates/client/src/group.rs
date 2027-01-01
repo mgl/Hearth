@@ -6,11 +6,13 @@
 use crate::admins;
 use crate::api::{ConvAlerts, MAX_BANNED, MAX_CHANNELS, MAX_MEMBERS, MAX_ROLES, MAX_ROOMS, Status};
 use crate::content::GroupState;
+use crate::delta::GroupDelta;
 use crate::rights::{Access, BotAccess, Channel, Role, RoleId, Room};
 use hearth_crypto::prims::random;
 use hearth_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 /// Secrets of a group kept after it changes ([`Group::old_secrets`]).
@@ -19,6 +21,12 @@ pub const OLD_SECRETS: usize = 2;
 const OURS_MAX: usize = 64;
 /// States kept until the one they were made from ([`Group::early`]).
 const EARLY_MAX: usize = 16;
+/// States kept to apply to them what changed since ([`Group::changed_by`]).
+const BEFORE_MAX: usize = 3;
+/// Bytes of a group at most, for who joins gets all of it in one message
+/// ([`hearth_proto::MAX_PAYLOAD`]), beside the keys that may come with it.
+/// 1,000 members with three roles each, 100 channels and 500 bans fit.
+pub const STATE_MAX: usize = 118 << 10;
 
 /// What a member says of themselves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +100,7 @@ impl GroupEdit {
                 for m in members {
                     let may = !s.members.contains(m) && !s.banned.contains(m);
                     if may && s.members.len() < MAX_MEMBERS {
+                        s.let_back_in(m);
                         s.members.push(*m);
                     }
                 }
@@ -118,7 +127,7 @@ impl GroupEdit {
             Self::Left(m) => {
                 let left = s.depart(m);
                 if left {
-                    s.secret = random();
+                    s.part_from(m);
                 }
                 left
             }
@@ -252,7 +261,7 @@ fn remove(by: &IdentityKey, m: &IdentityKey, s: &mut GroupState) -> bool {
     s.holders.remove(m);
     s.bots.retain(|b| b.id != *m);
     s.set_admin(*m, false);
-    s.secret = random();
+    s.part_from(m);
     // the one they may have had lets them in no more
     s.link = s.link.map(|_| random());
     true
@@ -291,6 +300,16 @@ pub struct Group {
     pub(crate) ours: Vec<(u64, GroupEdit)>,
     /// States of administrators we have not heard of yet, one of each.
     pub(crate) early: Vec<(IdentityKey, GroupState)>,
+    /// The states before this one, newest first: a change may have been made
+    /// from one of them ([`Group::changed_by`]).
+    #[serde(skip)]
+    before: Vec<GroupState>,
+    /// The secret that someone who is out still has: as long as it is that of
+    /// the group, our next message takes other keys.
+    pub leaked: Option<[u8; 32]>,
+    /// Those of `people` who did not say it themselves: an administrator named
+    /// them ([`crate::content::Card`]).
+    hearsay: BTreeSet<IdentityKey>,
 }
 
 impl Group {
@@ -307,6 +326,9 @@ impl Group {
             made: 0,
             ours: Vec::new(),
             early: Vec::new(),
+            before: Vec::new(),
+            leaked: None,
+            hearsay: BTreeSet::new(),
         }
     }
 
@@ -314,7 +336,7 @@ impl Group {
     /// an administrator, or if there is nothing to change.
     pub fn edit(&mut self, me: &IdentityKey, edit: GroupEdit) -> bool {
         let mut state = self.state.clone();
-        if state.rank(me).is_none() || !edit.apply(me, &mut state) {
+        if state.rank(me).is_none() || !edit.apply(me, &mut state) || self.outgrows(&state) {
             return false;
         }
         let n = self.made.max(state.changes_of(me)) + 1;
@@ -326,6 +348,19 @@ impl Group {
         }
         self.update(state);
         true
+    }
+
+    /// Whether `new` is more than a message holds, and more than the group is.
+    fn outgrows(&self, new: &GroupState) -> bool {
+        let size = |s| postcard::to_allocvec(s).map_or(usize::MAX, |s: Vec<u8>| s.len());
+        let size_new = size(new);
+        size_new > STATE_MAX && size_new > size(&self.state)
+    }
+
+    /// Whether `edit` would make the group too large.
+    pub fn no_room_for(&self, me: &IdentityKey, edit: &GroupEdit) -> bool {
+        let mut state = self.state.clone();
+        edit.apply(me, &mut state) && self.outgrows(&state)
     }
 
     /// A state that `from` sent. Whether it replaced ours; one that comes
@@ -387,8 +422,56 @@ impl Group {
             self.old_secrets.insert(0, self.state.secret);
             self.old_secrets.truncate(OLD_SECRETS);
         }
-        self.state = state;
-        self.people.retain(|p, _| self.state.members.contains(p));
+        self.before
+            .insert(0, std::mem::replace(&mut self.state, state));
+        self.before.truncate(BEFORE_MAX);
+        let there: HashSet<_> = self.state.members.iter().collect();
+        self.people.retain(|p, _| there.contains(p));
+        self.hearsay.retain(|p| there.contains(p));
+    }
+
+    /// Whether this change is one we already have, or one that lost against
+    /// what we have.
+    pub fn is_past(&self, delta: &GroupDelta) -> bool {
+        let order = admins::compare(&delta.admins, &self.state.admins);
+        order == Ordering::Less || delta.to == self.state.hash()
+    }
+
+    /// The state that this change makes, if we had the one it was made from.
+    pub fn changed_by(&self, delta: GroupDelta) -> Option<GroupState> {
+        let mut known = std::iter::once(&self.state).chain(&self.before);
+        let base = known.find(|s| s.hash() == delta.from)?;
+        delta.apply(base)
+    }
+
+    /// A member says who they are. Whether we knew them otherwise, or not.
+    pub fn told(&mut self, id: IdentityKey, person: Person) -> bool {
+        self.hearsay.remove(&id);
+        let old = self.people.insert(id, person);
+        old.as_ref() != self.people.get(&id)
+    }
+
+    /// Whether `id` never told us themselves who they are.
+    pub fn hearsay(&self, id: &IdentityKey) -> bool {
+        !self.people.contains_key(id) || self.hearsay.contains(id)
+    }
+
+    /// An administrator tells how a member is called. Whether we knew
+    /// otherwise, or not.
+    pub fn named(&mut self, id: IdentityKey, name: String) -> bool {
+        match self.people.get_mut(&id) {
+            Some(p) => std::mem::replace(&mut p.name, name) != self.people[&id].name,
+            None => {
+                let (picture, status) = (None, None);
+                let person = Person {
+                    name,
+                    picture,
+                    status,
+                };
+                self.people.insert(id, person);
+                self.hearsay.insert(id)
+            }
+        }
     }
 
     pub fn secrets(&self) -> impl Iterator<Item = &[u8; 32]> {
@@ -399,6 +482,7 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::MAX_GONE;
     use std::collections::VecDeque;
     use std::sync::LazyLock;
 
@@ -442,6 +526,69 @@ mod tests {
         for (edit, done) in edits {
             assert_eq!(g.edit(&ANN, edit.clone()), done, "{edit:?}");
         }
+    }
+
+    #[test]
+    fn who_comes_back_does_not_get_the_secret_of_meanwhile() {
+        let mut g = group();
+        let first = g.state.secret;
+        does(&mut g, [(GroupEdit::Add(vec![random()]), true)]);
+        assert_eq!(g.state.secret, first, "new to the group");
+        for out in [
+            GroupEdit::Remove(*EVE),
+            GroupEdit::Left(*EVE),
+            GroupEdit::Ban(*EVE),
+        ] {
+            let ban = matches!(out, GroupEdit::Ban(_));
+            does(&mut g, [(out, true)]);
+            let meanwhile = g.state.secret;
+            assert_eq!(g.state.gone, [*EVE.first_chunk::<4>().unwrap()]);
+            does(&mut g, [(GroupEdit::Add(vec![random()]), true)]);
+            assert_eq!(g.state.secret, meanwhile);
+            if ban {
+                does(&mut g, [(GroupEdit::Unban(*EVE), true)]);
+            }
+            does(&mut g, [(GroupEdit::Add(vec![*EVE]), true)]);
+            assert_ne!(g.state.secret, meanwhile);
+            assert!(g.state.gone.is_empty() && g.state.era == 0);
+        }
+        // past so many, they are no longer told apart
+        g.state.gone = vec![[0; 4]; MAX_GONE - 1];
+        does(&mut g, [(GroupEdit::Remove(*EVE), true)]);
+        assert_eq!((g.state.gone.len(), g.state.era), (MAX_GONE, 0));
+        does(&mut g, [(GroupEdit::Remove(*BOB), true)]);
+        assert_eq!((g.state.gone.len(), g.state.era), (0, 1));
+    }
+
+    #[test]
+    fn a_group_fits_in_a_message() {
+        let mut g = group();
+        let many = |n: usize| (0..n).map(|_| random()).collect::<Vec<IdentityKey>>();
+        g.edit(
+            &ANN,
+            GroupEdit::Picture(Some(Arc::new(vec![1; crate::picture::PICTURE_MAX]))),
+        );
+        does(&mut g, [(GroupEdit::Add(many(MAX_MEMBERS)), true)]);
+        assert_eq!(g.state.members.len(), MAX_MEMBERS);
+        let ids: Vec<RoleId> = (0..MAX_ROLES as u32).map(|n| 60_000 + n).collect();
+        g.state.roles = ids.iter().map(|id| role(*id)).collect();
+        let held: BTreeSet<_> = ids[..3].iter().copied().collect();
+        g.state.holders = g.state.members.iter().map(|m| (*m, held.clone())).collect();
+        g.state
+            .channels
+            .extend((1..MAX_CHANNELS).map(|n| (&*format!("channel-{n}")).into()));
+        g.state.banned = many(MAX_BANNED);
+        g.state.gone = vec![[1; 4]; MAX_GONE];
+        does(&mut g, [(name("still fits"), true)]);
+        assert!(postcard::to_allocvec(&g.state).unwrap().len() < STATE_MAX);
+
+        // no more than that, but it can still shrink
+        let all: BTreeSet<_> = ids.iter().copied().collect();
+        g.state.holders = g.state.members.iter().map(|m| (*m, all.clone())).collect();
+        let longer = name("a longer name than it had before");
+        assert!(g.no_room_for(&ANN, &longer));
+        does(&mut g, [(longer, false), (GroupEdit::Remove(*EVE), true)]);
+        assert!(!g.no_room_for(&ANN, &name("x")));
     }
 
     #[test]
@@ -875,5 +1022,47 @@ mod tests {
         assert_eq!(bots(&g), [*BOB, *EVE]);
         does(&mut g, [(GroupEdit::Remove(*BOB), true)]);
         assert_eq!(bots(&g), [*EVE]);
+    }
+
+    #[test]
+    fn a_change_that_we_have_or_that_lost_is_past() {
+        let first = group();
+        let (mut ours, mut theirs) = (first.clone(), first.clone());
+        does(&mut ours, [(name("ours"), true)]);
+        does(&mut theirs, [(name("theirs"), true), (name("more"), true)]);
+        let delta = |g: &Group| GroupDelta::between(&first.state, &g.state).unwrap();
+        assert!(!first.is_past(&delta(&ours)));
+        assert!(ours.is_past(&delta(&ours)), "had");
+        assert!(theirs.is_past(&delta(&ours)), "lost");
+        assert!(!ours.is_past(&delta(&theirs)));
+    }
+
+    #[test]
+    fn a_group_that_is_too_large_does_not_grow() {
+        let mut g = group();
+        g.state.name = "a".repeat(STATE_MAX);
+        let called = |n: usize| name(&"b".repeat(n));
+        assert!(g.no_room_for(&ANN, &called(STATE_MAX + 1)));
+        assert!(!g.no_room_for(&ANN, &called(STATE_MAX)), "no larger");
+        assert!(!g.no_room_for(&ANN, &called(STATE_MAX - 1)));
+        // one that fills a message to the last byte still fits
+        let size = |g: &Group| postcard::to_allocvec(&g.state).unwrap().len();
+        let room = 2 * STATE_MAX - size(&g);
+        g.state.name = "a".repeat(room - 1);
+        assert_eq!(size(&g), STATE_MAX - 1);
+        assert!(!g.no_room_for(&ANN, &called(room)));
+        assert!(g.no_room_for(&ANN, &called(room + 1)));
+    }
+
+    #[test]
+    fn a_name_that_is_told_again_changes_nothing() {
+        let mut g = group();
+        assert!(g.named(*BOB, "Bob".into()));
+        assert!(!g.named(*BOB, "Bob".into()));
+        assert!(g.named(*BOB, "Robert".into()));
+        assert!(g.hearsay(&BOB) && g.hearsay(&EVE));
+        let bob = g.people[&*BOB].clone();
+        assert!(!g.told(*BOB, bob), "the same, from themselves");
+        assert!(!g.hearsay(&BOB));
     }
 }

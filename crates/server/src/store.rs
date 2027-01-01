@@ -19,7 +19,7 @@ use anyhow::Result;
 use bytes::{BufMut, Bytes};
 use hearth_proto::{
     ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, Pass, PrekeyBundle, PublicKey,
-    Recipient, Record, RecordSlot, SignedPrekey, WakeAddress, now_millis,
+    Recipient, Record, RecordSlot, SignedPrekey, Tag, WakeAddress, now_millis,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -73,6 +73,8 @@ pub struct Queued {
     /// Drawn at random: the same on every relay that holds the message.
     pub id: u64,
     pub ts: u64,
+    /// The recipient's own.
+    pub tag: Tag,
     /// Shared by the queues of all its recipients.
     pub payload: Bytes,
     /// Whoever sent it did not show the recipient's pass.
@@ -139,15 +141,17 @@ struct Waiting {
     ts: u64,
     len: u32,
     stranger: bool,
+    tag: Tag,
 }
 
 impl Waiting {
     fn encode(self) -> Bytes {
-        let mut b = Vec::with_capacity(21);
+        let mut b = Vec::with_capacity(37);
         b.put_u64(self.place);
         b.put_u64(self.ts);
         b.put_u32(self.len);
         b.put_u8(self.stranger.into());
+        b.put_slice(&self.tag);
         b.into()
     }
 
@@ -155,15 +159,17 @@ impl Waiting {
         let (place, b) = b.split_first_chunk()?;
         let (ts, b) = b.split_first_chunk()?;
         let (len, b) = b.split_first_chunk()?;
+        let (stranger, tag) = b.split_first()?;
         Some(Self {
             place: u64::from_be_bytes(*place),
             ts: u64::from_be_bytes(*ts),
             len: u32::from_be_bytes(*len),
-            stranger: match b {
-                [] | [0] => false,
-                [1] => true,
+            stranger: match stranger {
+                0 => false,
+                1 => true,
                 _ => return None,
             },
+            tag: tag.try_into().ok()?,
         })
     }
 }
@@ -339,6 +345,7 @@ impl Share {
                 ts: m.ts,
                 len: len as u32,
                 stranger: m.stranger,
+                tag: m.tag,
             };
             let key = key(who, m.id);
             writes.push(Write(Table::Waiting, key.clone(), Some(waiting.encode())));
@@ -393,6 +400,7 @@ impl Share {
                 Queued {
                     id,
                     ts: w.ts,
+                    tag: w.tag,
                     payload,
                     stranger: w.stranger,
                     wake: false,
@@ -1101,6 +1109,7 @@ pub(crate) mod tests {
         Queued {
             id,
             ts,
+            tag: id.to_be_bytes().repeat(2).try_into().unwrap(),
             payload: Bytes::from(payload.into()),
             stranger: false,
             wake: false,
@@ -1281,15 +1290,10 @@ pub(crate) mod tests {
         let publish = |s: &mut Share| s.publish_bundle(&A, &bundle(9, 0));
         store.with(&A, publish).await.unwrap();
         let shown = [None, Some([9; 16]), Some([8; 16])];
-        let to = shown.map(|pass| Recipient {
-            who: A,
-            pass,
-            wake: false,
-        });
+        let to = shown.map(|pass| Recipient { pass, ..A.into() });
         let unknown = Recipient {
-            who: B,
             pass: Some([9; 16]),
-            wake: false,
+            ..B.into()
         };
         let messages = to.into_iter().chain([unknown]).zip(0..);
         let messages = messages.map(|(to, id)| {
@@ -1591,8 +1595,8 @@ pub(crate) mod tests {
         assert!(s.bundle(&A).unwrap().is_none(), "to publish again");
         assert_eq!(s.one_time_count(&A), Err(internal));
         assert_eq!(s.version(&A), Err(internal));
-        assert_eq!(Waiting::decode(&[0; 19]), None);
-        assert_eq!(Waiting::decode(&[0; 22]), None);
+        assert_eq!(Waiting::decode(&[0; 36]), None);
+        assert_eq!(Waiting::decode(&[0; 38]), None);
     }
 
     #[tokio::test]

@@ -101,25 +101,36 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.waits.picture.is_some() {
+            return;
+        }
         let picked = Self::pick_file(t!("Choose"), cx);
         cx.spawn_in(window, async move |this, cx| {
             let made = match picked.await {
                 Ok(Some(image)) => {
-                    let make = async move { make_picture(&image) };
-                    cx.background_spawn(make).await.map_err(|e| e.to_string())
+                    let _ = this.update(cx, |this, cx| {
+                        this.waits.picture = Some(now_ms());
+                        this.draw_once_slow(cx);
+                    });
+                    let on = cx.background_executor().clone();
+                    waits::picture_of(image, on).await
                 }
                 Ok(None) => return,
                 Err(e) => Err(e),
             };
-            let _ = this.update_in(cx, |this, window, cx| match made {
-                Ok(picture) => {
-                    tracing::debug!("ui: picture chosen");
-                    this.client.send(set_picture(group, Some(picture)));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.waits.picture = None;
+                cx.notify();
+                match made {
+                    Ok(picture) => {
+                        tracing::debug!("ui: picture chosen");
+                        this.client.send(set_picture(group, Some(picture)));
+                    }
+                    Err(e) => window.push_notification(
+                        Notification::error(t!("Could not use this picture: %{error}", error = e)),
+                        cx,
+                    ),
                 }
-                Err(e) => window.push_notification(
-                    Notification::error(t!("Could not use this picture: %{error}", error = e)),
-                    cx,
-                ),
             });
         })
         .detach();
@@ -142,6 +153,7 @@ impl HearthApp {
                     })
                     .icon(I::Image)
                     .outline()
+                    .loading(self.waits.picture.is_some_and(is_slow))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.pick_picture(group, window, cx)
                     })),

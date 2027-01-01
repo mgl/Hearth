@@ -23,7 +23,7 @@ use hearth_crypto::identity::id_of;
 use hearth_crypto::link::LinkCode;
 use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, SenderKeyDistribution};
+use hearth_crypto::sender_key::{GroupId, OwnSenderKey, SenderKeyDistribution, Tagged};
 use hearth_crypto::{CryptoError, identity_to_string};
 use hearth_proto::*;
 use hearth_video::Source;
@@ -42,6 +42,7 @@ mod backup;
 mod bots;
 mod call;
 mod calllog;
+mod crowd;
 mod devices;
 mod files;
 mod groups;
@@ -56,6 +57,7 @@ mod notices;
 mod past;
 mod people;
 mod privacy;
+mod progress;
 mod reading;
 mod receive;
 mod relay;
@@ -77,6 +79,7 @@ use limits::Warned;
 use linking::{Joining, Linking};
 use notes::Notes;
 use notices::{About, Notices};
+use progress::{Rounds, Turn};
 use reading::{RECEIPTS_WAIT, Receipts};
 use sounds::Sound;
 use status::Statuses;
@@ -236,6 +239,12 @@ pub struct Engine {
     save_took: Duration,
     /// The last save failed: the next one is then.
     save_again: Option<Instant>,
+    /// Whom to name to the large groups we run.
+    newcomers: HashMap<GroupId, crowd::Newcomers>,
+    /// Members of groups who are being written to one by one.
+    rounds: Rounds,
+    /// The relay had enough for now: nothing is sent until then.
+    send_again: Option<Instant>,
     inflight: HashSet<IdentityKey>,
     call: Option<Call>,
     ringing: HashMap<CallId, (IdentityKey, Instant)>,
@@ -292,6 +301,10 @@ pub struct Engine {
     talk: Talk,
     absence: Absent,
     floods: Floods,
+    /// Whom we asked for a whole group, and when.
+    asked: HashMap<(GroupId, IdentityKey), Instant>,
+    /// What waited for a group is being read: again, if there is more.
+    retrying: Option<bool>,
     /// Since when the relay may have kept messages for us, by our clock.
     backlog_from: u64,
     /// Who made us give groups a new secret lately.
@@ -391,6 +404,9 @@ impl Engine {
             saved_at: Instant::now(),
             save_took: Duration::ZERO,
             save_again: None,
+            newcomers: HashMap::new(),
+            rounds: Rounds::default(),
+            send_again: None,
             inflight: HashSet::new(),
             call: None,
             ringing: HashMap::new(),
@@ -429,6 +445,8 @@ impl Engine {
             talk: Talk::default(),
             absence: Absent::new(),
             floods: Floods::default(),
+            asked: HashMap::new(),
+            retrying: None,
             backlog_from: 0,
             rekeys: Rekeys::default(),
             receipts: Receipts::default(),
@@ -498,6 +516,7 @@ impl Engine {
         self.leave_call();
         self.go_offline();
         self.tell_read(Duration::ZERO);
+        self.name_newcomers(None);
         self.stop_linking();
         self.dirty = true;
         self.last_save(&mut internal_rx).await;
@@ -621,6 +640,7 @@ impl Engine {
         self.st.pending_plain.retain(|_, q| !q.is_empty());
         if before != self.st.outbox.len() {
             self.dirty = true;
+            self.rounds.keep(&self.st.outbox);
         }
         let before = now.saturating_sub(HANDSHAKE_AGAIN_MS);
         self.st.sessions.repeat_handshakes(before);

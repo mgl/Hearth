@@ -482,9 +482,7 @@ async function phone(url, peer, out) {
   at = mark();
   await click(783, 287); // "Create"
   await waitLog(/ui: dialog done/, 'the group to be created', at);
-  at = mark();
-  await click(144, 282); // its first channel
-  await waitLog(/ui: conversation open/, 'the group', at);
+  await waitLog(/ui: conversation open/, 'the group to open by itself', at);
   at = mark();
   await press('Control+i');
   await waitLog(/ui: dialog open/, 'the details of the group', at);

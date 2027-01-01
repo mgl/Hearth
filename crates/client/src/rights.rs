@@ -110,13 +110,17 @@ impl GroupState {
     }
 
     fn admits(&self, who: &IdentityKey, access: &Access) -> bool {
-        self.members.contains(who)
-            && match access {
-                Access::Everyone => true,
-                Access::Only(roles) => {
-                    self.rank(who).is_some() || self.has_role(who, |r| roles.contains(&r.id))
-                }
+        self.members.contains(who) && self.let_in(who, access)
+    }
+
+    /// The same for a member.
+    fn let_in(&self, who: &IdentityKey, access: &Access) -> bool {
+        match access {
+            Access::Everyone => true,
+            Access::Only(roles) => {
+                self.rank(who).is_some() || self.has_role(who, |r| roles.contains(&r.id))
             }
+        }
     }
 
     pub fn bot(&self, who: &IdentityKey) -> Option<&BotAccess> {
@@ -126,6 +130,16 @@ impl GroupState {
     /// Whether `who` gets the messages of this channel.
     pub fn reads(&self, who: &IdentityKey, channel: &str) -> bool {
         self.bot(who).is_none_or(|b| b.reads_all) && self.hears(who, channel)
+    }
+
+    /// The members who get the messages of this channel ([`Self::reads`]).
+    pub fn readers(&self, channel: &Channel) -> impl Iterator<Item = IdentityKey> {
+        let limited = self.bots.iter().filter(|b| !b.reads_all);
+        let limited: BTreeSet<_> = limited.map(|b| b.id).collect();
+        let members = self.members.iter();
+        members
+            .filter(move |m| !limited.contains(*m) && self.let_in(m, &channel.read))
+            .copied()
     }
 
     /// Whether `who` may be told what is addressed to them in this channel.
@@ -154,6 +168,16 @@ impl GroupState {
         }
         let moderator = |who| self.has_role(who, |r| r.moderates);
         self.members.contains(by) && moderator(by) && self.rank(whom).is_none() && !moderator(whom)
+    }
+
+    /// The members that `by` moderates.
+    pub fn moderated(&self, by: &IdentityKey) -> Vec<IdentityKey> {
+        // mostly nobody, which one look says
+        if !self.moderates(by, &[0; 32]) {
+            return Vec::new();
+        }
+        let under = self.members.iter().filter(|m| self.moderates(by, m));
+        under.copied().collect()
     }
 
     /// What the sender keys of a channel go by. Those of all the channels that
@@ -254,6 +278,8 @@ mod tests {
             (5, vec![]),
         ] {
             assert_eq!(may(&all, |w| s.moderates(&all[by], w)), on, "{by}");
+            let under: Vec<_> = on.iter().map(|i| all[*i]).collect();
+            assert_eq!(s.moderated(&all[by]), under);
         }
         assert!(s.moderates(&all[2], &random()), "who is gone");
         s.members.retain(|m| *m != all[2]);

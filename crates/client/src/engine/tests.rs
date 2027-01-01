@@ -15,12 +15,15 @@ mod bots;
 mod call;
 mod channels;
 mod club;
+mod crowd;
 mod files;
 mod groups;
 mod limits;
 mod moderation;
 mod past;
 mod people;
+mod progress;
+mod scale;
 
 fn connected() -> NetEvent {
     NetEvent::Connected {
@@ -305,7 +308,15 @@ async fn a_message_is_sent_once_per_connection_unless_refused() {
             req,
             code: ErrorCode::RateLimited,
         });
+        b.e.enqueue(vec![*PEER], vec![2], None, false);
         b.e.maintenance(now_millis());
+        b.e.tick();
+        assert_eq!(b.sent().await.len(), 0, "it takes no more for now");
+        assert!(b.e.is_busy(), "or nothing would wake us");
+        b.e.st.outbox.pop_back();
+        b.e.send_again = Some(Instant::now());
+        b.e.tick();
+        assert!(b.e.send_again.is_none());
         assert_eq!(b.sent().await.len(), 1, "signed in: {signed_in}");
         b.e.anon_event(offline());
         b.e.maintenance(now_millis());
@@ -389,6 +400,30 @@ impl Bench {
     fn waiting(&mut self, peer: IdentityKey) -> Vec<DirectContent> {
         let queue = self.e.st.pending_plain.remove(&peer);
         queue.into_iter().flatten().map(|p| p.content).collect()
+    }
+
+    /// What a group of this secret was told that waits for `peer`, who was
+    /// `told` our key.
+    pub(super) fn told_in_group(
+        &mut self,
+        peer: IdentityKey,
+        secret: &[u8; 32],
+        told: &[DirectContent],
+    ) -> Vec<GroupContent> {
+        let mut keys = hearth_crypto::sender_key::GroupKeyStore::default();
+        for c in told {
+            if let DirectContent::SenderKey(d) = c {
+                keys.add(self.e.id.public, d);
+            }
+        }
+        let waiting = self.e.st.pending_envelopes.remove(&peer);
+        let opened = waiting.into_iter().flatten().map(|e| {
+            let inner = SharedSeal::group(secret).open(&e.payload).unwrap();
+            let (message, tag) = (decode(&inner).unwrap(), e.tagger.tag(&peer));
+            let plain = keys.decrypt(&peer, &Tagged { message, tag }).unwrap();
+            decode(&plain).unwrap()
+        });
+        opened.collect()
     }
 
     /// Whether the profile was to be saved.
@@ -620,7 +655,7 @@ async fn reading_a_conversation_is_told_once() {
             channel: "nowhere".into(),
             message: Message::text(random(), 0, "hello".into()),
         };
-        let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
+        let m = b.sealed_by(&mut key, g, *PEER, &encode(&text).unwrap());
         b.e.group_message(m, 0);
     }
     assert_eq!(b.contact(*PEER).unread, 2);
@@ -644,7 +679,7 @@ async fn messages_that_cannot_be_read_yet_are_kept_up_to_a_limit() {
     let mut b = Bench::new("early");
     let mut key = OwnSenderKey::generate();
     for ts in 0..=PENDING_GROUP_MAX as u64 {
-        b.e.group_message(key.encrypt(*GROUP, *PEER, &[b.e.me()], &[]), ts);
+        b.e.group_message(b.sealed_by(&mut key, *GROUP, *PEER, &[]), ts);
     }
     assert_eq!(b.e.st.pending_group.len(), PENDING_GROUP_MAX);
     assert_eq!(b.e.st.pending_group[0].ts, 1, "the oldest goes");

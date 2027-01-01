@@ -78,11 +78,25 @@ pub async fn save(
     let filled = fill(net, cache, origin, part.clone(), progress).await;
     let done = rt::blocking(move || {
         filled?;
+        #[cfg(windows)]
+        mark(&part);
         std::fs::rename(&part, &to)
             .inspect_err(|_| drop(std::fs::remove_file(&part)))
             .map_err(|e| text!("The file cannot be saved: %{error}.", error = e))
     });
     done.await
+}
+
+/// Say that a file comes from the internet, as browsers do: Windows then warns
+/// before it runs it, and Office opens it without its macros.
+#[cfg(windows)]
+fn mark(path: &Path) {
+    let mut mark = path.as_os_str().to_owned();
+    mark.push(":Zone.Identifier");
+    // a disk that is not NTFS takes none
+    if let Err(e) = std::fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+        tracing::debug!("no mark on the file saved: {e}");
+    }
 }
 
 async fn fill(
@@ -136,4 +150,26 @@ async fn copy(source: &Source, to: &Partial, progress: &mut Progress) -> Result<
         progress.report(done);
     }
     to.sync().await
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_stays_with_the_file() {
+        let name = |end: &str| format!("hearth-mark-{}{end}", std::process::id());
+        let (part, to) = [".part", ".exe"]
+            .map(|e| std::env::temp_dir().join(name(e)))
+            .into();
+        std::fs::write(&part, "a program").unwrap();
+        mark(&part);
+        std::fs::rename(&part, &to).unwrap();
+        let mut stream = to.clone().into_os_string();
+        stream.push(":Zone.Identifier");
+        let read = std::fs::read_to_string(stream).unwrap();
+        assert!(read.contains("ZoneId=3"));
+        assert_eq!(std::fs::read(&to).unwrap(), b"a program");
+        std::fs::remove_file(&to).unwrap();
+    }
 }

@@ -39,6 +39,12 @@ pub type MemberId = [u8; 32];
 /// place of their own in the queue: they cannot fill it.
 pub type Pass = [u8; 16];
 
+/// What a sealed payload holds for one of its recipients alone, beside what
+/// all of them get. In a group, it proves to each who wrote
+/// (`hearth_crypto::sender_key`); random otherwise, so that the relay does not
+/// tell a group from someone alone.
+pub type Tag = [u8; 16];
+
 /// To whom something goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Recipient {
@@ -48,6 +54,8 @@ pub struct Recipient {
     /// Whether to wake their device if it is away ([`WakeAddress`]): only
     /// with their pass.
     pub wake: bool,
+    /// Handed to them with the payload, and to nobody else.
+    pub tag: Tag,
 }
 
 impl From<IdentityKey> for Recipient {
@@ -56,6 +64,7 @@ impl From<IdentityKey> for Recipient {
             who,
             pass: None,
             wake: false,
+            tag: [0; 16],
         }
     }
 }
@@ -103,8 +112,9 @@ pub type BlobId = [u8; 16];
 /// wake the devices that are away ([`WakeAddress`]). Version 22: IDs
 /// are points of a curve, and a [`Record`] is kept where its writer says.
 /// Version 23: roles, restricted channels, voice rooms and moderation in
-/// groups. Version 24: bots.
-pub const PROTOCOL_VERSION: u16 = 24;
+/// groups. Version 24: bots. Version 25: each recipient of a group message gets
+/// their own [`Tag`], and a group is told what changed in it.
+pub const PROTOCOL_VERSION: u16 = 25;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
 /// What every client says it speaks over QUIC, as a browser on a web site
@@ -129,6 +139,18 @@ pub const MAX_PAYLOAD: usize = 128 * 1024;
 pub const MAX_SIGNAL: usize = 1024;
 /// Max number of recipients for one fan-out send.
 pub const MAX_RECIPIENTS: usize = 256;
+/// What a relay counts for each recipient of a message besides its payload.
+pub const MESSAGE_COST: usize = 256;
+/// The most that one [`ClientMsg::Send`] of our apps costs its relay, with a
+/// payload for each recipient: half of what a relay takes in one go.
+pub const SEND_COST: usize = 4 * 1024 * 1024;
+
+/// How many recipients a payload of `len` bytes goes to at once: a message to
+/// more takes several [`ClientMsg::Send`].
+pub fn recipients_at_once(len: usize) -> usize {
+    (SEND_COST / (len + MESSAGE_COST)).clamp(1, MAX_RECIPIENTS)
+}
+
 /// Max number of one-time prekeys stored per identity.
 pub const MAX_ONE_TIME_PREKEYS: usize = 200;
 /// Max participants in a call room.
@@ -503,6 +525,8 @@ pub enum ServerMsg {
     Deliver {
         id: u64,
         ts: u64,
+        /// The one for this identity ([`Recipient::tag`]).
+        tag: Tag,
         payload: Bytes,
     },
     /// The relay has it, but for `full`: too many messages wait for these
@@ -661,6 +685,11 @@ mod tests {
         assert!(payload_fits(0));
         assert!(payload_fits(MAX_PAYLOAD));
         assert!(!payload_fits(MAX_PAYLOAD + 1));
+        assert_eq!((MESSAGE_COST, SEND_COST), (256, 4_194_304));
+        assert_eq!(recipients_at_once(0), MAX_RECIPIENTS);
+        assert_eq!(recipients_at_once(SEND_COST / MAX_RECIPIENTS), 252);
+        assert_eq!(recipients_at_once(MAX_PAYLOAD), 31);
+        assert_eq!(recipients_at_once(SEND_COST), 1);
     }
 
     #[test]

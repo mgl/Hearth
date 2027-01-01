@@ -3,7 +3,7 @@
 //! read at most once and as it was written.
 #![no_main]
 
-use hearth_crypto::sender_key::{GroupKeyStore, GroupMessage, OwnSenderKey, SenderKeyDistribution};
+use hearth_crypto::sender_key::{GroupKeyStore, OwnSenderKey, SenderKeyDistribution, Tagged};
 use hearth_proto::{decode, encode};
 use libfuzzer_sys::fuzz_target;
 
@@ -12,7 +12,7 @@ const SENDER: [u8; 32] = [1; 32];
 const READER: [u8; 32] = [2; 32];
 
 struct Sent {
-    message: GroupMessage,
+    message: Tagged,
     text: Vec<u8>,
     read: bool,
 }
@@ -43,8 +43,10 @@ fuzz_target!(|steps: &[u8]| {
             }
             3 | 4 => {
                 let text = vec![sent.len() as u8; usize::from(arg)];
+                let message = own.encrypt(GROUP, SENDER, &text);
+                let tag = own.taggers(&message)(&READER).tag(&READER);
                 sent.push(Sent {
-                    message: own.encrypt(GROUP, SENDER, &[SENDER, READER], &text),
+                    message: Tagged { message, tag },
                     text,
                     read: false,
                 });
@@ -65,12 +67,8 @@ fuzz_target!(|steps: &[u8]| {
                     };
                     message = altered;
                 }
-                if let Ok(text) = reader.decrypt(&message) {
-                    // our tag covers all but those of the others
-                    let tags = message.tags;
-                    message.tags = sent.message.tags.clone();
+                if let Ok(text) = reader.decrypt(&READER, &message) {
                     assert_eq!(message, sent.message, "a forged message was read");
-                    assert_eq!(tags[1], message.tags[1]);
                     assert!(!sent.read, "read twice");
                     assert_eq!(text, sent.text);
                     sent.read = true;

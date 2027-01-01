@@ -16,7 +16,7 @@ use hearth_crypto::media::{MediaReceiver, MediaSender, OwnKey};
 use hearth_crypto::prims::{XKeyPair, random};
 use hearth_crypto::ratchet::Ratchet;
 use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{GroupKeyStore, OwnSenderKey};
+use hearth_crypto::sender_key::{GroupKeyStore, OwnSenderKey, Tagged};
 use hearth_crypto::session::SessionStore;
 use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::frame::{read_frame, write_frame};
@@ -183,10 +183,12 @@ fn encryption() {
     members.add(from.public, &own.distribution(group, &to.public));
     let mut sent = Vec::with_capacity(TEXT + 1);
     case("group_encrypt", TEXT, |_| {
-        sent.push(own.encrypt(group, from.public, &[to.public], &text));
+        let message = own.encrypt(group, from.public, &text);
+        let tag = own.taggers(&message)(&to.public).tag(&to.public);
+        sent.push(Tagged { message, tag });
     });
     case("group_decrypt", TEXT, |i| {
-        black_box(members.decrypt(&sent[i]).unwrap());
+        black_box(members.decrypt(&to.public, &sent[i]).unwrap());
     });
     let envelope = SharedSeal::group(&key);
     let mut sealed = Vec::with_capacity(TEXT + 1);
@@ -221,6 +223,7 @@ fn framing() {
     let msg = ServerMsg::Deliver {
         id: 1 << 20,
         ts: 1_700_000_000_000,
+        tag: [0; 16],
         payload: vec![0xEF; 512].into(),
     };
     let mut wire = Vec::with_capacity(600);

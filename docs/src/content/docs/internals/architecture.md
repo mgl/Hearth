@@ -80,7 +80,8 @@ The client state is encrypted with AES-256-GCM:
   lock keeps a second instance away.
 - The messages are in pages of 128 at most (`history/`), each of one
   conversation and under a random key that the state holds. A save writes the
-  state and the pages that changed.
+  state and the pages that changed. The sessions are in pages too, once there
+  are more than 64: a message to a large group changes none of them.
 - In the browser, the state lives in IndexedDB, and the Web Locks API keeps
   out a second tab.
 
@@ -111,7 +112,7 @@ played goes back to the encoder thread, as the reference of the echo canceller.
 The page holds only what a window can have: the GPUI canvas, the
 microphone, the `AudioContext` and the AudioWorklet. The client core runs in
 a Web Worker, libopus in a second worker, and the browser's video codecs in a
-third. See [Browser client](../browser/).
+third. One more makes photos small, then ends. See [Browser client](../browser/).
 
 ## Performance
 

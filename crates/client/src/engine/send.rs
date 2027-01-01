@@ -6,6 +6,11 @@ use super::*;
 /// Sealed group messages kept for a member whose devices we do not know.
 pub(super) const PENDING_ENVELOPES_MAX: usize = 1000;
 
+/// With what a tag looks like, for what needs none ([`Tag`]).
+fn untagged(to: impl IntoIterator<Item = IdentityKey>) -> Vec<(IdentityKey, Tag)> {
+    to.into_iter().map(|d| (d, random())).collect()
+}
+
 impl Engine {
     pub(super) fn set_status(&mut self, conv: ConvId, id: MsgId, status: MessageStatus) {
         if let Some(m) = self.message(&conv, &id) {
@@ -23,12 +28,12 @@ impl Engine {
         msg: Option<(ConvId, MsgId)>,
         ephemeral: bool,
     ) {
-        self.enqueue_with(to, payload, msg, ephemeral, None, false);
+        self.enqueue_with(untagged(to), payload, msg, ephemeral, None, false);
     }
 
-    fn enqueue_with(
+    pub(super) fn enqueue_with(
         &mut self,
-        to: Vec<IdentityKey>,
+        to: Vec<(IdentityKey, Tag)>,
         payload: Vec<u8>,
         msg: Option<(ConvId, MsgId)>,
         ephemeral: bool,
@@ -39,7 +44,7 @@ impl Engine {
             self.error(text!("Message too large."));
             return;
         }
-        for to in to.chunks(MAX_RECIPIENTS) {
+        for to in to.chunks(recipients_at_once(payload.len())) {
             let req = self.st.alloc_req();
             self.held.outbox.insert(req);
             self.st.outbox.push_back(OutboxItem {
@@ -104,8 +109,13 @@ impl Engine {
             return;
         };
         let handshake = self.st.sessions.handshake(&device).filter(|_| !ephemeral);
+        let (turn, from) = (self.turn_of(&direct.content), self.st.outbox.len());
         match self.st.sessions.seal(&device, &plain) {
-            Ok(sealed) => self.enqueue_with(vec![device], sealed, msg, ephemeral, handshake, rings),
+            Ok(sealed) => {
+                self.enqueue_with(untagged([device]), sealed, msg, ephemeral, handshake, rings);
+                self.takes_turn(from, turn);
+                self.takes_step(from, &direct.content);
+            }
             Err(e) => self.error(text!("Could not encrypt: %{error}", error = e)),
         }
     }
@@ -136,38 +146,60 @@ impl Engine {
         content: GroupContent,
         msg: Option<(ConvId, MsgId)>,
     ) {
-        if self.mirroring {
-            return;
-        }
         let me = self.me();
         let Some(state) = self.st.groups.get(&g).map(|gr| &gr.state) else {
             return;
         };
-        let Some(key_name) = state.channel(channel).map(|c| state.key_of(c)) else {
+        let Some(channel) = state.channel(channel) else {
             return;
         };
-        let secret = state.secret;
-        let members = state.members.iter().copied();
-        let mut readers: Vec<_> = members
-            .filter(|m| *m != me && state.reads(m, channel))
-            .collect();
-        // who reads it: our other devices do as one more person
-        let mut devices = self.other_devices();
-        let several = !devices.is_empty();
-        // someone whose devices we do not know yet stands for them
-        let mut unknown = Vec::new();
-        let mut to: Vec<_> = devices.iter().map(|d| (*d, me)).collect();
-        for m in &readers {
-            match self.devices_of(m) {
-                [] => unknown.push(*m),
-                d => {
-                    devices.extend_from_slice(d);
-                    to.extend(d.iter().map(|d| (*d, *m)));
-                }
+        let readers = state.readers(channel).filter(|m| *m != me).collect();
+        self.seal_to(g, state.key_of(channel), readers, content, msg);
+    }
+
+    /// Take other keys in a group if someone who is out has its secret still.
+    fn forget_leaked(&mut self, g: &GroupId) {
+        let Some(gr) = self.st.groups.get_mut(g) else {
+            return;
+        };
+        if gr.leaked.take() == Some(gr.state.secret) {
+            for key in gr.state.keys() {
+                self.st.own_keys.remove(&key);
             }
         }
-        if several {
-            readers.push(me);
+    }
+
+    /// Say `content` to these members of a group, who are to have our key of
+    /// this name.
+    pub(super) fn seal_to(
+        &mut self,
+        g: GroupId,
+        key_name: GroupId,
+        readers: Vec<IdentityKey>,
+        content: GroupContent,
+        msg: Option<(ConvId, MsgId)>,
+    ) {
+        if self.mirroring {
+            return;
+        }
+        let me = self.me();
+        let Some(secret) = self.st.groups.get(&g).map(|gr| gr.state.secret) else {
+            return;
+        };
+        self.forget_leaked(&g);
+        let shown = self.heard_in(&g) && key_name != g;
+        // each device, and who reads it: our other ones do as one more person
+        let ours = self.other_devices();
+        let mut devices: Vec<_> = ours.into_iter().map(|d| (d, me)).collect();
+        // someone whose devices we do not know yet stands for them
+        let mut unknown = Vec::new();
+        // the user waits for what they wrote, not for the rest
+        let told = msg.is_some().then(|| readers.clone());
+        for m in readers {
+            match self.devices_of(&m) {
+                [] => unknown.push(m),
+                d => devices.extend(d.iter().map(|d| (*d, m))),
+            }
         }
         let own = self
             .st
@@ -177,10 +209,14 @@ impl Engine {
                 key: OwnSenderKey::generate(),
                 sent_to: BTreeSet::new(),
             });
+        let first = own.sent_to.is_empty();
         let key = own.key.clone();
+        let mut to = devices.clone();
         to.retain(|(d, _)| own.sent_to.insert(*d));
         let mut people = unknown.clone();
         people.retain(|p| own.sent_to.insert(*p));
+        let theirs = to.iter().map(|(_, m)| *m).filter(|m| *m != me);
+        let new: BTreeSet<_> = theirs.chain(people.iter().copied()).collect();
         let given =
             |reader: &IdentityKey| DirectContent::SenderKey(key.distribution(key_name, reader));
         for (d, reader) in to {
@@ -189,9 +225,14 @@ impl Engine {
         for p in people {
             self.send_direct(p, given(&p), None);
         }
+        let says_who = matches!(content, GroupContent::Member { .. });
+        if !new.is_empty() && !says_who && !shown {
+            self.show_ourselves(g, key_name, new.into_iter().collect(), first);
+        }
         let Ok(plain) = encode(&content) else { return };
         let own = self.st.own_keys.get_mut(&key_name).unwrap();
-        let gm = own.key.encrypt(key_name, self.id.public, &readers, &plain);
+        let gm = own.key.encrypt(key_name, self.id.public, &plain);
+        let tagger = own.key.taggers(&gm);
         if devices.is_empty() && unknown.is_empty() {
             if let Some((conv, id)) = msg {
                 self.set_status(conv, id, MessageStatus::Sent);
@@ -204,6 +245,7 @@ impl Engine {
             let waiting = self.st.pending_envelopes.entry(p).or_default();
             waiting.push_back(PendingEnvelope {
                 payload: sealed.clone(),
+                tagger: tagger(&p),
                 msg,
             });
             if waiting.len() > PENDING_ENVELOPES_MAX {
@@ -213,7 +255,23 @@ impl Engine {
             self.dirty = true;
         }
         if !devices.is_empty() {
-            self.enqueue(devices, sealed, msg, false);
+            let tagged = |(d, reader): &(_, _)| (*d, tagger(reader).tag(d));
+            let to = devices.iter().map(tagged).collect();
+            let brief = matches!(content, GroupContent::Voice(_));
+            let from = self.st.outbox.len();
+            self.enqueue_with(to, sealed, msg, brief, None, false);
+            let large = self.st.groups.get(&g).is_some_and(|gr| gr.state.is_large());
+            let turn = match content {
+                GroupContent::Cards(_) => Turn::Names,
+                // after the keys that open it
+                _ if large => Turn::Crowd,
+                _ => Turn::First,
+            };
+            self.takes_turn(from, turn);
+        }
+        if let Some(readers) = told {
+            let all = readers.len();
+            self.follow(g, GroupStep::GivingKeys, readers, all);
         }
     }
 }

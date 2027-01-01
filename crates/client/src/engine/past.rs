@@ -23,10 +23,13 @@ impl Engine {
             return;
         }
         let now = now_millis();
+        let members: HashSet<_> = state.members.iter().collect();
+        let channels = state.channels.iter().map(|c| c.name.as_str());
+        let channels: HashSet<_> = channels.filter(|c| state.reads(&to, c)).collect();
         let history = self.st.history.get(&ConvId::Group(*g));
         let theirs = history.into_iter().flatten().rev().filter(|m| {
             let channel = m.channel.as_deref();
-            channel.is_some_and(|c| state.reads(&to, c)) && state.members.contains(&m.from)
+            channel.is_some_and(|c| channels.contains(c)) && members.contains(&m.from)
         });
         let said = theirs.enumerate().filter_map(|(i, m)| {
             let told = i < PAST_MESSAGES || m.pinned();

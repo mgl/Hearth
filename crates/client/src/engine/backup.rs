@@ -85,7 +85,18 @@ impl Engine {
 
     /// Our contacts and the members of our groups.
     pub(super) fn known_people(&self) -> BTreeSet<IdentityKey> {
-        let groups = self.st.groups.values().filter(|g| g.accepted);
+        self.people_of(|_| true)
+    }
+
+    /// The same without those we only share large groups with: too many to
+    /// tell each of them something now and then.
+    pub(super) fn close_people(&self) -> BTreeSet<IdentityKey> {
+        self.people_of(|s| !s.is_large())
+    }
+
+    fn people_of(&self, which: impl Fn(&GroupState) -> bool) -> BTreeSet<IdentityKey> {
+        let groups = self.st.groups.values();
+        let groups = groups.filter(|g| g.accepted && which(&g.state));
         let members = groups.flat_map(|g| g.state.members.iter());
         let contacts = self.st.contacts.iter().filter(|(_, c)| c.accepted);
         contacts.map(|(p, _)| p).chain(members).copied().collect()
@@ -117,7 +128,9 @@ impl Engine {
                 }
             }
             let group = g.state.id;
-            self.tell_member(from, group, false);
+            if !g.state.is_large() {
+                self.tell_member(from, group, false);
+            }
             if g.state.rank(&me).is_some() {
                 self.send_direct(from, DirectContent::GroupState(g.state), None);
             }

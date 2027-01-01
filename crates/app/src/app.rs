@@ -76,6 +76,7 @@ mod text;
 mod typing;
 mod viewer;
 mod voice_notes;
+mod waits;
 #[cfg(target_arch = "wasm32")]
 mod waking;
 #[cfg(not(target_arch = "wasm32"))]
@@ -394,6 +395,7 @@ pub struct HearthApp {
     mention: Option<usize>,
     modal: Option<Modal>,
     settings: Option<Settings>,
+    waits: waits::Waits,
     /// The window has room for the conversations or for the open one, not for
     /// both ([`NARROW`]).
     narrow: bool,
@@ -605,6 +607,7 @@ impl HearthApp {
             mention: None,
             modal: None,
             settings: None,
+            waits: Default::default(),
             narrow: is_narrow(window),
             titled: crate::frame::has_title_bar(window),
             listing: false,

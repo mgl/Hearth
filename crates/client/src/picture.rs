@@ -47,6 +47,27 @@ fn flatten(image: &DynamicImage) -> RgbImage {
     DynamicImage::from(flat).to_rgb8()
 }
 
+/// What to make of an image. It takes a moment: not for the UI thread, and
+/// in a browser for a worker of its own (`make_aside`).
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub enum Make {
+    /// [`make_picture`].
+    Picture,
+    /// [`preview`], with the longest side.
+    Preview(u32),
+}
+
+impl Make {
+    pub fn of(self, image: &[u8]) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Picture => make_picture(image).map_err(|e| e.to_string()),
+            Self::Preview(side) => {
+                preview(image, side).ok_or_else(|| "this image cannot be read".into())
+            }
+        }
+    }
+}
+
 /// The whole of an image in a JPEG of at most `side` pixels on each side, or
 /// none if it cannot be read. It takes a moment: not for the UI thread.
 pub fn preview(image: &[u8], side: u32) -> Option<Vec<u8>> {
@@ -117,6 +138,16 @@ pub(crate) mod tests {
     pub fn picture(shade: u8) -> Vec<u8> {
         let image = RgbaImage::from_pixel(200, 200, Rgba([shade, shade, shade, 255]));
         make_picture(&encoded(image, ImageFormat::Png)).unwrap()
+    }
+
+    #[test]
+    fn what_is_asked_of_an_image_is_made() {
+        let image = encoded(RgbaImage::new(300, 100), ImageFormat::Png);
+        let side = |made: Vec<u8>| image::load_from_memory(&made).unwrap().width();
+        assert_eq!(side(Make::Picture.of(&image).unwrap()), PICTURE_SIDE);
+        assert_eq!(side(Make::Preview(30).of(&image).unwrap()), 30);
+        assert!(Make::Picture.of(b"text").is_err());
+        assert!(Make::Preview(30).of(b"text").is_err());
     }
 
     #[test]

@@ -109,6 +109,9 @@ exclude_re = [
     "replace \\| with \\^ in half",
     # equivalent: marking the newest counter again shifts by zero either way
     "replace > with >= in ReplayWindow::mark",
+    # says to Windows where a saved file comes from, compiled out elsewhere
+    # (tested there)
+    "transfer/save\\.rs:.* replace mark with",
     # the Windows send buffer size, compiled out elsewhere
     "replace \\* with . in tune",
     # equivalent: libopus says packets of 2 bytes or less are DTX, and its
@@ -204,9 +207,17 @@ exclude_re = [
     "Held::to_send",
     # equivalent: no two clock readings are the same
     "replace < with <= in Engine::flush$",
+    "replace < with <= in Engine::send_outbox$",
+    "replace < with <= in Engine::group_delta$",
     # messages sent already go again without end: a test fails, but others
     # that wait for silence never finish, and it counts as a timeout
     "replace \\|\\| with && in Engine::send_outbox",
+    "replace && with \\|\\| in Engine::send_outbox",
+    # what waited for a group is read again without end: the tests wait for
+    # ever, and it counts as a timeout
+    "replace != with == in Engine::retry_pending_group",
+    # in a group without roles, one that is taken is looked for without end
+    "delete ! in Engine::set_role$",
     # a link that always has something to read, of no length: who reads it
     # never waits again, the tests hang, and it counts as a timeout
     "replace (Wire::read_datagram|native::<impl Link for NativeLink>::recv_datagram) -> \\S+ with (Some|Ok)\\(Default::default\\(\\)\\)",
@@ -217,6 +228,8 @@ exclude_re = [
     # the engine never hears that its work is done: tests fail, but others wait
     # for ever, and it counts as a timeout
     "replace Engine::internal with \\(\\)",
+    # the same, with an engine that never runs
+    "replace Engine::run with \\(\\)",
     # a download asks for the same chunk again without end, and keeps all of
     # them: the memory of the machine runs out before a test can fail
     "delete ! in download$",

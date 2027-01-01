@@ -224,7 +224,7 @@ impl HearthApp {
             .gap_1()
             .children(blocks.into_iter().enumerate().map(|(n, b)| {
                 let (kind, code) = (b.kind, b.text.clone());
-                let words = self.render_words((ix, n), id, b, p, cx);
+                let words = self.render_words((ix, n), m, b, p, cx);
                 match kind {
                     Kind::Text => div().child(words),
                     Kind::Quote => div()
@@ -251,22 +251,26 @@ impl HearthApp {
             })
     }
 
-    /// The `n`th block of the message at `ix`, whose links open and whose
-    /// hidden passages show once clicked.
+    /// The `n`th block of the message at `ix`, whose links open, unless they
+    /// come from a stranger, and whose hidden passages show once clicked.
     fn render_words(
         &self,
         (ix, n): (usize, usize),
-        id: MsgId,
+        m: &MessageView,
         block: Block,
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Words {
+        let id = m.id;
         let Block {
             kind,
             text,
             forms,
-            links,
+            mut links,
         } = block;
+        if self.is_request(m.conv) {
+            links.clear();
+        }
         let words = Words::new(
             format!("text-{}-{n}-{}", hex(&id), text.len()),
             text.clone(),

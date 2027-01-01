@@ -837,13 +837,7 @@ mod tests {
         let here = &relays[0].shared;
         let who = random();
         publish(here, who, bundle(1, now_millis())).await;
-        let from = |pass| {
-            vec![Recipient {
-                who,
-                pass,
-                wake: false,
-            }]
-        };
+        let from = |pass| vec![Recipient { pass, ..who.into() }];
         // 8 MiB for strangers, 64 MiB with those of the others
         let large = |mib: usize| Bytes::from(vec![0; mib << 20]);
         let refused = Err(ErrorCode::QueueFull);

@@ -57,8 +57,10 @@ impl TokenBucket {
     }
 }
 
-/// Control frames per second (burst) per connection.
-pub const CONTROL_RATE: (f64, f64) = (60.0, 300.0);
+/// Control frames per second (burst) per connection. Whoever removes someone
+/// from a group of 1,000 gives its new secret to each of the others, and whoever
+/// writes there first asks for the devices of each, then for their keys.
+pub const CONTROL_RATE: (f64, f64) = (200.0, 3000.0);
 /// Payload bytes per second (burst) per connection for `Send`.
 pub const BYTES_RATE: (f64, f64) = (2.0 * 1024.0 * 1024.0, 8.0 * 1024.0 * 1024.0);
 /// Blob chunks buffered for a connection's writer: a slow reader holds back
@@ -76,6 +78,9 @@ pub const OUTBOX: usize = 4096;
 /// And their bytes: what one sender may send at once ([`BYTES_RATE`]), so
 /// that a client that does not read holds no more than that.
 pub const OUTBOX_BYTES: usize = 8 * 1024 * 1024;
+
+// a message of our apps is never more than it takes in one go
+const _: () = assert!(hearth_proto::SEND_COST as f64 <= BYTES_RATE.1);
 
 #[cfg(test)]
 mod tests {
@@ -141,7 +146,7 @@ mod tests {
     #[test]
     fn relay_limits() {
         const MIB: f64 = 1024.0 * 1024.0;
-        assert_eq!(CONTROL_RATE, (60.0, 300.0));
+        assert_eq!(CONTROL_RATE, (200.0, 3000.0));
         assert_eq!(BYTES_RATE, (2.0 * MIB, 8.0 * MIB));
         assert_eq!(BYTES_RATE, (2_097_152.0, 8_388_608.0));
         assert_eq!(DATAGRAM_RATE, (700.0, 1400.0));

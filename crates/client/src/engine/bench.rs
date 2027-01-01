@@ -79,6 +79,21 @@ impl Bench {
         }
     }
 
+    /// `content` as it comes to us from `from`, a member of `g` whose key is
+    /// `key`.
+    #[cfg(any(test, fuzzing))]
+    pub fn sealed_by(
+        &self,
+        key: &mut OwnSenderKey,
+        g: GroupId,
+        from: IdentityKey,
+        content: &[u8],
+    ) -> Tagged {
+        let message = key.encrypt(g, from, content);
+        let tag = key.taggers(&message)(&self.e.me()).tag(&self.e.id.public);
+        Tagged { message, tag }
+    }
+
     /// We know that `person` has these devices, as of this `version`.
     pub fn has_devices(&mut self, person: IdentityKey, version: u64, keys: &[IdentityKey]) {
         // as serialized: only a signed list gives one otherwise
@@ -137,8 +152,14 @@ impl Bench {
         self.e.own([9; 32], now_millis(), own);
     }
 
-    pub fn group_message(&mut self, m: GroupMessage) {
+    pub fn group_message(&mut self, m: Tagged) {
         self.e.group_message(m, now_millis());
+    }
+
+    /// A group as we know it.
+    #[cfg(fuzzing)]
+    pub fn state_of(&self, g: &GroupId) -> Option<&GroupState> {
+        self.e.st.groups.get(g).map(|gr| &gr.state)
     }
 
     /// The groups we are in.
@@ -160,7 +181,7 @@ impl Bench {
             assert!(gr.people.keys().all(|p| s.members.contains(p)));
             let once: BTreeSet<_> = s.members.iter().collect();
             assert_eq!(once.len(), s.members.len(), "each member once");
-            assert!(s.members.len() <= MAX_RECIPIENTS);
+            assert!(s.members.len() <= MAX_MEMBERS);
             assert!(s.has_open_channel() && !s.rooms.is_empty());
             assert!(s.holders.keys().all(|h| s.members.contains(h)));
             let bots: BTreeSet<_> = s.bots.iter().map(|b| b.id).collect();

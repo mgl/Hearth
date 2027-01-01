@@ -698,7 +698,7 @@ mod tests {
                     channel: "general".into(),
                     message: Message::text(random(), 0, body.into()),
                 };
-                let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
+                let m = b.sealed_by(&mut key, g, *PEER, &encode(&text).unwrap());
                 b.e.group_message(m, 0);
                 let all = b.alerts();
                 assert!(all.is_empty() || all == [alert("Ann · Club", body)]);
@@ -816,7 +816,7 @@ mod tests {
                 channel: "general".into(),
                 message: Message::text(random(), 0, "hello".into()),
             };
-            let m = key.encrypt(group, from, &[b.e.me()], &encode(&text).unwrap());
+            let m = b.sealed_by(&mut key, group, from, &encode(&text).unwrap());
             b.e.group_message(m, 0);
             b.later();
             assert_eq!(b.alerts(), [alert(&format!("{shown} · Club"), "hello")]);

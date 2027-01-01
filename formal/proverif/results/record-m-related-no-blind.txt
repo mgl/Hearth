@@ -1,0 +1,5 @@
+RESULT event(Kept(s,v,x)) && event(Mine(id,s)) ==> event(Wrote(s,v,x)) || event(WriterSigns((ctx_record,v,x))) is false.
+RESULT event(Read(id,v,l)) && event(Mine(id,s)) ==> event(Signed(id,v,l)) || event(EdSigns((ctx_sig,id,(ctx_list,v,l)))) is false.
+RESULT secret root is false.
+RESULT not event(Read(id,v,l)) is false.
+RESULT not (event(Kept(s,v,x)) && event(Mine(id,s))) is false.

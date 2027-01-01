@@ -8,9 +8,19 @@ description: Create a group, its channels and roles, moderate it, and invite peo
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>, name it, and pick members
 among your contacts. You are its first **admin**.
 
+A group has up to 1,000 members. Past 100, it is a large group:
+
+- Nobody there sees who is online, unless they are contacts.
+- The members who are not your contacts have the name that they gave when they
+  joined, and their picture once they write.
+- Someone who leaves is on the list until an admin is online.
+- Each member is invited on their own, and given the key of your messages the
+  first time you write: about 20 seconds for a thousand people. A bar above the
+  message field shows how far it is, and you can go on meanwhile.
+
 ## Channels
 
-A group has text channels and [voice rooms](../calls/), up to 50 and 20. Admins
+A group has text channels and [voice rooms](../calls/), up to 100 and 50. Admins
 create them with **New channel** in **Members and settings**, and remove them
 there: the messages of a channel go with it, for everyone. They can also rename
 the group and give it a picture.
@@ -44,7 +54,7 @@ turns it off.
 ## Roles
 
 A role has a name and a color, which the names of its members take in the group.
-Admins create roles in **Members and settings**, up to 20, and give them in
+Admins create roles in **Members and settings**, up to 50, and give them in
 the **⋮** menu of a member. A role opens the channels that are kept for it, and
 **Can moderate** makes moderators of its members.
 
@@ -64,7 +74,7 @@ against those named before them.
 
 A ban holds for one ID, and anyone can make another: Hearth has no accounts. If
 someone comes back that way, replace the invite link and give the new one only to
-people you know.
+people you know. A group remembers its last 500 bans.
 
 ## Several admins
 

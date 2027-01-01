@@ -26,7 +26,6 @@ pub(in crate::app) struct PassphraseDialog {
 pub(in crate::app) struct CheckDialog {
     pub(super) typed: Entity<InputState>,
     wrong: bool,
-    busy: bool,
 }
 
 fn secret(placeholder: Cow<'static, str>, window: &mut Window, cx: &mut App) -> Entity<InputState> {
@@ -77,6 +76,7 @@ impl HearthApp {
     pub(super) fn apply_passphrase(
         &mut self,
         d: &mut PassphraseDialog,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let [new, again] = d.new.each_ref().map(|p| p.read(cx).value().to_string());
@@ -91,20 +91,28 @@ impl HearthApp {
             return false;
         }
         let new = Passphrase(new);
+        self.dialog_waits(cx);
         match &d.seals {
             Sealed::Backup => cx.emit(Asked::BackUp(new)),
             Sealed::Profile => self.client.send(Command::SetPassphrase(Some(new))),
-            Sealed::Daily(folder) => self.back_up_daily(folder.clone(), new, cx),
+            Sealed::Daily(folder) => self.back_up_daily(folder.clone(), new, window, cx),
         }
-        true
+        false // until it is done
     }
 
     /// Make a backup in this folder each day from now on.
-    fn back_up_daily(&self, folder: PathBuf, passphrase: Passphrase, cx: &mut Context<Self>) {
+    fn back_up_daily(
+        &self,
+        folder: PathBuf,
+        passphrase: Passphrase,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let key = cx.background_spawn(async move { BackupKey::new(&passphrase.0) });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let key = key.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.dialog_done(window, cx);
                 let Ok(key) = key else { return };
                 this.change_backups(|b, now| {
                     b.daily = Some(DailyBackup::new(&folder, key, now));
@@ -121,24 +129,24 @@ impl HearthApp {
         let dialog = CheckDialog {
             typed: secret(t!("Passphrase"), window, cx),
             wrong: false,
-            busy: false,
         };
         self.open_modal(Modal::Check(dialog), window, cx);
     }
 
     /// Try the passphrase typed: the dialog stays until it is the right one.
     pub(super) fn apply_check(
-        &self,
+        &mut self,
         d: &mut CheckDialog,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let typed = Passphrase(d.typed.read(cx).value().to_string());
         let backups = self.client.together().backups();
-        let Some(daily) = backups.and_then(|b| b.daily).filter(|_| !d.busy) else {
+        let Some(daily) = backups.and_then(|b| b.daily) else {
             return;
         };
-        (d.busy, d.wrong) = (true, false);
+        d.wrong = false;
+        self.dialog_waits(cx);
         let opens = cx.background_spawn(async move { daily.key.opens_with(&typed.0) });
         cx.spawn_in(window, async move |this, cx| {
             let opens = opens.await;
@@ -147,7 +155,8 @@ impl HearthApp {
                 let Some(Modal::Check(d)) = &mut this.modal else {
                     return;
                 };
-                (d.busy, d.wrong) = (false, !opens);
+                d.wrong = !opens;
+                this.waits.dialog = None;
                 if opens {
                     this.change_backups(|b, now| {
                         if let Some(daily) = &mut b.daily {
@@ -189,7 +198,7 @@ impl HearthApp {
                     ))
                     .children(refusal(wrong, p)),
             )
-            .footer(self.footer((!d.busy).then(|| t!("Check")), cx))
+            .footer(self.footer(Some(t!("Check")), cx))
     }
 
     pub(super) fn passphrase_dialog(

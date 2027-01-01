@@ -9,10 +9,11 @@ Click your name at the bottom of the sidebar.
 
 - **Set a status**: a few words beside your name, such as "In a meeting", for an
   hour, four hours, the day, or until you change it. Your contacts and the
-  members of your groups see it.
+  members of your groups see it, in a [large group](../groups/#create-a-group)
+  once you write there.
 - **Show when I am online** is off at first. In **Settings ›
   Privacy**, choose who sees it: nobody, your contacts, or also the members of
-  your groups. It works both ways: with nobody, you do not see who is online
+  your groups of up to 100 people. It works both ways: with nobody, you do not see who is online
   either.
 - Then choose **Online**, **Do not disturb**, or **Invisible**: you appear
   offline, and still see the others.

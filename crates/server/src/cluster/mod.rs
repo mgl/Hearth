@@ -543,6 +543,7 @@ pub(crate) mod tests {
         Queued {
             id,
             ts: 0,
+            tag: [0; 16],
             payload: vec![1].into(),
             stranger: false,
             wake: false,

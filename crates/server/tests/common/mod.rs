@@ -77,11 +77,7 @@ pub const PASS: hearth_proto::Pass = [0x5A; 16];
 /// `who`, as those who know them write to them.
 pub fn known(who: hearth_proto::IdentityKey) -> hearth_proto::Recipient {
     let pass = Some(PASS);
-    hearth_proto::Recipient {
-        who,
-        pass,
-        wake: false,
-    }
+    hearth_proto::Recipient { pass, ..who.into() }
 }
 
 /// What the relay wakes devices with.

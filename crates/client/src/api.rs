@@ -41,18 +41,21 @@ pub const MAX_GROUP_NAME: usize = 64;
 /// Longest name of a channel, in characters.
 pub const MAX_CHANNEL_NAME: usize = 32;
 /// Members of a group, at most.
-pub const MAX_MEMBERS: usize = hearth_proto::MAX_RECIPIENTS;
+pub const MAX_MEMBERS: usize = 1000;
+/// Members past which a group is large: they no longer each tell all the
+/// others when they join, are online or change their picture.
+pub const LARGE_GROUP: usize = 100;
 /// Channels of a group, at most.
-pub const MAX_CHANNELS: usize = 50;
+pub const MAX_CHANNELS: usize = 100;
 /// Voice rooms of a group, at most.
-pub const MAX_ROOMS: usize = 20;
+pub const MAX_ROOMS: usize = 50;
 /// Roles of a group, at most.
-pub const MAX_ROLES: usize = 20;
+pub const MAX_ROLES: usize = 50;
 /// Longest name of a role, in characters.
 pub const MAX_ROLE_NAME: usize = 32;
 /// People banned from a group, at most: past it, the first ones are
 /// forgotten.
-pub const MAX_BANNED: usize = 300;
+pub const MAX_BANNED: usize = 500;
 /// The last messages of a group that who joins is given, besides those that
 /// are pinned.
 pub const PAST_MESSAGES: usize = 200;
@@ -1675,6 +1678,24 @@ pub struct DeviceView {
     pub this: bool,
 }
 
+/// How far a group is, member by member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupProgress {
+    pub step: GroupStep,
+    /// Members seen to.
+    pub done: usize,
+    pub total: usize,
+}
+
+/// What each member of a group is written to alone for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum GroupStep {
+    /// They are told of the group.
+    Inviting,
+    /// They get the key of what we write there: once, before a first message.
+    GivingKeys,
+}
+
 /// How adding a device goes, on both of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkStep {
@@ -1826,6 +1847,11 @@ pub enum Event {
     /// All of them, after a change.
     OwnDevices(Vec<DeviceView>),
     Linking(LinkStep),
+    /// Bytes of the profile copied so far ([`LinkStep::Copying`]).
+    Copied {
+        done: u64,
+        total: u64,
+    },
     /// The main device took this one off the list.
     Removed,
     Contact(ContactView),
@@ -1834,6 +1860,9 @@ pub enum Event {
     Blocked(Vec<(IdentityKey, String)>),
     Group(GroupView),
     GroupRemoved(GroupId),
+    /// Something that a group waits for takes time: how far it is, a few times
+    /// a second, then `None` once it is over.
+    GroupProgress(GroupId, Option<GroupProgress>),
     Message(MessageView),
     /// A message was edited, pinned or read, or its reactions changed.
     MessageChanged(MessageView),
@@ -1900,6 +1929,9 @@ pub enum Event {
         /// Shared with the engine's cache: a large file is not copied.
         data: Arc<Vec<u8>>,
     },
+    /// Files that were given to send and show nowhere yet: they are read,
+    /// and photos made smaller. After a change.
+    Preparing(usize),
     /// A message's file is where the user wanted it.
     FileSaved {
         conv: ConvId,

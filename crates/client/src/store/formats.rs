@@ -1,5 +1,5 @@
 //! The formats of profiles and backups. Each one that Hearth ever wrote from
-//! version 13 on opens for good, and the next save writes that of today.
+//! version 14 on opens for good, and the next save writes that of today.
 //! Those before are refused as those of another version.
 //!
 //! To change what a profile holds, from version `n`:
@@ -21,18 +21,20 @@ use super::State;
 use super::history::{PageId, Pages};
 use crate::api::{ConvId, MessageView, MsgId};
 use anyhow::Result;
+use hearth_crypto::session::Shelf;
 use serde::de::DeserializeOwned;
 use std::collections::VecDeque;
 
 /// The version of the format written, to raise with every change of what
 /// [`State`] or its pages hold.
-pub const VERSION: u8 = 13;
+pub const VERSION: u8 = 14;
 
 /// A state as one version saved it.
 pub trait Format: DeserializeOwned + Into<State> {
     /// What its pages hold.
     type Message: DeserializeOwned;
     type Id: DeserializeOwned;
+    type Sessions: DeserializeOwned;
 
     /// Takes the next messages of `conv`, a page of them. The version of that
     /// page if it can stay as it is; 0 has the next save write it again.
@@ -40,6 +42,10 @@ pub trait Format: DeserializeOwned + Into<State> {
 
     /// Takes the ids of the messages already received.
     fn set_seen(&mut self, ids: VecDeque<Self::Id>);
+
+    /// Takes back some sessions. The version of their page if it can stay as it
+    /// is, as for the messages.
+    fn add_sessions(&mut self, sessions: Self::Sessions) -> u64;
 
     /// What tells a page of ids that can stay as it is: its first one.
     fn first_id(_page: &[Self::Id]) -> Option<MsgId> {
@@ -50,6 +56,7 @@ pub trait Format: DeserializeOwned + Into<State> {
 impl Format for State {
     type Message = MessageView;
     type Id = MsgId;
+    type Sessions = Shelf;
 
     fn add_page(&mut self, conv: ConvId, messages: Vec<MessageView>) -> u64 {
         match messages.is_empty() {
@@ -60,6 +67,10 @@ impl Format for State {
 
     fn set_seen(&mut self, ids: VecDeque<MsgId>) {
         self.seen = ids.into();
+    }
+
+    fn add_sessions(&mut self, sessions: Shelf) -> u64 {
+        self.sessions.put(sessions)
     }
 
     fn first_id(page: &[MsgId]) -> Option<MsgId> {
@@ -95,7 +106,7 @@ fn known<F: Format>() -> Known {
     Known {
         read: read::<F>,
         #[cfg(test)]
-        shape: super::tests::shape::of::<(Pages, F, F::Message, F::Id)>,
+        shape: super::tests::shape::of::<(Pages, F, F::Message, F::Id, F::Sessions)>,
     }
 }
 

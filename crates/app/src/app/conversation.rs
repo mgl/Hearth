@@ -282,7 +282,12 @@ impl HearthApp {
         });
         let answer = |b: Button, c: Command| b.on_click(self.sends(c));
         let text = v_flex().min_w_0().text_sm().text_color(p.fg).child(text);
-        let text = text.children(full);
+        let links = self.visible.iter().any(|m| m.body.contains("://"));
+        let links = links.then(|| {
+            let text = t!("Links open once you accept.");
+            div().text_xs().text_color(p.muted_fg).child(text)
+        });
+        let text = text.children(full).children(links);
         let answers = h_flex()
             .justify_end()
             .gap_2()
@@ -310,6 +315,7 @@ impl HearthApp {
             h_flex()
                 .flex_1()
                 .min_w_0()
+                .py_2()
                 .gap_2()
                 .child(text.flex_1())
                 .child(answers.flex_none())
@@ -422,6 +428,7 @@ impl HearthApp {
             }))
             .children(self.render_left_out(conv, p))
             .children(self.render_unanswered(conv, p))
+            .children(self.render_waits(conv, p))
             .children(self.render_composing(p, cx))
             .children(self.render_mentions(p, cx))
             .child(self.render_composer(conv, p, cx))

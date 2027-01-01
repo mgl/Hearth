@@ -1,0 +1,7 @@
+RESULT event(Accepted(r,d)) && event(Alice(r)) ==> event(RootSigned(r,d)) is true.
+RESULT event(Heard(r,vk(dA2[]),x)) ==> event(Says(r,vk(dA2[]),x)) is false.
+RESULT event(Adds(r,k)) ==> event(Joins(r,k)) is true.
+RESULT event(Takes(k,r,p)) ==> event(Answers(k,r,p)) is true.
+RESULT not (event(Answers(k,r,p)) && attacker(p)) is true.
+RESULT not event(Takes(k,r,p)) is false.
+RESULT not event(Heard(r,vk(dA2[]),x)) is false.

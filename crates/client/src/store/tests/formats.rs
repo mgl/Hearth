@@ -9,12 +9,13 @@ use super::*;
 use crate::api::{DailyBackup, MsgId};
 use crate::content::DirectContent;
 use hearth_crypto::identity::Identity;
+use hearth_crypto::session::Shelf;
 use hearth_proto::PrekeyBundle;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 /// The oldest one that opens.
-pub const FIRST: u8 = 13;
+pub const FIRST: u8 = 14;
 
 /// A state with one of each, as a map gives its entries in no set order.
 fn filled() -> State {
@@ -61,7 +62,7 @@ fn filled() -> State {
     st.push_history(message(1, Some(outgoing().view)));
     st.outbox.push_back(OutboxItem {
         req: 1,
-        to: vec![other],
+        to: vec![(other, [6; 16])],
         payload: vec![1],
         msg: Some((A, id)),
         created: 1,
@@ -112,15 +113,21 @@ fn filled() -> State {
         msg,
     };
     st.pending_plain.insert(other, [plain].into());
+    let mut key = OwnSenderKey::generate();
+    let m = key.encrypt(id, me.public, b"later");
+    let tagger = key.taggers(&m)(&other);
     let envelope = PendingEnvelope {
         payload: vec![1],
+        tagger,
         msg,
     };
     st.pending_envelopes.insert(other, [envelope].into());
     let (msg, payload) = group_envelope(id, &[3; 32], b"early");
-    st.pending_group.push_back(PendingGroup { msg, ts: 1 });
-    st.pending_sealed
-        .push_back(PendingSealed { ts: 1, payload });
+    st.pending_group.push_back(PendingGroup {
+        msg: tagged(msg, 1),
+        ts: 1,
+    });
+    st.pending_sealed.push_back(sealed(1, payload));
     st.entered = Some(id);
     let key = BackupKey::new(PASSPHRASE).unwrap();
     st.backups.last = Some(1);
@@ -217,11 +224,16 @@ pub struct OldId(MsgId);
 impl Format for Old {
     type Message = OldMessage;
     type Id = OldId;
+    type Sessions = Shelf;
 
     fn add_page(&mut self, conv: ConvId, messages: Vec<OldMessage>) -> u64 {
         let h = self.0.history.entry(conv).or_default();
         messages.into_iter().for_each(|m| h.push_back(m.0));
         0
+    }
+
+    fn add_sessions(&mut self, sessions: Shelf) -> u64 {
+        self.0.sessions.put(sessions)
     }
 
     fn set_seen(&mut self, ids: VecDeque<OldId>) {

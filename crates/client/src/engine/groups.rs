@@ -1,6 +1,7 @@
 //! Groups: what their administrators change, who joins and who leaves.
 
 use super::*;
+use crate::content::MAX_GONE;
 use crate::group::{GroupEdit, Person};
 use crate::picture::is_picture;
 
@@ -9,7 +10,7 @@ use crate::picture::is_picture;
 /// is ([`Engine::tell_restored`]).
 const CHANGES_AHEAD: u64 = 24 * 3600 * 1000;
 /// People a group ever had for administrators, at most.
-const MAX_ADMINS: usize = 4 * MAX_RECIPIENTS;
+const MAX_ADMINS: usize = 1024;
 
 impl Engine {
     pub(super) fn create_group(&mut self, name: &str, members: Vec<IdentityKey>) {
@@ -33,10 +34,19 @@ impl Engine {
             .filter(|m| self.st.bots.contains_key(*m));
         state.bots = bots.map(|m| BotAccess::limited(*m)).collect();
         let g = state.id;
+        self.tell_own(&Own::Group(state.clone()));
+        self.tell_members(&state, &state.members);
+        let invited: Vec<_> = state
+            .members
+            .iter()
+            .filter(|m| **m != me)
+            .copied()
+            .collect();
         self.st.groups.insert(g, Group::new(state, me, true));
         self.dirty = true;
-        self.broadcast_group(&g);
         self.emit_group(&g);
+        let all = invited.len();
+        self.follow(g, GroupStep::Inviting, invited, all);
     }
 
     /// Change a group we administer and tell its members, unless there is
@@ -51,24 +61,36 @@ impl Engine {
             return false;
         }
         let before = gr.state.clone();
-        if !gr.edit(&me, edit) {
+        if !gr.edit(&me, edit.clone()) {
+            if gr.no_room_for(&me, &edit) {
+                self.error(text!(
+                    "This group is full: remove roles, channels or bans to make room."
+                ));
+            }
             return false;
         }
-        self.broadcast_group(&g);
         self.group_changed(&g, &before);
+        self.broadcast_group(&g, &before);
         true
     }
 
-    pub(super) fn broadcast_group(&mut self, g: &GroupId) {
+    /// Tell our other devices and the members of a group that was `before`
+    /// what it is now.
+    pub(super) fn broadcast_group(&mut self, g: &GroupId, before: &GroupState) {
         let Some(state) = self.st.groups.get(g).map(|gr| gr.state.clone()) else {
             return;
         };
         self.tell_own(&Own::Group(state.clone()));
-        self.tell_members(&state);
+        self.tell_change(before, &state);
     }
 
-    fn tell_members(&mut self, state: &GroupState) {
-        for m in &state.members {
+    /// Give `to` the whole of a group.
+    pub(super) fn tell_members<'a>(
+        &mut self,
+        state: &GroupState,
+        to: impl IntoIterator<Item = &'a IdentityKey>,
+    ) {
+        for m in to {
             self.send_direct(*m, DirectContent::GroupState(state.clone()), None);
         }
     }
@@ -79,12 +101,19 @@ impl Engine {
             return;
         };
         let rekeyed = gr.state.secret != before.secret;
-        let there = |m: &&IdentityKey| !gr.state.members.contains(m);
+        let now: HashSet<_> = gr.state.members.iter().collect();
+        let there = |m: &&IdentityKey| !now.contains(m);
         let gone: Vec<_> = before.members.iter().filter(there).copied().collect();
         for m in &gone {
-            self.member_left(g, m, before);
+            self.member_left(g, m, before, rekeyed);
         }
         self.forget_channel_keys(g, before);
+        let state = &self.st.groups[g].state;
+        if state.era != before.era {
+            for key in state.keys() {
+                self.st.own_keys.remove(&key);
+            }
+        }
         self.sort_out_call(g);
         self.bots_changed(g, before);
         if rekeyed {
@@ -99,15 +128,25 @@ impl Engine {
     fn forget_channel_keys(&mut self, g: &GroupId, before: &GroupState) {
         let now = self.st.groups[g].state.clone();
         let there = now.keys();
+        let members: HashSet<_> = now.members.iter().copied().collect();
+        // the same for all the channels of one key
+        let mut seen = BTreeSet::new();
         for c in &before.channels {
             let key = before.key_of(c);
-            if !there.contains(&key) {
-                self.st.forget_keys(&key);
-            } else {
-                let out = |m: &&IdentityKey| before.reads(m, &c.name) && !now.reads(m, &c.name);
-                if before.members.iter().any(|m| out(&m)) {
-                    self.st.own_keys.remove(&key);
+            if !seen.insert(key) {
+                continue;
+            }
+            let Some(channel) = now.channels.iter().find(|c| now.key_of(c) == key) else {
+                if !there.contains(&key) {
+                    self.st.forget_keys(&key);
                 }
+                continue;
+            };
+            let readers: HashSet<_> = now.readers(channel).collect();
+            // who left is seen to otherwise ([`Engine::member_left`])
+            let out = |m: &IdentityKey| members.contains(m) && !readers.contains(m);
+            if before.readers(c).any(|m| out(&m)) {
+                self.st.own_keys.remove(&key);
             }
         }
     }
@@ -171,8 +210,15 @@ impl Engine {
             self.error(text!("A group has at most %{max} roles.", max = MAX_ROLES));
             return;
         }
+        // short, since each member has theirs in the state; and nobody's yet
+        let free = || {
+            let state = self.st.groups.get(&g).map(|gr| &gr.state);
+            let taken = |id: &RoleId| state.is_some_and(|s| s.roles.iter().any(|r| r.id == *id));
+            let mut ids = std::iter::repeat_with(|| u16::from_be_bytes(random()).into());
+            ids.find(|id| !taken(id)).expect("fewer roles than ids")
+        };
         let role = Role {
-            id: id.unwrap_or_else(|| u32::from_be_bytes(random())),
+            id: id.unwrap_or_else(free),
             name: clean(&role.name, MAX_ROLE_NAME, false),
             color: role.color % ROLE_COLORS,
             ..role
@@ -267,6 +313,7 @@ impl Engine {
             self.leave_call();
         }
         if let Some(gr) = self.st.groups.get_mut(&g) {
+            let before = gr.state.clone();
             let s = &gr.state;
             // the last administrator names another first
             let alone = s.rank(&me).is_some() && s.active().count() == 1;
@@ -279,9 +326,12 @@ impl Engine {
             });
             let state = gr.state.clone();
             if named {
-                self.tell_members(&state);
+                self.tell_change(&before, &state);
             }
-            for m in state.members {
+            // in a large group, who runs it tells the others
+            let large = state.is_large();
+            let told = state.members.iter();
+            for m in told.filter(|m| !large || state.rank(m).is_some()).copied() {
                 self.send_direct(m, DirectContent::GroupLeave { group: g }, None);
             }
         }
@@ -310,12 +360,14 @@ impl Engine {
             // they may have been the last one, and we the next
             gr.state.set_admin(me, true);
         }
-        if gr.edit(&me, edit) {
-            self.broadcast_group(&g);
-        } else {
+        let ours = gr.edit(&me, edit);
+        if !ours {
             gr.update(after);
         }
         self.group_changed(&g, &before);
+        if ours {
+            self.broadcast_group(&g, &before);
+        }
     }
 
     /// The state of a group, as `from` tells it.
@@ -359,9 +411,12 @@ impl Engine {
         if !gr.state.members.contains(&me) {
             return self.put_out(&g);
         }
-        if gr.lost() {
-            if gr.redo(&me) {
-                self.broadcast_group(&g);
+        let theirs = gr.state.clone();
+        let again = gr.lost().then(|| gr.redo(&me));
+        self.group_changed(&g, &before);
+        if let Some(changed) = again {
+            if changed {
+                self.broadcast_group(&g, &theirs);
             }
             // those we had let in, and who are not there after all
             let now = &self.st.groups[&g].state.members;
@@ -370,7 +425,6 @@ impl Engine {
                 self.tell_removed(&g, m);
             }
         }
-        self.group_changed(&g, &before);
         self.retry_pending_group();
     }
 
@@ -455,6 +509,9 @@ impl Engine {
         let Some(gr) = self.st.groups.get(g).filter(|g| g.accepted) else {
             return;
         };
+        if gr.state.is_large() {
+            return self.tell_crowd(g, true);
+        }
         for m in gr.state.members.clone() {
             self.tell_member(m, *g, true);
         }
@@ -469,45 +526,72 @@ impl Engine {
             status: self.st.status.clone(),
             hello,
         };
-        self.send_direct(to, me, None);
+        // first, for them to tell it with our name in a large group
         self.tell_bot(to);
+        self.send_direct(to, me, None);
     }
 
-    /// A member of a group says who they are.
+    /// A member of a group says to us alone who they are.
     pub(super) fn member(&mut self, from: IdentityKey, g: GroupId, person: Person, hello: bool) {
-        let Some(gr) = self.st.groups.get_mut(&g) else {
+        let Some(changed) = self.is_called(from, g, person) else {
             return;
         };
+        let accepted = self.st.groups[&g].accepted;
+        if hello && accepted {
+            self.tell_member(from, g, false);
+            self.tell_if_in_voice(from, g);
+        }
+        self.pass_card(from, g, hello, changed);
+    }
+
+    /// Whether what `from`, a member of the group, says of themselves is new.
+    pub(super) fn is_called(
+        &mut self,
+        from: IdentityKey,
+        g: GroupId,
+        person: Person,
+    ) -> Option<bool> {
+        let gr = self.st.groups.get_mut(&g)?;
         if !gr.state.members.contains(&from) {
-            return;
+            return None;
         }
         let person = Person {
             name: clean_name(&person.name),
             picture: person.picture.filter(|p| is_picture(p)),
             status: status::clean_status(person.status, now_millis()),
         };
-        let accepted = gr.accepted;
-        if gr.people.get(&from) != Some(&person) {
-            gr.people.insert(from, person);
+        let changed = gr.told(from, person);
+        if changed {
             self.dirty = true;
             self.emit_group(&g);
         }
-        if hello && accepted {
-            self.tell_member(from, g, false);
-            self.tell_if_in_voice(from, g);
-        }
+        Some(changed)
     }
 
-    /// `member` is out of the group: they are heard and shown no more, and
-    /// our next message there takes a new key, which they do not get.
-    fn member_left(&mut self, g: &GroupId, member: &IdentityKey, before: &GroupState) {
-        let devices = self.devices_of(member).to_vec();
+    /// `member` is out of the group: they are heard and shown no more. If the
+    /// group is `rekeyed`, they open nothing that is sealed from now on, even
+    /// if they come back ([`GroupState::gone`]), and our keys may stay; or
+    /// else we take new ones if we write before it is.
+    fn member_left(
+        &mut self,
+        g: &GroupId,
+        member: &IdentityKey,
+        before: &GroupState,
+        rekeyed: bool,
+    ) {
+        let mut devices = self.devices_of(member).to_vec();
+        devices.push(*member);
         for key in before.keys() {
             for d in &devices {
                 self.st.group_keys.remove_member(&key, d);
             }
+            if let Some(own) = self.st.own_keys.get_mut(&key) {
+                own.sent_to.retain(|d| !devices.contains(d));
+            }
         }
-        self.st.own_keys.remove(g);
+        if let Some(gr) = self.st.groups.get_mut(g).filter(|_| !rekeyed) {
+            gr.leaked = Some(gr.state.secret);
+        }
         if let Some(v) = self.st.in_voice.get_mut(g) {
             v.remove(member);
         }
@@ -525,7 +609,7 @@ impl Engine {
         self.forget(&ConvId::Group(*g));
         self.st
             .pending_group
-            .retain(|p| !keys.contains(&p.msg.group));
+            .retain(|p| !keys.contains(&p.msg.message.group));
         self.st.in_voice.remove(g);
         self.dirty = true;
         self.emit(Event::GroupRemoved(*g));
@@ -563,20 +647,21 @@ fn sensible(s: &mut GroupState) -> bool {
     let mut once = HashSet::new();
     s.members.retain(|m| once.insert(*m));
     s.members.truncate(MAX_MEMBERS);
+    let members: HashSet<_> = s.members.iter().copied().collect();
     let roles: BTreeSet<_> = s.roles.iter().map(|r| r.id).collect();
     s.holders.retain(|who, held| {
         held.retain(|r| roles.contains(r));
-        s.members.contains(who) && !held.is_empty()
+        members.contains(who) && !held.is_empty()
     });
     let mut once = HashSet::new();
-    s.banned
-        .retain(|b| !s.members.contains(b) && once.insert(*b));
+    s.banned.retain(|b| !members.contains(b) && once.insert(*b));
     s.banned.truncate(MAX_BANNED);
+    s.gone.truncate(MAX_GONE);
     let mut once = HashSet::new();
     // whoever runs the group is no bot
     let admins: Vec<_> = s.active().copied().collect();
     s.bots
-        .retain(|b| s.members.contains(&b.id) && !admins.contains(&b.id) && once.insert(b.id));
+        .retain(|b| members.contains(&b.id) && !admins.contains(&b.id) && once.insert(b.id));
     let mut once = HashSet::new();
     let latest = now_millis() + CHANGES_AHEAD;
     s.has_open_channel()
@@ -880,19 +965,25 @@ mod tests {
             members: vec![new],
         });
         theirs.edit(&PEER, GroupEdit::Remove(other));
-        waiting(&mut b, *PEER);
+        let old = b.e.st.groups[&g].state.secret;
+        let told = waiting(&mut b, *PEER);
+        b.told_in_group(*PEER, &old, &told);
         waiting(&mut b, new);
         let state = theirs.state.clone();
         let secret = state.secret;
         b.e.direct(*PEER, 0, DirectContent::GroupState(state));
         assert_eq!(members(&b, g), [*PEER, me, new]);
         assert_eq!(b.e.st.groups[&g].state.secret, secret);
-        for p in [*PEER, new] {
-            let [DirectContent::GroupState(s)] = &waiting(&mut b, p)[..] else {
-                panic!("not told");
-            };
-            assert_eq!(*s, b.e.st.groups[&g].state);
-        }
+        let now = b.e.st.groups[&g].state.clone();
+        let [DirectContent::GroupState(s)] = &waiting(&mut b, new)[..] else {
+            panic!("not told");
+        };
+        assert_eq!(*s, now);
+        assert!(waiting(&mut b, *PEER).is_empty(), "they have our key");
+        let [GroupContent::Changed(delta)] = &b.told_in_group(*PEER, &secret, &told)[..] else {
+            panic!("not told");
+        };
+        assert_eq!(delta.clone().apply(&theirs.state), Some(now));
         // we are not to remove who made us one
         failed(&b);
         let member = *PEER;

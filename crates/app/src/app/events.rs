@@ -39,7 +39,11 @@ impl HearthApp {
             Event::Levels(_) if self.on_stage().is_empty() => Shown::Sidebar,
             Event::CallQuality(_) => Shown::Sidebar,
             Event::Typing { .. } => Shown::Everywhere,
-            Event::Transfer { .. } | Event::Playing(_) | Event::Recording(_) => Shown::Main,
+            Event::Transfer { .. }
+            | Event::Playing(_)
+            | Event::Recording(_)
+            | Event::GroupProgress(..)
+            | Event::Preparing(_) => Shown::Main,
             _ => Shown::Everywhere,
         };
         let mut shown = events.iter().map(of);
@@ -81,6 +85,7 @@ impl HearthApp {
                 if !self.start.shown {
                     return; // the one on screen says it for all
                 }
+                self.dialog_done(window, cx);
                 tracing::debug!("ui: passphrase {}", if on { "set" } else { "removed" });
                 window.push_notification(
                     Notification::success(if on {
@@ -100,6 +105,7 @@ impl HearthApp {
             Event::DailyBackup(_) => {}
             Event::OwnDevices(d) => self.own_devices = d,
             Event::Linking(step) => self.linking_changed(step),
+            Event::Copied { done, total } => self.on_copied(Some((done, total))),
             Event::Removed => {
                 self.removed = true;
                 window.push_notification(
@@ -123,8 +129,11 @@ impl HearthApp {
             Event::Group(g) => self.on_group(g, window, cx),
             Event::GroupRemoved(g) => {
                 self.groups.remove(&g);
+                self.on_group_progress(g, None);
                 self.forget_conversation(ConvId::Group(g), window, cx);
             }
+            Event::GroupProgress(g, progress) => self.on_group_progress(g, progress),
+            Event::Preparing(files) => self.on_preparing(files, cx),
             Event::Blocked(ids) => self.blocked = ids.into_iter().collect(),
 
             Event::Message(m) => self.on_message(m, window, cx),
@@ -264,7 +273,13 @@ impl HearthApp {
             // what they say is not for whoever passes by
             e @ (Event::Notice(_) | Event::Error(_)) if self.lock.on() => self.lock.hold(e),
             Event::Notice(s) => self.tell(Notification::info(say(&s)), window, cx),
-            Event::Error(s) => self.tell(Notification::error(say(&s)), window, cx),
+            Event::Error(s) => {
+                // (a backup may hold others to restore)
+                if !matches!(self.modal, Some(Modal::Restore { .. })) {
+                    self.dialog_failed(cx);
+                }
+                self.tell(Notification::error(say(&s)), window, cx)
+            }
             #[cfg(target_arch = "wasm32")]
             Event::WakeKey(key) => self.wake_key(key, window, cx),
             #[cfg(target_arch = "wasm32")]
@@ -440,7 +455,11 @@ impl HearthApp {
         }
         let taken = g.accepted && self.is_request(conv);
         self.faces.group(&g);
-        self.groups.insert(g.id, g);
+        let (ours, first) = (g.by == self.me, g.first_channel());
+        let new = self.groups.insert(g.id, g).is_none();
+        if new && ours && std::mem::take(&mut self.waits.creates) {
+            self.select(Some(conv), first, window, cx);
+        }
         if taken && current {
             self.show(self.current, self.channel.clone(), window, cx);
         }

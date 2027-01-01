@@ -226,8 +226,9 @@ impl Engine {
         self.emit(Event::Linking(LinkStep::Copying));
         let copy = self.st.copy();
         let (wallet, tx) = (self.wallet.clone(), self.internal_tx.clone());
+        let events = self.events.clone();
         rt::spawn(async move {
-            let result = transfer::give(&wallet, copy).await;
+            let result = transfer::give(&wallet, copy, events).await;
             let _ = tx.send(Internal::CopyGiven {
                 key,
                 to,
@@ -449,8 +450,9 @@ impl Engine {
             return;
         };
         let (net, tx) = (self.anon.clone(), self.internal_tx.clone());
+        let events = self.events.clone();
         j.copying = Some(rt::spawn(async move {
-            let copy = transfer::take(&net, &file).await;
+            let copy = transfer::take(&net, &file, events).await;
             let _ = tx.send(Internal::CopyTaken(copy));
         }));
         self.emit(Event::Linking(LinkStep::Copying));
@@ -544,16 +546,14 @@ mod tests {
 
         /// What it sends arrives at the address of the code of `main`.
         async fn asks(&mut self, main: &mut Self) {
-            for (_, payload) in self.envelopes().await {
-                main.e.asked(1, &payload);
+            for (_, envelope) in self.envelopes().await {
+                main.e.asked(1, &envelope.payload);
             }
         }
 
         async fn answers(&mut self, new: &mut Self) {
-            for (to, payload) in self.envelopes().await {
-                if to == [new.device()] {
-                    new.e.deliver(0, payload);
-                }
+            for (_, envelope) in self.envelopes().await {
+                new.gets(&envelope);
             }
         }
     }

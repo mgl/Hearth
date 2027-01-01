@@ -22,10 +22,19 @@ const STALLED: Duration = Duration::from_secs(60);
 impl From<Queued> for ServerMsg {
     fn from(
         Queued {
-            id, ts, payload, ..
+            id,
+            ts,
+            tag,
+            payload,
+            ..
         }: Queued,
     ) -> Self {
-        Self::Deliver { id, ts, payload }
+        Self::Deliver {
+            id,
+            ts,
+            tag,
+            payload,
+        }
     }
 }
 
@@ -308,6 +317,7 @@ pub(crate) mod tests {
         Queued {
             id,
             ts: 0,
+            tag: [0; 16],
             payload: vec![].into(),
             stranger: false,
             wake: false,
