@@ -138,6 +138,118 @@ mod cross {
         }
     }
 
+    fn unhex(s: &str) -> [u8; 32] {
+        std::array::from_fn(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+    }
+
+    /// Both take or refuse a signature together.
+    fn agreed(pk: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
+        let (a, r) = (
+            aws::ed25519_verify(pk, msg, sig).is_ok(),
+            rc::ed25519_verify(pk, msg, sig).is_ok(),
+        );
+        assert_eq!(a, r, "key {pk:02x?}, signature {sig:02x?}");
+        a
+    }
+
+    /// Signatures that follow the equation of Ed25519 without being what RFC
+    /// 8032 makes: a number above the order of the curve, points written in
+    /// a second way, points with a part of small order.
+    #[test]
+    fn backends_agree_on_signatures_that_rfc_8032_does_not_make() {
+        use crate::curve::{Scalar, scalar};
+        use curve25519_dalek::constants::EIGHT_TORSION;
+        use curve25519_dalek::edwards::EdwardsPoint;
+
+        let challenge = |r: &[u8; 32], a: &[u8; 32], m: &[u8]| scalar(&[r, a, m]);
+        let signature = |r: [u8; 32], s: Scalar| {
+            let mut sig = [0; 64];
+            sig[..32].copy_from_slice(&r);
+            sig[32..].copy_from_slice(&s.to_bytes());
+            sig
+        };
+        let (r, a) = (scalar(&[b"r"]), scalar(&[b"a"]));
+        let (commitment, key) = (EdwardsPoint::mul_base(&r), EdwardsPoint::mul_base(&a));
+        let (rb, pk) = (commitment.compress().0, key.compress().0);
+        let good = signature(rb, r + challenge(&rb, &pk, b"msg") * a);
+        assert!(agreed(&pk, b"msg", &good));
+
+        // the same answer, plus the order of the curve
+        let order = unhex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+        let (mut above, mut carry) = (good, 0);
+        for (byte, add) in above[32..].iter_mut().zip(order) {
+            let sum = u16::from(*byte) + u16::from(add) + carry;
+            (*byte, carry) = (sum as u8, sum >> 8);
+        }
+        assert_eq!(carry, 0);
+        assert!(!agreed(&pk, b"msg", &above));
+
+        // a key with a part of small order: its signatures are those of the
+        // key without it, when the challenge is a multiple of that order
+        for torsion in &EIGHT_TORSION[1..] {
+            let mixed = (key + torsion).compress().0;
+            let (mut taken, mut refused) = (0, 0);
+            for n in 0..64u8 {
+                let sig = signature(rb, r + challenge(&rb, &mixed, &[n]) * a);
+                match agreed(&mixed, &[n], &sig) {
+                    true => taken += 1,
+                    false => refused += 1,
+                }
+            }
+            assert!(taken > 0 && refused > 0, "{taken} taken");
+            // a commitment that is such a point and nothing else
+            let small = torsion.compress().0;
+            let sig = signature(small, challenge(&small, &pk, b"msg") * a);
+            assert!(!agreed(&pk, b"msg", &sig));
+        }
+
+        // the neutral point and one of order 4, written in ways that RFC
+        // 8032 does not write them: as a key, then as a commitment
+        for second in [
+            "0100000000000000000000000000000000000000000000000000000000000080",
+            "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        ] {
+            let second = unhex(second);
+            for n in 0..16u8 {
+                assert!(!agreed(&second, &[n], &signature(rb, r)));
+            }
+            let sig = signature(second, challenge(&second, &pk, b"msg") * a);
+            assert!(!agreed(&pk, b"msg", &sig));
+        }
+    }
+
+    /// Keys that give the same secret to everyone.
+    #[test]
+    fn backends_refuse_the_same_x25519_keys() {
+        for low in [
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "0100000000000000000000000000000000000000000000000000000000000000",
+            "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+            "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+            "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        ] {
+            for top in [0, 0x80] {
+                let (secret, mut key) = (rnd::<32>(), unhex(low));
+                key[31] |= top;
+                assert!(aws::x25519(&secret, &key).is_err(), "{low}");
+                assert!(rc::x25519(&secret, &key).is_err(), "{low}");
+            }
+        }
+        // the others give the same secret with both, however they are written
+        for i in 0..64u8 {
+            let (secret, mut key) = (rnd::<32>(), rnd::<32>());
+            key[31] |= 0x80;
+            assert_eq!(aws::x25519(&secret, &key), rc::x25519(&secret, &key));
+            let mut key = [0xff; 32];
+            key[0] = 0xf0 | i;
+            assert_eq!(aws::x25519(&secret, &key), rc::x25519(&secret, &key));
+        }
+    }
+
     #[test]
     fn random_bytes_are_random() {
         let (a, b) = (rc::random::<32>(), rc::random::<32>());
