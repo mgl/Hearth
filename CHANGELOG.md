@@ -117,6 +117,8 @@ The first release. Hearth has:
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
   Spanish. A light and a dark theme, sounds for calls and messages, a title
   bar in the app's colors, and one pane at a time in a narrow window.
+  However many contacts there are, the groups and their channels stay in sight
+  below the last ones you wrote to.
   The page also fits a phone: its keyboard, its long press and its back button.
   It can be installed like an app, and opens without a network. It also runs in
   Firefox, in Safari 26.4, and on the home screen of an iPhone.

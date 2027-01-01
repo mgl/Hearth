@@ -712,6 +712,7 @@ impl Render for HearthApp {
         if std::mem::replace(&mut self.titled, titled) != titled {
             self.panes.draw_sidebar(cx);
         }
+        self.nav.fit(window);
         let incoming = self.render_incoming(p, cx).map(|e| e.into_any_element());
         let settings = self.settings.as_ref();
         let settings = settings.map(|s| self.render_settings(s, p, cx));
