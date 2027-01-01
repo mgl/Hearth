@@ -299,6 +299,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_contact_goes_by_the_name_we_gave_else_by_their_own() {
+        let mut b = Bench::new("told-contact");
+        b.is_friend(*PEER, &short(&PEER));
+        assert_eq!(b.e.name_in(&DIRECT, &PEER), short(&PEER));
+        b.e.st.contacts.get_mut(&*PEER).unwrap().announced = Some("Robert".into());
+        assert_eq!(b.e.name_in(&DIRECT, &PEER), "Robert");
+        b.is_friend(*PEER, "Bob");
+        assert_eq!(b.e.name_in(&DIRECT, &PEER), "Bob");
+    }
+
+    #[tokio::test]
     async fn a_member_is_named_as_they_are_in_the_group() {
         let mut b = Bench::new("told-member");
         let g = b.team(&[*PEER, person(2)]);
