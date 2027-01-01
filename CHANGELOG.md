@@ -88,6 +88,10 @@ The first release. Hearth has:
   to crash it stops. Whoever sends or misses a message that a limit stopped is
   told. Hearth warns before it opens a link that passes for another site, or saves
   a file that can run a program.
+- **Antivirus check of files**, off by default: on Windows, the antivirus of the
+  computer looks at each file received before it is saved, and the file shows
+  it. One with a virus is saved only after a warning. Everywhere, a button
+  opens the page of a program on VirusTotal by its fingerprint.
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
   names a whole group, and each member decides whether it counts. Browsers and

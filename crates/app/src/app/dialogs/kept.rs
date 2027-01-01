@@ -290,7 +290,7 @@ impl HearthApp {
             let card = file_card(
                 m,
                 a,
-                self.files.get(&m.id),
+                (self.files.get(&m.id), self.scans.get(&m.id)),
                 self.expired(m),
                 Offers::Nothing,
                 p,

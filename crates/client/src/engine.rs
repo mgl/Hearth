@@ -2,6 +2,7 @@
 //! (UI command, server message, timer) is processed sequentially, which makes
 //! ratchet updates trivially race-free. Nothing here ever blocks the UI.
 
+use crate::antivirus::{self, Scan, Scanner};
 use crate::api::*;
 use crate::audio::AudioEngine;
 use crate::clean::clean;
@@ -174,7 +175,8 @@ pub enum Internal {
     FileSaved {
         conv: ConvId,
         id: MsgId,
-        result: Result<(), Text>,
+        /// What the antivirus said, if it was asked.
+        result: Result<Option<Scan>, Text>,
     },
     /// A file was read from the cache or downloaded.
     Fetched {
@@ -271,6 +273,8 @@ pub struct Engine {
     uploads: HashMap<MsgId, Upload>,
     opening: files::Opening,
     saves: HashMap<MsgId, Saving>,
+    /// What looks at files before they are saved.
+    scanner: Scanner,
     /// The largest file that the relay takes, once it told us.
     max_file: u64,
     wallet: Wallet,
@@ -429,6 +433,7 @@ impl Engine {
             uploads: HashMap::new(),
             opening: files::Opening::default(),
             saves: HashMap::new(),
+            scanner: antivirus::scan,
             max_file: MAX_FILE,
             wallet,
             stocked: false,
@@ -829,6 +834,10 @@ impl Engine {
                 self.st.link_previews = on;
                 self.dirty = true;
             }
+            Command::SetFileScan(on) => {
+                self.st.file_scan = on;
+                self.dirty = true;
+            }
             Command::LoadHistory(conv) => {
                 let messages = self.st.history.get(&conv).into_iter().flatten();
                 let messages = messages.cloned().collect();
@@ -875,7 +884,12 @@ impl Engine {
                 };
                 self.send_paths(to, paths, original);
             }
-            Command::SaveFile { conv, id, to } => self.save_file(conv, id, to),
+            Command::SaveFile {
+                conv,
+                id,
+                to,
+                anyway,
+            } => self.save_file(conv, id, to, anyway),
             Command::CancelFile { conv, id } => self.cancel_file(conv, id),
             Command::RecordVoice { conv, channel } => self.record_voice(conv, channel),
             Command::StopRecording { send } => self.stop_recording(send),

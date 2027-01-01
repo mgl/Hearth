@@ -2,6 +2,7 @@
 
 mod links;
 
+use crate::antivirus::Scan;
 use crate::markup::plain;
 use crate::store::BackupKey;
 use crate::text::Text;
@@ -358,6 +359,8 @@ pub enum Command {
         conv: ConvId,
         id: MsgId,
         to: PathBuf,
+        /// Even if the antivirus refuses it: it is not asked.
+        anyway: bool,
     },
     /// Stop sending or saving a file: answered by [`Event::FileFailed`].
     CancelFile {
@@ -586,6 +589,9 @@ pub enum Command {
     /// Whether others see that we are typing, and we see that they are: both,
     /// or neither.
     SetTyping(bool),
+    /// Whether the antivirus of this computer looks at each file before it is
+    /// saved: [`Event::FileScan`] tells what it says (Windows).
+    SetFileScan(bool),
     /// Whether our messages show what their link leads to: this device then
     /// opens it, and those who get the message do not (desktop).
     SetLinkPreviews(bool),
@@ -1796,6 +1802,8 @@ pub struct Snapshot {
     /// Whether a screen we show is heard too (desktop).
     pub screen_sound: bool,
     pub link_previews: bool,
+    /// Whether the antivirus looks at files before they are saved.
+    pub file_scan: bool,
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
@@ -1980,6 +1988,13 @@ pub enum Event {
     FileSaved {
         conv: ConvId,
         id: MsgId,
+    },
+    /// The antivirus looks at a file being saved, then its answer, before
+    /// [`Event::FileSaved`]. After [`Scan::Virus`], the file is not saved.
+    FileScan {
+        conv: ConvId,
+        id: MsgId,
+        scan: Scan,
     },
     /// The largest file that the relay takes, once connected.
     MaxFile(u64),

@@ -83,7 +83,7 @@ impl Engine {
             });
         }
         for (id, (conv, to)) in self.st.saves.clone() {
-            self.start_saving(conv, id, to.into());
+            self.start_saving(conv, id, to.into(), false);
         }
     }
 
@@ -374,17 +374,18 @@ impl Engine {
         self.emit(Event::FileFailed { conv, id, reason });
     }
 
-    pub(super) fn save_file(&mut self, conv: ConvId, id: MsgId, to: PathBuf) {
+    /// `anyway`, without asking the antivirus.
+    pub(super) fn save_file(&mut self, conv: ConvId, id: MsgId, to: PathBuf, anyway: bool) {
         self.stop_saving(id); // it goes elsewhere now
         if let Some(to) = to.to_str() {
             // or a restart stops it: the state only has names in Unicode
             self.st.saves.insert(id, (conv, to.into()));
             self.dirty = true;
         }
-        self.start_saving(conv, id, to);
+        self.start_saving(conv, id, to, anyway);
     }
 
-    fn start_saving(&mut self, conv: ConvId, id: MsgId, to: PathBuf) {
+    fn start_saving(&mut self, conv: ConvId, id: MsgId, to: PathBuf, anyway: bool) {
         let origin = match (self.uploads.get(&id), self.st.files.get(&id)) {
             (Some(u), _) => Origin::Here(u.source.clone()),
             (None, Some(f)) => match self.files.get(&f.id()) {
@@ -397,18 +398,33 @@ impl Engine {
                 return;
             }
         };
-        let _task = self.transfers().save((conv, id), origin, to.clone());
+        // what we are sending is ours
+        let scanner = (self.st.file_scan && !anyway && !self.uploads.contains_key(&id))
+            .then_some(self.scanner);
+        let _task = (self.transfers()).save((conv, id), origin, to.clone(), scanner);
         self.saves.insert(id, Saving { conv, to, _task });
     }
 
-    pub(super) fn file_saved(&mut self, conv: ConvId, id: MsgId, result: Result<(), Text>) {
+    pub(super) fn file_saved(
+        &mut self,
+        conv: ConvId,
+        id: MsgId,
+        result: Result<Option<Scan>, Text>,
+    ) {
         self.saves.remove(&id);
         self.st.saves.remove(&id);
         self.dirty = true;
-        self.emit(match result {
-            Ok(()) => Event::FileSaved { conv, id },
-            Err(reason) => Event::FileFailed { conv, id, reason },
-        });
+        let scan = match result {
+            Ok(scan) => scan,
+            Err(reason) => return self.emit(Event::FileFailed { conv, id, reason }),
+        };
+        let refused = matches!(scan, Some(Scan::Virus(_)));
+        if let Some(scan) = scan {
+            self.emit(Event::FileScan { conv, id, scan });
+        }
+        if !refused {
+            self.emit(Event::FileSaved { conv, id });
+        }
     }
 
     /// Whether a file was being saved.

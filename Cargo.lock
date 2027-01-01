@@ -3618,6 +3618,7 @@ dependencies = [
  "serde",
  "serde-big-array",
  "serde_bytes",
+ "sha2",
  "symphonia",
  "thiserror 2.0.27",
  "tokio",

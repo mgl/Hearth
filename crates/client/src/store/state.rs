@@ -218,6 +218,8 @@ pub struct State {
     pub screen_sound: bool,
     /// Whether our messages show what their link leads to.
     pub link_previews: bool,
+    /// Whether the antivirus looks at files before they are saved.
+    pub file_scan: bool,
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
@@ -405,6 +407,7 @@ impl State {
             graphics_card: true,
             screen_sound: true,
             link_previews: true,
+            file_scan: false,
             appearance: Appearance::default(),
             proxy: ProxySettings::default(),
             picker: PickerSettings::default(),

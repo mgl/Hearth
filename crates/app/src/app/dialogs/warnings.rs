@@ -86,8 +86,81 @@ impl HearthApp {
                             name = self.name_of(&m.from)
                         ),
                         p,
-                    )),
+                    ))
+                    .children(self.virus_total(m, p, cx)),
             )
             .footer(self.danger_footer(t!("Save anyway"), cx))
+    }
+
+    pub(super) fn virus_dialog(
+        &self,
+        dialog: Dialog,
+        m: &MessageView,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Dialog {
+        let name = m.attachment.as_ref().map_or("", |a| &a.name);
+        dialog
+            .titled(t!("Your antivirus found a virus"))
+            .body(
+                v_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(said(name.to_string())),
+                    )
+                    .child(note(
+                        t!(
+                            "Hearth did not save this file. Tell %{name}: they may not know.",
+                            name = self.name_of(&m.from)
+                        ),
+                        p,
+                    ))
+                    .child(div().text_sm().text_color(p.danger).child(said(t!(
+                        "An antivirus is seldom wrong. If you save this file and open it, it \
+                             can take your files, your passwords and your messages."
+                    ))))
+                    .children(self.virus_total(m, p, cx)),
+            )
+            .footer(self.danger_footer(t!("Save anyway"), cx))
+    }
+
+    /// What asks VirusTotal about a file: only if the user wants to, since it
+    /// learns which file that is, and from which address one asks.
+    fn virus_total(&self, m: &MessageView, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
+        let size = m.attachment.as_ref()?.size;
+        if size > MAX_IN_MEMORY {
+            return None;
+        }
+        let lookup = self.lookup.as_ref().filter(|(id, _)| *id == m.id);
+        let lookup = lookup.map(|(_, l)| l);
+        let waits = matches!(lookup, Some(Lookup::Waits));
+        let text = match lookup {
+            None => t!("The site gets the fingerprint of the file, not the file."),
+            Some(Lookup::Waits) => t!("Downloading the file to know its fingerprint…"),
+            Some(Lookup::Ready(_)) => {
+                t!("If the site does not know this file, that does not make it safe.")
+            }
+            Some(Lookup::Failed) => t!("The file could not be downloaded."),
+        };
+        let label = match lookup {
+            Some(Lookup::Ready(_)) => t!("Open its page on VirusTotal"),
+            _ => t!("Check on VirusTotal"),
+        };
+        let m = m.clone();
+        let button = Button::new("virus-total")
+            .icon(I::ExternalLink)
+            .label(label)
+            .outline()
+            .loading(waits)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.look_up(&m, cx)));
+        Some(
+            v_flex()
+                .gap_1()
+                .child(h_flex().child(button))
+                .child(div().text_xs().text_color(p.muted_fg).child(said(text))),
+        )
     }
 }

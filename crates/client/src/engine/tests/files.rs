@@ -154,7 +154,7 @@ async fn a_transfer_stops_when_the_user_or_the_message_says_so() {
     let to = b.dir.join("saved");
     for by_user in [true, false] {
         std::fs::write(partial(&to, &id), "half").unwrap();
-        b.e.save_file(conv, id, to.clone());
+        b.e.save_file(conv, id, to.clone(), false);
         assert_eq!((b.e.saves.len(), b.e.st.saves.len()), (1, 1));
         b.e.dirty = false;
         if by_user {
@@ -222,7 +222,7 @@ async fn forgetting_a_conversation_leaves_the_files_of_others() {
     let id = sends(&mut b, "a").await;
     b.e.st.files.insert([5; 16], file(1));
     let to = b.dir.join("saved");
-    b.e.save_file(*DIRECT, [5; 16], to);
+    b.e.save_file(*DIRECT, [5; 16], to, false);
     b.e.forget(&ConvId::Direct(*OTHER));
     assert!(b.e.uploads.contains_key(&id) && b.e.saves.len() == 1);
     b.e.forget(&DIRECT);
@@ -234,15 +234,15 @@ async fn what_ends_leaves_the_state() {
     let mut b = Bench::new("saved");
     let (conv, id) = (*DIRECT, [5; 16]);
     let to = b.dir.join("saved");
-    b.e.save_file(conv, id, to.clone());
+    b.e.save_file(conv, id, to.clone(), false);
     assert_eq!(reasons(&mut b), ["This file is not available."]);
     assert!(b.e.saves.is_empty() && b.e.st.saves.is_empty());
     b.e.st.files.insert(id, file(1));
     for (result, reason) in [
-        (Ok(()), None),
+        (Ok(None), None),
         (Err("full".to_string().into()), Some("full")),
     ] {
-        b.e.save_file(conv, id, to.clone());
+        b.e.save_file(conv, id, to.clone(), false);
         b.e.dirty = false;
         b.e.internal(Internal::FileSaved { conv, id, result });
         assert!(b.e.dirty && b.e.saves.is_empty() && b.e.st.saves.is_empty());
@@ -430,4 +430,53 @@ async fn a_photo_that_became_another_is_not_sent_in_its_place() {
     let other = OutFile::from_bytes("a", b"longer".to_vec());
     b.e.reopened(id, Ok(other));
     assert!(b.e.st.uploads.is_empty() && b.e.uploads.is_empty());
+}
+
+#[tokio::test]
+async fn the_antivirus_looks_before_a_file_is_saved() {
+    use crate::antivirus::{Answer, Scan, Why};
+    let mut b = Bench::new("scan");
+    let (conv, id) = (*DIRECT, [5; 16]);
+    b.e.st.files.insert(id, file(1));
+    let blob = b.e.st.files[&id].id();
+    b.e.files.put(blob, Arc::new(vec![7]));
+    b.e.scanner = |at, name| match (std::fs::read(at), name) {
+        (Ok(data), "bad.txt") if data == [7] => Answer::Virus,
+        (Ok(_), "new.txt") => Answer::Missed(Why::NoAnswer),
+        (Ok(_), _) => Answer::Clean,
+        (Err(e), _) => panic!("{e}"),
+    };
+    let (bad, new) = (b.dir.join("bad.txt"), b.dir.join("new.txt"));
+    let good = b.dir.join("good.txt");
+    let virus = Scan::Virus(bad.clone());
+    for (on, to, anyway, said) in [
+        (false, &bad, false, None),
+        (true, &bad, true, None),
+        (true, &bad, false, Some(virus)),
+        (true, &new, false, Some(Scan::Missed(Why::NoAnswer))),
+        (true, &good, false, Some(Scan::Clean)),
+    ] {
+        b.e.command(Command::SetFileScan(on));
+        b.e.save_file(conv, id, to.clone(), anyway);
+        let result = loop {
+            match b.internal.recv().await.unwrap() {
+                i @ Internal::FileSaved { .. } => break i,
+                i => b.e.internal(i),
+            }
+        };
+        b.e.internal(result);
+        let events = b.told();
+        let scans = events.iter().filter_map(|e| match e {
+            Event::FileScan { scan, .. } => Some(scan.clone()),
+            _ => None,
+        });
+        let scans: Vec<_> = scans.collect();
+        let refused = matches!(said, Some(Scan::Virus(_)));
+        let all = said.map_or(vec![], |said| vec![Scan::Started, said]);
+        assert_eq!(scans, all, "{to:?}");
+        let saved = events.iter().any(|e| matches!(e, Event::FileSaved { .. }));
+        assert_eq!((saved, to.exists()), (!refused, !refused), "{to:?}");
+        assert!(!partial(to, &id).exists() && b.e.st.saves.is_empty());
+        let _ = std::fs::remove_file(to);
+    }
 }

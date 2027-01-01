@@ -6,6 +6,7 @@
 
 mod adapt;
 mod admins;
+pub mod antivirus;
 pub mod api;
 mod audio;
 mod backups;

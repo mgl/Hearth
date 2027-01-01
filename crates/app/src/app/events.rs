@@ -248,7 +248,14 @@ impl HearthApp {
                 }
                 self.remeasure(id);
             }
+            Event::FileScan { conv, id, scan } => self.on_scan(conv, id, scan, window, cx),
             Event::FileFailed { id, reason, .. } => {
+                self.scans.remove(&id);
+                if let Some((of, lookup)) = &mut self.lookup
+                    && *of == id
+                {
+                    *lookup = Lookup::Failed;
+                }
                 self.saving.remove(&id);
                 if self.save_when_ready.remove(&id) {
                     window.push_notification(Notification::error(say(&reason)), cx);
@@ -303,7 +310,7 @@ impl HearthApp {
 
     /// Show what the core says, with the name of the relay unless it is the
     /// one on screen.
-    fn tell(&self, said: Notification, window: &mut Window, cx: &mut App) {
+    pub(super) fn tell(&self, said: Notification, window: &mut Window, cx: &mut App) {
         let said = match self.start.shown {
             true => said,
             false => said.title(self.relay_title()),
@@ -401,6 +408,7 @@ impl HearthApp {
         self.graphics_card = s.graphics_card;
         self.screen_sound = s.screen_sound;
         self.link_previews = s.link_previews;
+        self.file_scan = s.file_scan;
         self.apply_preferences(window, cx);
         self.language_changed(window, cx);
     }

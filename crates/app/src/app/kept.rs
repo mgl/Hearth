@@ -50,6 +50,15 @@ impl Kept {
 
     /// Tell this in the window.
     pub fn miss(&mut self, e: Event) {
+        if matches!(
+            &e,
+            Event::FileScan {
+                scan: Scan::Started,
+                ..
+            }
+        ) {
+            return;
+        }
         // where files were asked for one by one, nothing says it either
         if !matches!(&e, Event::FileSaved { id, .. } if !self.saving.contains_key(id)) {
             hold(&mut self.missed, e);

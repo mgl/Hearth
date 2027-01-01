@@ -29,6 +29,7 @@ use save::Partial;
 pub use save::{Origin, partial};
 pub use source::{OnDisk, OutFile, Source};
 
+use crate::antivirus::{Scan, Scanner};
 use crate::api::{AttachmentView, ConvId, Event, MAX_FILE, MAX_IN_MEMORY, MsgId};
 use crate::clean::{blank, clean};
 use crate::content::{FileRef, Part};
@@ -196,6 +197,14 @@ impl Progress {
             },
             None => Event::Copied { done, total },
         });
+    }
+
+    /// The antivirus looks at it now.
+    fn scans(&self) {
+        if let Some((conv, id)) = self.of {
+            let scan = Scan::Started;
+            let _ = self.events.try_send(Event::FileScan { conv, id, scan });
+        }
     }
 }
 
@@ -634,8 +643,14 @@ impl Context {
         task.scoped()
     }
 
-    /// Save a file as `to`; the result comes as [`Internal::FileSaved`].
-    pub fn save(self, at: (ConvId, MsgId), origin: Origin, to: std::path::PathBuf) -> Scoped {
+    /// Save a file as `to`, once `scanner` looked at it; the result comes as [`Internal::FileSaved`].
+    pub fn save(
+        self,
+        at: (ConvId, MsgId),
+        origin: Origin,
+        to: std::path::PathBuf,
+        scanner: Option<Scanner>,
+    ) -> Scoped {
         let task = rt::spawn(async move {
             let size = match &origin {
                 Origin::Here(source) => source.size(),
@@ -643,7 +658,8 @@ impl Context {
             };
             let mut p = self.progress(at, size);
             let net = &self.wallet.anon;
-            let result = save::save(net, self.cache.clone(), origin, to, at.1, &mut p).await;
+            let cache = self.cache.clone();
+            let result = save::save(net, cache, origin, to, at.1, scanner, &mut p).await;
             self.tell(Internal::FileSaved {
                 conv: at.0,
                 id: at.1,
@@ -1305,7 +1321,7 @@ mod tests {
             std::fs::write(&part, &data[..has]).unwrap();
             let before = gets();
             let origin = Origin::Relay(f.clone());
-            let saved = save::save(&net, None, origin, to.clone(), id, &mut p).await;
+            let saved = save::save(&net, None, origin, to.clone(), id, None, &mut p).await;
             saved.unwrap();
             assert_eq!(gets() - before, chunks, "{has}");
             assert!(std::fs::read(&to).unwrap() == data);
@@ -1315,12 +1331,12 @@ mod tests {
         let origin = Origin::Here(out.source.clone());
         std::fs::write(&part, [1; 9]).unwrap();
         let before = gets();
-        let saved = save::save(&net, None, origin, to.clone(), id, &mut p).await;
+        let saved = save::save(&net, None, origin, to.clone(), id, None, &mut p).await;
         saved.unwrap();
         assert!(std::fs::read(&to).unwrap() == data && gets() == before);
         // nothing is left of one that cannot come
         r.lock().unwrap().blobs.clear();
-        let saved = save::save(&net, None, Origin::Relay(f), to, id, &mut p).await;
+        let saved = save::save(&net, None, Origin::Relay(f), to, id, None, &mut p).await;
         assert!(saved.unwrap_err().to_string().contains("no longer") && !part.exists());
 
         // another content is not mixed with what was sent

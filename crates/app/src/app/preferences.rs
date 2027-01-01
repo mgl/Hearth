@@ -187,6 +187,20 @@ impl HearthApp {
             };
             self.option("link-previews", text, self.link_previews, set, p, cx)
         });
+        let scan = antivirus::AVAILABLE.then(|| {
+            let text = (
+                t!("Scan files before saving them"),
+                t!(
+                    "The antivirus of this computer looks at each file from others that you save. \
+                     Hearth sends it to nobody."
+                ),
+            );
+            let set = |this: &mut Self, on| {
+                this.file_scan = on;
+                this.client.send(Command::SetFileScan(on));
+            };
+            self.option("file-scan", text, self.file_scan, set, p, cx)
+        });
         let kept = self.choices(
             "history",
             HISTORIES.map(|n| (n, thousands(n).into())),
@@ -212,7 +226,7 @@ impl HearthApp {
             .child(card([pictures].into_iter().chain(links), p))
             // a browser has its own setting for this
             .when(cfg!(not(target_arch = "wasm32")), |d| {
-                d.child(card([self.folder_row(p, cx)], p))
+                d.child(card([self.folder_row(p, cx)].into_iter().chain(scan), p))
             })
             .child(card([kept], p))
     }

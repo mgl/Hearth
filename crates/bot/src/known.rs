@@ -520,6 +520,7 @@ impl Known {
                 conv: message.conv,
                 id: message.id,
                 to: self.config.folder.join(path),
+                anyway: false,
             },
         })
     }

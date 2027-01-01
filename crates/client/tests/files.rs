@@ -515,6 +515,7 @@ async fn a_large_file_survives_a_restart_on_both_sides() {
         conv: from_a,
         id,
         to: to.clone(),
+        anyway: false,
     };
     b.h.send(save(&to));
     past(&b, part + (2 << 20)).await;

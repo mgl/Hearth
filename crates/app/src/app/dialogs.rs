@@ -114,6 +114,8 @@ pub(super) enum Modal {
     Program(Box<MessageView>, Program),
     /// The questions of a bot.
     Form(FormDialog),
+    /// Save a file that the antivirus refused, as this.
+    Virus(Box<MessageView>, std::path::PathBuf),
 }
 
 impl Modal {
@@ -154,7 +156,8 @@ impl Modal {
             | Self::KeepFewer(_)
             | Self::Send(_)
             | Self::Link(_)
-            | Self::Program(..) => None,
+            | Self::Program(..)
+            | Self::Virus(..) => None,
         }
     }
 
@@ -466,6 +469,7 @@ impl HearthApp {
             Modal::Link(to) => cx.open_url(&to.url),
             Modal::Program(m, _) => self.save_now(m, window, cx),
             Modal::Form(d) => return self.apply_form(d, window, cx),
+            Modal::Virus(m, to) => self.save_anyway(m, to, cx),
             Modal::RefuseAll(all) => {
                 // but those answered since
                 for conv in all.iter().filter(|c| self.is_request(**c)) {
@@ -618,6 +622,7 @@ impl HearthApp {
             Modal::Forward(d) => self.forward_dialog(dialog, d, p, cx),
             Modal::Link(to) => self.link_dialog(dialog, to, p, cx),
             Modal::Program(m, program) => self.program_dialog(dialog, m, program, p, cx),
+            Modal::Virus(m, _) => self.virus_dialog(dialog, m, p, cx),
         };
         self.modal = Some(modal);
         dialog

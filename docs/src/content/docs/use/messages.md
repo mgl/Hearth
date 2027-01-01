@@ -222,7 +222,18 @@ a program or a script, but also a shortcut, the image of a disk or an Office doc
 with macros. It says so too when the name passes for that of a
 document, as `bill.pdf.exe` does. On Windows, each file saved is marked as coming
 from the internet, as browsers do, so that Windows and Office check it before they
-open it. Hearth cannot look for viruses: only your device can read the file.
+open it.
+
+On Windows, your antivirus can also look at each file from others before it is
+saved: turn on **Scan files before saving them** in **Settings**, **Messages**. It
+is off by default. The file says that the scan is in progress, then what it found.
+A file with a virus is not saved, unless you choose **Save anyway** after the
+warning. Files above 256 MiB are saved without a scan, and Hearth says so. Hearth
+sends the file to nobody; what your antivirus sends depends on its own settings.
+
+Everywhere, the warning before a program has a button, **Check on VirusTotal**: it
+opens the page of this file on that site, which then knows your address and the
+fingerprint of the file, but does not get the file. Nothing is sent before you click.
 
 Transfers go on by themselves after a disconnection. In the desktop app, they
 also go on after you close Hearth and start it again, as long as you leave the

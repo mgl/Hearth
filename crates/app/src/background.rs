@@ -523,6 +523,7 @@ impl Away {
             | Event::Away { .. }
             | Event::Removed
             | Event::FileSaved { .. }
+            | Event::FileScan { .. }
             | Event::FileFailed { .. } => return kept.miss(e),
             Event::DailyBackup(part) => {
                 let profile = self.left.spaces[i].0.clone();
