@@ -17,10 +17,20 @@ GitHub serves the code of that page but sees nothing of your conversations:
 they go to your relay, and your identity stays in the browser's storage. To
 depend on nobody for the code, host the page yourself.
 
+## Like an app
+
+Chrome and Edge can install the page, from the icon in the address bar of a
+computer or *Add to Home screen* in the menu of a phone. It then has an icon and
+a window of its own.
+
+Installed or not, it opens without a network once it has run for a few seconds:
+your conversations are there, and what you write leaves when the relay is back.
+With a network, the page comes from its host each time, so an update needs
+nothing from you. The copy it keeps takes about 40 MB.
+
 ## On a phone
 
-The page works in Chrome on Android: conversations, files and calls. In the
-menu of Chrome, *Add to Home screen* makes it open like an app.
+The page works in Chrome on Android: conversations, files and calls.
 
 Android puts it to sleep a few minutes after you leave it. To hear of messages
 and calls then, turn on **Notify me when Hearth is closed** in **Settings ›

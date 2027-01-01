@@ -20,7 +20,7 @@ The parts that cannot be Rust are in TypeScript, in `web/src/`:
 |---|---|
 | `boot.ts` | Loads the app's module, or says why it cannot. |
 | `worker.ts` | Starts every worker: loads the module its name calls for, then calls its Rust entry point. |
-| `sw.ts` | Service worker: hears of clicks on notifications, which the browsers of phones show only through one, and shows that something came when the app is closed. It answers no request of the page. |
+| `sw.ts` | Service worker: hears of clicks on notifications, which the browsers of phones show only through one, and shows that something came when the app is closed. Opens the page without a network, from the copy that `boot.ts` keeps of the last version that started. |
 | `voice-worklet.ts` | Cuts and queues frames of 20 ms on the audio thread. |
 
 To check them alone, after a first build: `pnpm exec tsc -p web/src --noEmit`.
