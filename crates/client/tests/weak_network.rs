@@ -595,6 +595,7 @@ type Scenario = (&'static str, Vec<(u64, Path)>, Option<Path>);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn voice_over_weak_networks() {
+    let _shared = shared().await;
     let lossy = |loss| Path {
         delay_ms: 40,
         jitter_ms: 20,
@@ -728,6 +729,7 @@ async fn voice_over_weak_networks() {
 #[cfg(feature = "video")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn voice_over_weak_networks_beside_a_camera() {
+    let _shared = shared().await;
     let link = |kbps, loss| Path {
         delay_ms: 30,
         jitter_ms: 10,
@@ -787,6 +789,18 @@ async fn voice_over_weak_networks_beside_a_camera() {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The tests of this file run at once, and the long ones fill every core with
+/// calls in real time. What reads the other tests' load as a congested network
+/// has its turn alone: the long ones share the machine, and it waits for them.
+static MACHINE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+/// The turn of a long test: after what needs the machine alone, which is
+/// short, so that the long ones then run together.
+async fn shared() -> tokio::sync::RwLockReadGuard<'static, ()> {
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    MACHINE.read().await
 }
 
 /// What a member of a group got over the last seconds of a call.
@@ -953,6 +967,7 @@ async fn with_a_poor_connection(poor: Path, before: bool) -> [Got; 2] {
 #[cfg(feature = "video")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_poor_connection_does_not_lower_what_the_others_get() {
+    let _alone = MACHINE.write().await;
     let link = |kbps| Path {
         delay_ms: 30,
         jitter_ms: 10,
