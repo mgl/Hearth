@@ -407,8 +407,13 @@ async fn nobody_drowns_a_call_with_what_they_call_voice() {
         unreachable!()
     };
     let flood = vec![MediaKind::Voice as u8; MAX_MEDIA_PACKET];
-    for _ in 0..600 {
-        mallory.session.send_datagram(flood.clone().into());
+    // one a millisecond, also where a sleep lasts for fifteen of them (Windows)
+    let (started, mut sent) = (std::time::Instant::now(), 0);
+    while sent < 600 {
+        while sent < started.elapsed().as_millis().min(600) {
+            mallory.session.send_datagram(flood.clone().into());
+            sent += 1;
+        }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     alice
@@ -424,7 +429,9 @@ async fn nobody_drowns_a_call_with_what_they_call_voice() {
         flooded += 1;
     }
     // 120 kB at once, then 40 kB a second
-    assert!(flooded < 250, "{flooded}");
+    let most = 120_000.0 + 40_000.0 * started.elapsed().as_secs_f64();
+    let most = most / MAX_MEDIA_PACKET as f64;
+    assert!(f64::from(flooded) <= most, "{flooded}, more than {most}");
     server.shutdown().await;
 }
 
