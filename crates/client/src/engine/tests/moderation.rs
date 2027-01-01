@@ -45,6 +45,7 @@ async fn a_moderator_deletes_the_messages_of_members_for_all() {
     c.does(ANN, react).await;
     c.does(ANN, Command::PinMessage { conv, id: spam, on })
         .await;
+    c.all[ANN].e.message(&conv, &spam).unwrap().forwarded = true;
     assert!(c.view(BOB).may_delete(&c.id(EVE)) && !c.view(BOB).may_delete(&c.id(ANN)));
     assert!(!c.view(EVE).may_delete(&c.id(BOB)) && !c.view(EVE).may_delete(&c.id(TOM)));
     assert!(c.view(BOB).may_delete(&c.id(TOM)), "who is gone");
@@ -65,6 +66,7 @@ async fn a_moderator_deletes_the_messages_of_members_for_all() {
         assert_eq!(c.texts(who), ["-", "rules"], "{who}");
         let m = c.message(who, &spam).unwrap();
         assert_eq!((m.removed, m.edited), (Some(c.id(BOB)), false));
+        assert!(!m.forwarded);
     }
     // who wrote it takes away only their own trace of it
     c.does(EVE, Command::DeleteMessage { conv, id: spam }).await;
