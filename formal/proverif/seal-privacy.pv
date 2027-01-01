@@ -16,6 +16,9 @@
    of a group, which the relay sees anyway, and for the messages that carry
    a handshake or an ML-KEM exchange, which are longer.
 
+   Variant kem-broken: the attacker has Bob's ML-KEM key instead, and what
+   every ciphertext was made of; X25519 holds.
+
    Mutants: m-sender-in-clear (the sender's public key outside the sealed
    block), m-fixed-hint (a hint that does not change with each envelope):
    ProVerif then finds that the envelopes differ. *)
@@ -46,10 +49,13 @@ letfun seal_shared(s: key, nonce: bitstring, inner: bitstring) =
 
 process
   out(c, (vk(ikA), vk(ikB), vk(ikC), exp(g, spk), kempub(kem)));
-  out(c, spk);
+  out(c, spk);  (*-kem-broken*)
+(*+kem-broken
+  out(c, kem);
+*)
   (  (* 1. who sent it *)
      (! new eph: exponent; new coins: bitstring; new m: bitstring;
-        out(c, eph);
+        out(c, eph);  (*-kem-broken*)
         out(c, seal_first(choice[ikA, ikC], eph, coins, m)))
      (* 2 and 3. two envelopes under one secret, or two: of sessions or
         groups, which differ by their secret only *)
