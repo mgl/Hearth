@@ -141,13 +141,14 @@ async fn a_bot_gets_what_is_addressed_to_it_alone() {
 #[tokio::test]
 async fn an_administrator_lets_a_bot_read_everything_and_all_are_told() {
     let mut c = with_bot("bot-all").await;
-    c.says(EVE, "general", "secret").await;
-    assert!(c.does(BOB, reads_all(&c, true)).await, "a moderator cannot");
     let told = |c: &mut Club, who| {
         let all = c.told(who).into_iter();
         let says = |e: &Event| matches!(e, Event::Notice(t) if t.to_string().contains("Dice"));
         all.filter(says).count()
     };
+    assert_eq!(told(&mut c, EVE), 0, "it came to read little");
+    c.says(EVE, "general", "secret").await;
+    assert!(c.does(BOB, reads_all(&c, true)).await, "a moderator cannot");
     told(&mut c, EVE);
     c.does(ANN, reads_all(&c, true)).await;
     assert_eq!(told(&mut c, EVE), 1);
@@ -228,8 +229,12 @@ async fn who_turns_out_to_be_a_bot_reads_no_more() {
     assert_eq!(c.texts(BOT), ["one"]);
     let bot = c.id(BOT);
     c.does(BOT, Command::SetDisplayName("Dice".into())).await;
+    c.told(EVE);
     c.does(BOT, Command::ActAsBot(vec![])).await;
-    assert!(c.view(EVE).bot(&c.id(BOT)).is_some());
+    let marked: Vec<_> = c.view(EVE).bots.iter().map(|b| b.id).collect();
+    assert_eq!(marked, [bot]);
+    let failed = |e: &Event| matches!(e, Event::Error(_));
+    assert!(!c.told(EVE).iter().any(failed), "administrators see to it");
     c.says(EVE, "general", "two").await;
     c.says(EVE, "general", "/any").await;
     assert_eq!(c.texts(BOT), ["one", "/any"], "it tells of no command");
