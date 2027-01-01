@@ -36,7 +36,7 @@ stands for at its top.
 
 | Model | Code | Proved | Time |
 |---|---|---|---|
-| [signature](proverif/signature.pv) | `identity.rs` | The hybrid signature: Bob takes a message as signed by an ID only if its owner signed it, whether Ed25519 or ML-DSA-44 is broken, from the start | 1 s |
+| [signature](proverif/signature.pv) | `identity.rs`, `curve.rs` | The hybrid signature: Bob takes a message as signed by an ID only if its owner signed it, whatever public key he is shown, whether Ed25519 or ML-DSA-44 is broken, from the start. No two public keys have the same ID, for an attacker who computes on the curve and finds the number behind any point | 1 s |
 | [pqxdh](proverif/pqxdh.pv) | `x3dh.rs`, `ratchet.rs`, `session.rs` | First message and answer stay secret, and each side takes a message as the other's only if the other sent it to them: with a quantum computer at work during the session (`quantum`) or breaking every X25519 key later ("record now, decrypt later"), or with ML-KEM broken instead, and once both identity keys leak (forward secrecy) | 1 min |
 | [ratchet](proverif/ratchet.pv) | `ratchet.rs` | Four messages, two turns of the ratchet: secret, and taken only as sent; secret once the whole state leaks afterwards (forward secrecy); secret again one turn after a leak (post-compromise security) | 1 min |
 | [ratchet-pq](proverif/ratchet-pq.pv) | `ratchet.rs` (`Exchange`) | The same against a quantum computer that knows every X25519 key: forward secrecy, and secret again once an ML-KEM exchange started after the leak has gone both ways | 1 s |
@@ -45,7 +45,9 @@ stands for at its top.
 | [groups](proverif/groups.pv) | `sender_key.rs`, `seal.rs` (`SharedSeal`), group changes in the engine | A removed member reads nothing said while they are out, even if they come back, a newcomer nothing before; no member can pass for another, though all of them hold each other's chain keys | 1 s |
 | [files](proverif/files.pv) | `file.rs`, `transfer.rs` | A file stays secret, and is put together only as it was sealed, each chunk in its place | 1 s |
 | [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice or video, are taken only from the participant who sent them, as the kind and at the place they were sent, even with someone malicious in the call | 1 s |
-| [devices](proverif/devices.pv) | `devices.rs`, `link.rs`, `engine/linking.rs` | A device counts as Alice's only if her root signed it in, and what it signs as said by her only if it speaks for her (nobody can list her device under another ID); the main device adds only the device on which its code was typed; the new device takes the ID and the profile only from it, and the profile stays secret | 1 s |
+| [devices](proverif/devices.pv) | `devices.rs`, `link.rs`, `engine/linking.rs` | A device counts as Alice's only if her root signed it in, and what it signs as said by her only if it speaks for her (nobody can list her device under another ID); the main device adds only the device on which its code was typed; the new device takes the ID and the profile only from it, and the profile stays secret. IDs are points of the curve, as in the code, and the attacker finds the number behind any of them | 1 s |
+| [record](proverif/record.pv) | `devices.rs`, `identity.rs`, `curve.rs`, `server/src/cluster/front.rs` | The relay keeps at the slot of an ID only what the owner of that ID wrote, though everyone has the ID; whoever reads the record of an ID takes a list only if that ID signed it, from a malicious relay too, with Ed25519 or ML-DSA-44 broken; the ID is not found from what the relay sees; what the writer key signs is of no use as a signature of the identity, nor the reverse | 1 s |
+| [record-privacy](proverif/record-privacy.pv) | `devices.rs` | Equivalence: a relay that knows the devices of two people cannot tell whose list a record holds, even with a quantum computer, as long as it has neither ID | 1 s |
 | [bots](proverif/bots.pv) | `rights.rs`, `engine/bots.rs`, `engine/send.rs` | A bot limited to what is addressed to it reads nothing else, though it is a member, knows the group's secret and may be in league with the relay; nor what is said after it no longer reads everything | 1 s |
 | [tokens](proverif/tokens.pv) | `token.rs`, `wallet.rs`, `server/src/tokens.rs` | Equivalence: a relay that signs the tokens of two people cannot tell whose token pays for an upload, as long as it shows both the same key | 1 s |
 | [relay-auth](proverif/relay-auth.pv) | `net/native.rs`, `net/web.rs`, `server/src/conn.rs` | The relay lets Alice in only on a connection that she opened to it: a malicious relay cannot pass her signature on, natively (TLS exporter) or in a browser (nonce and certificate) | 1 s |
@@ -72,12 +74,18 @@ some line  (*-name*)   a line that the variant removes
   start, `pqxdh:kem-broken` breaks ML-KEM instead of X25519, `ratchet:fs`
   and `ratchet:pcs` leak the state after or during the conversation,
   `devices:code-leaks` shows the code to the attacker,
-  `groups:carol-honest` keeps the removed member honest while she is in.
+  `groups:carol-honest` keeps the removed member honest while she is in,
+  `record:quantum` lets a quantum computer write where a list is kept (it
+  cannot make a list that anyone takes), `record:related` has both keys
+  that come from one secret sign whatever the attacker asks,
+  `record-privacy:guessed` gives the relay an ID to check.
 - **Mutants**, named `m-…`, each drop one check or one input that the code
   has: the ML-KEM key under the signature of the signed prekey, the ML-KEM
   secret in the session key, the rotation
   of keys when someone leaves, the chunk index of a file, the key of its own for video, the exporter in
-  the relay sign-in, and so on. The script fails if a mutant breaks no
+  the relay sign-in, each input of the hash that makes an ID, the relay's
+  check of who signed a record, the number that hides an ID in the key that
+  writes its record, and so on. The script fails if a mutant breaks no
   property that holds without it (or with the variant that a line
   `(*@ m-name: variant *)` names): every check that the code makes is seen
   by the model, and needed.
@@ -133,17 +141,25 @@ some line  (*-name*)   a line that the variant removes
 - **The symbolic model.** Primitives are perfect, keys are not guessed,
   lengths are not modelled (padding hides them in Hearth), nor is nonce
   reuse (each nonce is derived, counted or random), nor timing.
-- **What an ID is made of.** The models take an ID as a hash of the public
-  key. In the code it is a point of the curve of Ed25519, made from that key
-  with a hash: why it stands for the key as a hash does is argued in
-  `identity.rs`, not proved here. The record of a device list on the relay is
-  not modelled either: that only the root writes where its list is kept is
-  left to the tests.
+- **The curve.** The models of an ID and of a record
+  ([hearth.pvl](proverif/hearth.pvl)) give the attacker the curve of
+  Ed25519 as far as ProVerif takes it: every point is a number times the
+  base point, and points and numbers are moved, moved back, multiplied and
+  divided by any known number; two points are added. Sums and products are
+  not the same in another order, there is no zero and no point of small
+  order, and bytes that are no point are left out (their ID is a plain
+  hash, and nobody signs with them). An attack that needs one of these is
+  not seen. `record-privacy` also leaves out the sum of two points of which
+  the attacker knows neither number: with it ProVerif does not finish. That
+  a hash does not happen to give the one number that a second key under an
+  ID needs is not a matter for a symbolic model: see
+  [IDs and the key of a record](#ids-and-the-key-of-a-record).
 - **State that grows or rolls back.** ProVerif reasons about any number of
   sessions by forgetting their order. The replay window of calls, that a
   message id or a first message is taken once, and which state of a group
   wins, are proved [on the code](#the-code). That a device list is never
-  replaced by an older one is left to the tests and the `session` fuzz target.
+  replaced by an older one, on a device or on the relay, is left to the
+  tests and the `session` fuzz target.
 - **PQXDH** is proved with Alice starting sessions and Bob answering
   anyone. Sessions that Alice starts with someone whose keys the attacker
   holds, and Alice answering sessions at the same time, are left out: with
@@ -159,6 +175,69 @@ some line  (*-name*)   a line that the variant removes
 - **The code.** The models are written by hand from the code, and nothing
   ties them to it mechanically: a change to a protocol needs a change to its
   model.
+
+## IDs and the key of a record
+
+An ID is `A + t·G`, where `A` is the Ed25519 key and `t` a SHA-512 of `A`
+and of `c`, the SHA-256 of all that the ID stands for. The record of a
+device list is signed by `W = h·ID`, `h` a SHA-512 of the ID
+(`identity.rs`, `devices.rs`). What holds this up is of three kinds.
+
+| | ProVerif | Lean | On paper | Taken for granted |
+|---|---|---|---|---|
+| An ID names one public key | `signature`, `devices`: no second key, for an attacker who may pick `A' = ID − t'·G` and knows every number | `second_key_iff`: a second key needs the hash of `A'` and `c'` to be one number, fixed by `A'` and the ID | The hash gives that number with probability `q/2^252` | SHA-512 and SHA-256 as random functions |
+| Only the owner writes at the slot of an ID | `record`, but with a quantum computer | `writer`, `sign_verifies`: the key that the owner signs with is the one that a reader computes | | Discrete logarithms are hard |
+| Nobody forges a list | `record`, `signature`, `devices`: with Ed25519 or ML-DSA-44 broken | | | One of the two holds |
+| The writer key and the identity's do not help each other | `record:related`: nothing turns one signature into the other | `moved_signature`, `one_nonce`: what a hash without the key, or a nonce used twice, would give | Both keys are simulated at once from `A` | Nonces of each key are its own |
+| The relay does not find the ID | `record:id-secret`, `record-privacy` | | `W` is a random point until the hash is asked for that ID | SHA-512 as a random function |
+
+**One key for an ID.** Take SHA-512 modulo the order `l` of the curve as a
+random function `H` (its values are uniform to within `2^-259`). Let an ID
+be `n·G`. Someone who asks `H` for `(A', c')`, with `A' = a'·G`, has a
+second key only if the answer is `n − a'` ([Curve.lean](aeneas/Hearth/Crypto/Curve.lean)):
+one value in `l`, about `2^252`, fixed before the answer is known. If `A'`
+is outside the subgroup of `G` no answer fits, and bytes that are no point
+get a SHA-256 for an ID, which is a given ID with probability `2^-256`. So
+after `q` questions someone has a second key under one of `N` given IDs
+with probability `N·q/2^252` at most, plus about `N·q/2^255` for another
+key with the same `c`. No number that they know or compute comes into it: the
+bound counts questions to the hash, and holds for someone who has every
+discrete logarithm. A quantum computer asks in superposition: finding one
+`x` among those that a random function marks with probability `1/l` takes
+it about `2^126` questions (Grover; `q` questions succeed with probability
+`8·(2q+1)²/l` at most, by Theorem 1 of Hülsing, Rijneveld and Song, PKC
+2016), against `2^128` for a plain SHA-256. Two keys of one's own with one ID are a collision, found after
+about `2^126` questions, or `2^84` by a quantum computer with as much
+memory, as for any hash of that size; such keys would both be the
+attacker's. `A + H(A, c)·G` is the commitment of Taproot (BIP 341), which
+Ruffing proves binding against a quantum computer in the same model
+(ePrint 2025/1307).
+
+**Two keys from one secret.** The identity signs with `a` and the writer
+with `w = h·(a + t)`; `h` and `t` are public. Someone given `A` alone
+computes `W = h·(A + t·G)` and makes signatures of both keys without `a`,
+as the proof of Schnorr signatures does: choose the answer `s` and the
+challenge `k`, set `R = s·G − k·X`, and let the hash of `(R, X, message)`
+be `k`. A forgery under either key then gives its discrete logarithm by
+the forking lemma (Pointcheval and Stern, J. Cryptology 2000), so `a`:
+forging with both keys at hand is as hard as forging with one, for which
+Brendel, Cremers, Jackson and Zhao prove Ed25519 as it is written (IEEE
+S&P 2021). This needs what the code has: the nonces of each key come from
+a secret of its own (`one_nonce` shows what one nonce for two challenges
+costs), and the hash of a signature holds the public key, without which a
+signature moves to a key shifted by a known number (`moved_signature`;
+Morita, Schuldt, Matsuda, Hanaoka and Iwata, ICISC 2015, show that
+Schnorr signatures then fail against related keys). Keys made this way
+are in use: Tor signs for `h·A`, `h` a hash of `A` (rend-spec-v3,
+appendix A; Hopper, Tor Tech Report 2013-12-001, proves that nobody
+forges and nobody links), and BIP 32 and Taproot sign with `a + t`.
+
+**What the relay sees.** As long as nobody asked `H` for the ID, `h` is a
+number that nobody knows, and `W = h·ID` a point that says nothing of the
+ID. Whoever asks for the right ID finds `W`: `q` guesses find an ID that
+is one among `M` with probability `q/M`.
+
+None of these three arguments is checked by a tool.
 
 ## The code
 
@@ -186,6 +265,14 @@ theorem rests on anything but the axioms of Lean: no `sorry` goes through.
 | [Taken](aeneas/Hearth/Crypto/Taken.lean) | `crypto/src/taken.rs` | A first message that was taken is refused as long as its signed prekey is there and fewer than 4,096 others were taken under it, whatever happens under other prekeys; only those that were taken are refused, and memory stays bounded |
 | [Seen](aeneas/Hearth/Client/Seen.lean) | `client/src/seen.rs` | A message id that was taken is refused as long as fewer than 20,000 others came after it, and memory stays bounded |
 | [Admins](aeneas/Hearth/Client/Admins.lean) | `client/src/admins.rs` | Whatever the order in which members hear of lists of administrators, all end with the same one; a change replaces the list that it was made from, and those who have that list accept it; nobody takes the role from an administrator named before them unless their list tells of another change by one of those |
+
+One file is not about translated code: [Curve](aeneas/Hearth/Crypto/Curve.lean)
+proves, for any group whose points are multiplied by numbers, the equalities
+that `curve.rs`, `identity.rs` and `devices.rs` rely on: the secret number of
+a key that is moved or multiplied, that a signature made with it is checked
+with that key, and that a second public key under an ID is a fixed point of
+the hash ([IDs and the key of a record](#ids-and-the-key-of-a-record)). It
+imports nothing, and is checked with the rest.
 
 ### What the proofs trust
 

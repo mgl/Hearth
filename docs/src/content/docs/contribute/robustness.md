@@ -108,7 +108,7 @@ relay's entry point.
 
 [formal/](https://github.com/mgl/hearth/blob/main/formal/README.md) models the
 protocols in ProVerif: signatures, PQXDH, the Double Ratchet, sealed envelopes,
-groups, files, calls, devices, upload tokens and signing in to the relay. `scripts/formal.sh` proves
+groups, files, calls, devices and the record of their list, upload tokens and signing in to the relay. `scripts/formal.sh` proves
 each model, its scenarios and its mutants, and compares what ProVerif answers
 with `formal/proverif/results`; `HEARTH_BLESS=1` records them again. A mutant
 drops one check that the code makes, and must break a property. CI

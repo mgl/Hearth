@@ -7,7 +7,9 @@ The protocols are modelled in [ProVerif](https://bblanche.gitlabpages.inria.fr/p
 and proved against an attacker who holds the network, the relay included
 ([formal/README.md](https://github.com/mgl/hearth/blob/main/formal/README.md)):
 
-- **Signatures**: nobody signs for an ID as long as Ed25519 or ML-DSA holds.
+- **Signatures and IDs**: nobody signs for an ID as long as Ed25519 or ML-DSA
+  holds, and an ID names one public key, for an attacker who computes on the
+  curve as the code does, with a quantum computer too.
 - **Starting a session**: the first messages stay secret once both identity
   keys leak, and even if a quantum computer breaks X25519 while the session
   runs, or if ML-KEM is broken instead; each side takes a message as the
@@ -25,6 +27,10 @@ and proved against an attacker who holds the network, the relay included
 - **Several devices**: a device counts as someone's only if their root key
   listed it and it speaks for them; the code that adds a device lets in that device
   only.
+- **The list of devices on the relay**: only the owner of an ID writes where
+  its list is kept, and whoever reads it takes only a list that the ID signed,
+  from a malicious relay or a quantum computer too; the relay cannot tell
+  whose list a record is as long as it does not have the ID.
 - **Upload tokens**: the relay cannot tell who got the token that pays for an
   upload, as long as it gives everyone the same key.
 - **Signing in to the relay**: a malicious relay cannot pass a client's
@@ -39,5 +45,7 @@ Part of the Rust code is proved too: Aeneas translates it to Lean, where the
 proofs are checked at each change. They cover the media and record parsers, the
 replay window (a packet is taken once), padding, the sealing of files (what
 opens is what was sealed, whole), the messages and first messages already
-taken, and the rules of a group's administrators. The same page says what the proofs trust, and what
+taken, and the rules of a group's administrators. The algebra of the curve that IDs rest on is
+proved there as well. The same page says what the proofs trust, what is argued
+on paper only (that a hash does not give a second key for an ID), and what
 is not proved.
