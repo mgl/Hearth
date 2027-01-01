@@ -37,6 +37,9 @@ type Trial struct {
 	// Private tells that what follows is in a conversation with the bot alone.
 	Private bool
 	Refuses []string
+	// On is the message whose parts are used: the last that the bot sent with
+	// some. Keep it to come back to that one.
+	On string
 	// Started is what the bot did as it started.
 	Started []Did
 
@@ -50,7 +53,7 @@ type Trial struct {
 // NewTrial starts the bot.
 func NewTrial(b *Bot) *Trial {
 	ann, bob, me := Person{"ann", "Ann"}, Person{"bob", "Bob"}, Person{"bot", "Bot"}
-	t := &Trial{Ann: ann, Bob: bob, Author: ann, bot: b, answers: make(chan object, 1024)}
+	t := &Trial{Ann: ann, Bob: bob, Author: ann, On: trialGroup + "#1", bot: b, answers: make(chan object, 1024)}
 	b.write = t.asked
 	member := func(p Person, admin bool) object {
 		return object{"id": p.ID, "name": p.Name, "admin": admin}
@@ -105,8 +108,11 @@ func (t *Trial) Fill(name string, answers map[string]string) []Did {
 
 func (t *Trial) act(name string, event object) []Did {
 	event["event"], event["name"], event["from"] = "act", name, t.Author
-	event["act"] = t.id(trialGroup+"#1") + "!" + t.Author.ID
-	event["message"], event["in"] = trialGroup+"#1", trialGroup+"/general"
+	event["act"] = t.id(t.On) + "!" + t.Author.ID
+	event["message"], event["in"] = t.On, trialGroup+"/general"
+	if conv, _, _ := strings.Cut(t.On, "#"); conv != trialGroup {
+		event["in"] = conv
+	}
 	return t.Tell(event)
 }
 
@@ -191,6 +197,11 @@ func (t *Trial) asked(line []byte) error {
 	case "reply":
 		conv, _, _ := strings.Cut(all["to"].(string), "#")
 		answer["message"] = t.id(conv)
+	}
+	if message, ok := answer["message"].(string); ok && len(rows) > 0 {
+		t.mu.Lock()
+		t.On = message
+		t.mu.Unlock()
 	}
 	t.answers <- answer
 	if did.Do == "save_file" {

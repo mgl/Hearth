@@ -59,6 +59,9 @@ pub struct Trial {
     /// Whether what follows is in a conversation with the bot alone.
     pub private: bool,
     pub refuses: Vec<String>,
+    /// The message whose parts are used: the last that the bot sent with some.
+    /// Keep it to come back to that one.
+    pub on: String,
     /// What the bot did as it started.
     pub started: Vec<Did>,
     bot: Bot,
@@ -81,6 +84,7 @@ impl Trial {
             bob,
             private: false,
             refuses: Vec::new(),
+            on: format!("{GROUP}#1"),
             started: Vec::new(),
             bot,
             ids: 0,
@@ -148,11 +152,16 @@ impl Trial {
     }
 
     async fn act(&mut self, name: &str, mut told: Value) -> Vec<Did> {
-        let act = self.id(GROUP);
+        let conv = self.on.split('#').next().unwrap_or_default();
+        let place = match conv {
+            GROUP => format!("{GROUP}/general"),
+            _ => conv.into(),
+        };
+        let act = self.id(&self.on.clone());
         told["event"] = json!("act");
         told["act"] = json!(act);
-        told["message"] = json!(format!("{GROUP}#1"));
-        told["in"] = json!(format!("{GROUP}/general"));
+        told["message"] = json!(self.on);
+        told["in"] = json!(place);
         told["from"] = json!(self.author);
         told["name"] = json!(name);
         self.tell(told).await
@@ -210,7 +219,11 @@ impl Trial {
         } else if let "send" | "send_file" | "reply" = one.what() {
             let to = one.0["in"].as_str().or(one.0["to"].as_str());
             let conv = to.and_then(|t| t.split(['/', '#']).next());
-            answer["message"] = json!(self.id(conv.unwrap_or_default()));
+            let message = self.id(conv.unwrap_or_default());
+            if one.0["rows"].is_array() {
+                self.on.clone_from(&message);
+            }
+            answer["message"] = json!(message);
         }
         let failed = answer["event"] == "failed";
         told.push_back(answer);

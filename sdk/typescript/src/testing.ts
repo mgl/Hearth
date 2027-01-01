@@ -52,6 +52,9 @@ export class Trial {
   readonly #bot: Bot;
   readonly #refuses: readonly string[];
   #did: Did[] = [];
+  /** The message whose parts are used: the last that the bot sent with some.
+   * Keep it to come back to that one. */
+  on = `${GROUP}#1`;
   #told: Json[] = [];
   #ids = 0;
 
@@ -142,11 +145,12 @@ export class Trial {
   }
 
   #act(name: string, author: Person = this.ann, more: Json): Promise<Did[]> {
+    const conv = this.on.split("#", 1)[0]!;
     return this.tell({
       event: "act",
-      act: `${GROUP}#1!${++this.#ids}!${author.id}`,
-      message: `${GROUP}#1`,
-      in: `${GROUP}/general`,
+      act: `${this.on}!${++this.#ids}!${author.id}`,
+      message: this.on,
+      in: conv === GROUP ? `${GROUP}/general` : conv,
       from: author,
       name,
       ...more,
@@ -176,6 +180,7 @@ export class Trial {
     if (["send", "reply", "send_file"].includes(what.do)) {
       const conv = String(what.in ?? what.to).split(/[#/]/, 1)[0];
       done.message = `${conv}#${++this.#ids}`;
+      if (what.rows) this.on = done.message;
     }
     this.#told.unshift(done);
     if (what.do === "save_file") {

@@ -65,6 +65,7 @@ export default defineConfig({
 					label: 'Bots',
 					items: [
 						'bots/create',
+						'bots/assistant',
 						'bots/features',
 						'bots/run',
 						'bots/protocol',

@@ -135,6 +135,10 @@ async fn a_trial_plays_people() {
         p.aside(p.author.name.clone() + &p.data).await?;
         Ok(())
     });
+    bot.button("where", |p| async move {
+        p.aside(p.message.address.clone()).await?;
+        Ok(())
+    });
     let here = bot.here();
     bot.on_join(move |(_, who)| {
         let place = here.person(&who.who);
@@ -148,11 +152,20 @@ async fn a_trial_plays_people() {
     assert_eq!(whats(&trial.started), ["commands"]);
     let who = trial.bob.clone();
     let options = json!({"about": "Pizza", "who": who});
-    let did = trial.command("poll", options).await;
+    let did = trial.command("poll", options.clone()).await;
     assert_eq!((did[0].text(), did[1].text()), ("Pizza Bob?", "changed"));
     assert_eq!(did[0].buttons(), ["yes"]);
     trial.author = who;
     assert_eq!(trial.press("yes:1").await[0].text(), "Bob1");
+    let first = trial.on.clone();
+    trial.private = true;
+    trial.command("poll", options).await;
+    assert_ne!(trial.on, first);
+    for on in [trial.on.clone(), first] {
+        trial.on.clone_from(&on);
+        assert_eq!(trial.press("where").await[0].text(), on);
+    }
+    trial.private = false;
     let eve = Person {
         id: "eve".into(),
         name: "Eve".into(),

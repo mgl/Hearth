@@ -110,12 +110,20 @@ test("a trial plays people", async () => {
       await sent.edit("changed");
     })
     .button("yes", (press) => press.aside(press.author.name + press.data))
+    .button("where", (press) => press.aside(press.message.address))
     .on("join", ({ who }) => bot.person(who).send("hi"));
   const trial = await Trial.of(bot);
   assert.equal(trial.started[0]?.do, "commands");
   const [sent, edited] = await trial.command("poll", { about: "Pizza", who: trial.bob });
   assert.deepEqual([sent?.text, sent?.buttons, edited?.text], ["Pizza Bob?", ["yes"], "changed"]);
   assert.equal((await trial.press("yes:1", trial.bob))[0]?.text, "Bob1");
+  const first = trial.on;
+  await trial.command("poll", { about: "Pasta", who: trial.ann }, { private: true });
+  assert.notEqual(trial.on, first);
+  for (const on of [trial.on, first]) {
+    trial.on = on;
+    assert.equal((await trial.press("where"))[0]?.text, on);
+  }
   const eve = { id: "eve", name: "Eve" };
   assert.equal((await trial.joins(eve))[0]?.what.in, "person:eve");
   assert.deepEqual([...(await trial.leaves(eve)), ...(await trial.says("hello"))], []);

@@ -60,6 +60,9 @@ class Trial:
         self.refuses = refuses
         self.ann = Person("ann", "Ann")
         self.bob = Person("bob", "Bob")
+        self.on = f"{GROUP}#1"
+        """The message whose parts are used: the last that the bot sent with
+        some. Keep it to come back to that one."""
         self._did: All = []
         self._told: list[Json] = []
         self._ids = itertools.count(1)
@@ -152,11 +155,12 @@ class Trial:
 
     def _act(self, name: str, author: Person | None, more: Json) -> All:
         who = author or self.ann
+        conv = self.on.split("#")[0]
         event = {
             "event": "act",
-            "act": f"{GROUP}#1!{next(self._ids)}!{who.id}",
-            "message": f"{GROUP}#1",
-            "in": f"{GROUP}/general",
+            "act": f"{self.on}!{next(self._ids)}!{who.id}",
+            "message": self.on,
+            "in": f"{GROUP}/general" if conv == GROUP else conv,
             "from": {"id": who.id, "name": who.name},
             "name": name,
             **more,
@@ -183,6 +187,8 @@ class Trial:
         if what["do"] in ("send", "reply", "send_file"):
             conv = str(what.get("in") or what["to"]).split("#")[0].split("/")[0]
             done["message"] = f"{conv}#{next(self._ids)}"
+            if what.get("rows"):
+                self.on = done["message"]
         self._told.insert(0, done)
         if what["do"] == "save_file":
             self._told.insert(1, {"event": "saved", "message": what["message"]})

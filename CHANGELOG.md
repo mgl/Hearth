@@ -72,7 +72,8 @@ The first release. Hearth has:
   the group is told. Bots have commands with options, buttons, menus, forms and
   cards, answer one person alone, welcome newcomers, give the roles left to them
   and moderate. Kits in Python, TypeScript, Go and Rust, and one command,
-  `hearth-bot new`, for a bot that works.
+  `hearth-bot new`, for a bot that works, with instructions for the AI that you
+  have write it.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
   you choose, and Hearth reminds you when you have none or an old one. Each

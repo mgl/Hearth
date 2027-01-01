@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from hearth_bot import Bot, Event, Failed, Message, Person, Press
+from hearth_bot import Bot, Button, Event, Failed, Message, Person, Press
 from hearth_bot.testing import Trial
 
 HERE = Path(__file__).parent
@@ -96,12 +96,16 @@ def test_a_trial_plays_people() -> None:
 
     @bot.command()
     async def poll(message: Message, about: str, who: Person) -> None:
-        sent = await message.send(f"{about} {who.name}?")
+        sent = await message.send(f"{about} {who.name}?", rows=[[Button("Yes", "yes")]])
         await sent.edit("changed")
 
     @bot.button("yes")
     def yes(press: Press) -> None:
         press.aside(press.author.name + press.data)
+
+    @bot.button("where")
+    def where(press: Press) -> None:
+        press.aside(press.message.address)
 
     @bot.on_join
     def welcome(e: Event) -> None:
@@ -113,6 +117,12 @@ def test_a_trial_plays_people() -> None:
     sent, edited = trial.command("poll", about="Pizza", who=trial.bob)
     assert (sent.text, edited.text) == ("Pizza Bob?", "changed")
     assert trial.press("yes:1", trial.bob)[0].text == "Bob1"
+    first = trial.on
+    trial.command("poll", private=True, about="Pasta", who=trial.ann)
+    for on in (trial.on, first):
+        trial.on = on
+        assert trial.press("where")[0].text == on
+    assert trial.on == first
     eve = Person("eve", "Eve")
     assert trial.joins(eve)[0].what["in"] == "person:eve"
     assert trial.leaves(eve) == [] and trial.says("hello") == []

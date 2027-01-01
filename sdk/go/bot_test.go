@@ -148,6 +148,7 @@ func TestATrialPlaysPeople(t *testing.T) {
 		return sent.Edit("changed")
 	})
 	bot.Button("yes", func(p *bots.Press) error { return p.Aside(p.Author.Name + p.Data) })
+	bot.Button("where", func(p *bots.Press) error { return p.Aside(p.Message.Address) })
 	bot.OnJoin(func(_ *bots.Group, who bots.Member) error {
 		_, err := bot.Person(who.Person).Send("hi")
 		return err
@@ -158,6 +159,14 @@ func TestATrialPlaysPeople(t *testing.T) {
 	same(t, []string{did[0].Text, did[0].Buttons[0], did[1].Text}, []string{"Pizza Bob?", "yes", "changed"})
 	trial.Author = trial.Bob
 	same(t, trial.Press("yes:1")[0].Text, "Bob1")
+	first := trial.On
+	trial.Private = true
+	trial.Command("poll", map[string]any{"about": "Pasta", "who": trial.Ann})
+	for _, on := range []string{trial.On, first} {
+		trial.On = on
+		same(t, trial.Press("where")[0].Text, on)
+	}
+	trial.Private = false
 	eve := bots.Person{ID: "eve", Name: "Eve"}
 	same(t, trial.Joins(eve)[0].All["in"], any("person:eve"))
 	same(t, len(bot.Groups()[0].Members()), 4)

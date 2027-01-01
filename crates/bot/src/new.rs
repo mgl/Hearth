@@ -66,6 +66,19 @@ const RUST: Files = files!("rust",
 /// What Python is called there.
 const PYTHON_RUNS: &str = if cfg!(windows) { "python" } else { "python3" };
 
+/// What an AI that writes the bot has to know: the same for all languages, then
+/// what is different in this one, and the tour that its tests check.
+const ASSISTANT: &str = include_str!("../../../sdk/assistant.md");
+
+macro_rules! guide {
+    ($from:literal, $tour:literal) => {
+        (
+            include_str!(concat!("../../../sdk/", $from, "/assistant.md")),
+            include_str!(concat!("../../../sdk/", $from, "/", $tour)),
+        )
+    };
+}
+
 impl Lang {
     fn files(self) -> Files {
         match self {
@@ -74,6 +87,60 @@ impl Lang {
             Self::Go => GO,
             Self::Rust => RUST,
         }
+    }
+
+    /// `AGENTS.md`, which the assistants that write code read by themselves.
+    fn guide(self) -> String {
+        let (language, program, tests, kit, fence, (notes, tour)) = match self {
+            Self::Python => (
+                "Python",
+                "bot.py",
+                "test_bot.py",
+                "hearth_bot/",
+                "python",
+                guide!("python", "tests/tour.py"),
+            ),
+            Self::Typescript => (
+                "TypeScript",
+                "bot.ts",
+                "bot.test.ts",
+                "kit/",
+                "ts",
+                guide!("typescript", "test/tour.ts"),
+            ),
+            Self::Go => (
+                "Go",
+                "main.go",
+                "main_test.go",
+                "kit/",
+                "go",
+                guide!("go", "internal/tour/tour.go"),
+            ),
+            Self::Rust => (
+                "Rust",
+                "src/main.rs",
+                "src/main.rs",
+                "kit/",
+                "rust",
+                guide!("rust", "examples/tour.rs"),
+            ),
+        };
+        // without what it says of itself to those who write the kits
+        let (_, tour) = tour.split_once("\n\n").expect("its first lines");
+        let tour = tour.replace("../src/index.ts", "#hearth-bot");
+        let parts = [
+            ("{language}", language),
+            ("{program}", program),
+            ("{tests}", tests),
+            ("{kit}", kit),
+            ("{test}", &self.test()),
+            ("{notes}", notes),
+            ("{fence}", fence),
+            // last: it has braces of its own
+            ("{tour}", &tour),
+        ];
+        let fill = |text: String, (name, with): (&str, &str)| text.replace(name, with);
+        parts.into_iter().fold(ASSISTANT.into(), fill)
     }
 
     /// What `hearth-bot` starts.
@@ -113,7 +180,11 @@ pub fn new(folder: &Path, lang: Lang, owner: Option<&str>) -> Result<String> {
     }
     let mut all = vec![("bot.toml", settings(name, lang, owner))];
     // the identity of the bot stays out of what is shared
-    all.push((".gitignore", "/bot-data/\n/target/\n__pycache__/\n".into()));
+    all.push((
+        ".gitignore",
+        "/bot-data/\n/state/\n/target/\n__pycache__/\n".into(),
+    ));
+    all.push(("AGENTS.md", lang.guide()));
     let kit = lang.files().iter();
     all.extend(kit.map(|(to, text)| (*to, alone(to, text))));
     for (to, text) in all {
@@ -130,7 +201,9 @@ pub fn new(folder: &Path, lang: Lang, owner: Option<&str>) -> Result<String> {
     };
     let test = lang.test();
     Ok(format!(
-        "{name} is in {shown}.{owner}\n\n  cd {shown}\n  {test}\n  hearth-bot\n"
+        "{name} is in {shown}.{owner}\n\n  cd {shown}\n  {test}\n  hearth-bot\n\n\
+         To have an AI write it, open the folder in your assistant, and ask:\n\n  \
+         Read AGENTS.md, then make this bot: <what it does>\n"
     ))
 }
 
@@ -198,6 +271,13 @@ mod tests {
             assert_eq!(config.run[0], start);
             assert!(folder.join(own).is_file(), "{own}");
             assert!(config.commands.is_empty());
+            // all that it names is there, and nothing is left to fill
+            let guide = std::fs::read_to_string(folder.join("AGENTS.md")).unwrap();
+            let (rules, tour) = guide.split_once("\n## Every feature").unwrap();
+            assert!(rules.contains(own) && rules.contains(&lang.test()));
+            assert!(rules.contains("Trial") && !rules.contains("{t") && !rules.contains("{n"));
+            assert!(tour.contains("because") && !tour.contains("../src"));
+            assert!(!tour.contains("sdk/protocol"));
             for (to, given) in lang.files() {
                 let text = std::fs::read_to_string(folder.join(to)).unwrap();
                 assert!(!text.contains("workspace = true"), "{to}");
