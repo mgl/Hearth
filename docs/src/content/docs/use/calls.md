@@ -49,7 +49,7 @@ browser has no such button.
 
 ### Sharp or smooth
 
-On your own screen, as Hearth shows it above the conversation:
+On your own screen, as Clos shows it above the conversation:
 
 - **Sharp**, the usual choice, keeps text readable, with up to 24 pictures a
   second;

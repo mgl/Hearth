@@ -78,7 +78,7 @@ The first release. Clos has:
   and moderate. Kits in Python, TypeScript, Go and Rust, and one command,
   `hearth-bot new`, for a bot that works, with instructions for the AI that you
   have write it. Bots written for Discord with discord.py or discord.js run
-  without a change, as far as Hearth has what they use, and nothing goes to
+  without a change, as far as Clos has what they use, and nothing goes to
   Discord.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
