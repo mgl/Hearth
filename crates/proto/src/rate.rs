@@ -189,6 +189,8 @@ pub struct RateControl {
     last_down: Option<(Instant, u32)>,
     /// When it was first lowered for the queue that is there.
     queue_from: Option<Instant>,
+    /// Whether a video was kept then, though little was delivered.
+    kept: bool,
     /// What was delivered then, with a video.
     first: Option<u32>,
     /// Whether that was the only time, for a queue that is or was
@@ -248,6 +250,7 @@ impl RateControl {
             queue_ms: 0,
             last_down: None,
             queue_from: None,
+            kept: false,
             first: None,
             passing: false,
             last_tick: None,
@@ -372,10 +375,12 @@ impl RateControl {
         let refused = s.drops > prev.drops;
         if refused || queue_ms > QUEUE_HIGH_MS {
             // lower again once the previous decrease had time to show, or
-            // at once if the queue is still growing fast
-            let due = self.last_down.is_none_or(|(t, at)| {
-                now.duration_since(t) >= DOWN_EVERY || rtt > at + QUEUE_HIGH_MS / 2
-            });
+            // at once if the queue is still growing fast, or if a video was
+            // kept on the first sign of it
+            let due = self.kept
+                || self.last_down.is_none_or(|(t, at)| {
+                    now.duration_since(t) >= DOWN_EVERY || rtt > at + QUEUE_HIGH_MS / 2
+                });
             if due {
                 // below what the bottleneck delivers, so the queue drains,
                 // in one step when that rate is known
@@ -425,20 +430,18 @@ impl RateControl {
                 let growing = self
                     .last_down
                     .is_some_and(|(_, at)| rtt > at + QUEUE_HIGH_MS / 2);
+                let keep = self.video && !same && self.budget >= MIN_WITH_VIDEO;
+                self.kept = keep && !matches!(delivered, MIN_WITH_VIDEO..);
                 let floor = match rate {
                     // enough to empty the queue, and often to keep a video:
                     // the smallest one, when what comes has room for it.
                     // Without it for a moment is seconds without it. Nor does
                     // a queue that has just come end one: little may come
-                    // because little is sent, and a queue that stays ends it
+                    // because little is sent, and a queue that is still
+                    // there at the next measure ends it
                     Some(d) if self.video => (d / 5 * 3).max(match delivered {
                         MIN_WITH_VIDEO.. => MIN_WITH_VIDEO,
-                        _ if !same
-                            && queue_ms <= QUEUE_SEVERE_MS
-                            && self.budget >= MIN_WITH_VIDEO =>
-                        {
-                            MIN_WITH_VIDEO
-                        }
+                        _ if keep => MIN_WITH_VIDEO,
                         _ => delivered.min(SEVERE_WIRE),
                     }),
                     Some(_) => delivered.min(SEVERE_WIRE),
@@ -448,8 +451,15 @@ impl RateControl {
                 if self.video && self.budget > MAX_WIRE {
                     self.ceiling = Some(rate.unwrap_or(self.budget));
                 }
-                // lowered, never raised: the floor may be above it
-                self.budget = lower.max(floor).min(self.budget);
+                // lowered, not raised: the floor may be above it. Unless
+                // it is too low for a video that what comes now has room for:
+                // a first measure may have been of what came before the video
+                let now_bps = s.delivered_bps.filter(|_| self.video).unwrap_or(0);
+                let least = match now_bps / 20 * 17 {
+                    MIN_WITH_VIDEO.. => MIN_WITH_VIDEO,
+                    _ => 0,
+                };
+                self.budget = lower.max(floor).min(self.budget.max(least));
                 self.passing = self.last_down.is_none() && !refused && queue_ms <= QUEUE_SEVERE_MS;
                 self.last_down = Some((now, rtt));
                 if self.budget < MIN_WITH_VIDEO
@@ -744,9 +754,9 @@ mod tests {
         at(0, 10, 900_000);
         // the link narrowed to 32 kb/s: the first measure still holds what
         // came before
-        assert_eq!(at(250, 1000, 89_000), (75_650, Some(89_000)));
-        assert_eq!(at(1250, 1060, 32_000), (53_400, Some(89_000)));
-        assert_eq!(at(2249, 1060, 32_000), (53_400, Some(89_000)));
+        assert_eq!(at(250, 1000, 89_000), (MIN_WITH_VIDEO, Some(89_000)));
+        assert_eq!(at(1250, 1060, 32_000), (62_000, Some(89_000)));
+        assert_eq!(at(2249, 1060, 32_000), (62_000, Some(89_000)));
         // the queue is still there: what comes now is the rate
         assert_eq!(at(2250, 1060, 32_000).0, SEVERE_WIRE);
         assert_eq!(at(3250, 1060, 32_000).0, SEVERE_WIRE);
@@ -810,26 +820,12 @@ mod tests {
         rc.update(at(81_000), queue(Some(230_000)));
         assert_eq!(rc.budget(), MIN_WITH_VIDEO);
         assert_eq!(climb(&mut rc, start, 81_250, 100_000), 248_000);
-        // nor does a queue that has just come end it, unless it is long
+        // nor does a queue that has just come end it
         rc.update(at(100_250), queue(Some(200_000)));
         assert_eq!(rc.budget(), MIN_WITH_VIDEO);
         // one that stays does
         rc.update(at(101_250), queue(Some(200_000)));
         assert_eq!(rc.budget(), 139_500);
-        let mut rc = RateControl::one_way(MAX_WIRE);
-        rc.set_video(true);
-        climb(&mut rc, start, 0, 0);
-        let long = |ms| Sample {
-            rtt_ms: Some(ms),
-            ..queue(Some(200_000))
-        };
-        rc.update(at(250), long(10 + QUEUE_SEVERE_MS));
-        assert_eq!(rc.budget(), MIN_WITH_VIDEO);
-        let mut rc = RateControl::one_way(MAX_WIRE);
-        rc.set_video(true);
-        climb(&mut rc, start, 0, 0);
-        rc.update(at(250), long(11 + QUEUE_SEVERE_MS));
-        assert_eq!(rc.budget(), 170_000);
         // without a measure of what comes, the budget alone
         let mut rc = RateControl::new(START_WIRE);
         rc.set_video(true);
@@ -856,7 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn a_queue_never_raises_a_budget_nor_counts_what_one_before_showed() {
+    fn a_queue_raises_no_budget_but_for_a_video_that_fits() {
         let mut at = downlink();
         at(0, 10, 900_000);
         // a link of 32 kb/s, whose first queue showed 63 kb/s
@@ -869,7 +865,37 @@ mod tests {
         assert_eq!(at(14_000, 130, 15_500).0, 21_845);
         assert_eq!(at(16_000, 130, 15_500).0, 13_175);
         // and what is delivered is no reason to go up
-        assert_eq!(at(19_000, 150, 400_000).0, 13_175);
+        assert_eq!(at(19_000, 150, 218_820).0, 13_175);
+        // but to the smallest video, when there is room for it now
+        assert_eq!(at(21_000, 150, 218_840).0, MIN_WITH_VIDEO);
+    }
+
+    #[test]
+    fn a_video_that_starts_with_a_burst_is_not_ended_by_it() {
+        let mut at = downlink();
+        // a voice alone, then the first pictures fill a queue before they
+        // show in what is delivered
+        at(0, 10, 80_000);
+        assert_eq!(at(250, 460, 80_000).0, MIN_WITH_VIDEO);
+        assert_eq!(at(500, 570, 300_000).0, MIN_WITH_VIDEO);
+        assert_eq!(at(1500, 300, 350_000).0, MIN_WITH_VIDEO);
+        // kept on the first sign, seen again at the next measure: a link
+        // that is as narrow as it looked
+        let mut at = downlink();
+        at(0, 10, 80_000);
+        at(250, 460, 80_000);
+        assert_eq!(at(500, 460, 32_000).0, 62_000);
+        // not so soon when enough came for a video
+        let mut at = downlink();
+        at(0, 10, 1_500_000);
+        assert_eq!(at(250, 150, 350_000).0, 297_500);
+        assert_eq!(at(500, 150, 200_000).0, 297_500);
+        // and one that the measure ended comes back with what is delivered
+        let mut at = downlink();
+        at(0, 10, 80_000);
+        at(250, 460, 80_000);
+        assert_eq!(at(500, 570, 80_000).0, 62_000);
+        assert_eq!(at(1500, 300, 350_000).0, MIN_WITH_VIDEO);
     }
 
     #[test]
