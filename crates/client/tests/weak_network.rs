@@ -819,10 +819,11 @@ struct Got {
 
 /// Alice talks and shows a camera to Bob, whose connection is good, and to
 /// Carol behind `poor`: the pictures that Alice's camera makes in a second on
-/// this machine, and what each of the two gets. `before`: Carol's connection
-/// is poor before the camera starts.
+/// this machine, the share of her voice that it is late to make, in %, and
+/// what each of the two gets. `before`: Carol's connection is poor before the
+/// camera starts.
 #[cfg(feature = "video")]
-async fn with_a_poor_connection(poor: Path, before: bool) -> (f64, [Got; 2]) {
+async fn with_a_poor_connection(poor: Path, before: bool) -> ([f64; 2], [Got; 2]) {
     use clos_voice::pipeline::{Packet, Tune, VoiceVersions};
     let config = clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -885,11 +886,15 @@ async fn with_a_poor_connection(poor: Path, before: bool) -> (f64, [Got; 2]) {
         tokio::spawn(async move {
             let (mut enc, _) = VoiceVersions::new().unwrap();
             let mut tick = tokio::time::interval(Duration::from_millis(20));
+            let mut late = 0;
             for n in 0.. {
-                tick.tick().await;
+                let due = tick.tick().await;
                 if start.elapsed() > over {
-                    return;
+                    break;
                 }
+                // a machine that stops for a moment, which everyone hears
+                let counts = start.elapsed() + Duration::from_secs(LAST) >= over;
+                late += u32::from(counts && due.elapsed() > Duration::from_millis(40));
                 let tune = |(bitrate, frames, loss_pct)| Tune {
                     bitrate,
                     frames: frames as usize,
@@ -904,6 +909,7 @@ async fn with_a_poor_connection(poor: Path, before: bool) -> (f64, [Got; 2]) {
                 enc.process(&speech(n), true, tune(a.media_tuning()), light, send)
                     .unwrap();
             }
+            100.0 * f64::from(late) / (LAST * 50) as f64
         })
     };
     let listen = async |h: &ClientHandle| {
@@ -963,16 +969,16 @@ async fn with_a_poor_connection(poor: Path, before: bool) -> (f64, [Got; 2]) {
         made as f64 / LAST as f64
     };
     let (made, bob, carol) = tokio::join!(make, listen(b), listen(c));
-    talk.await.unwrap();
+    let late = talk.await.unwrap();
     for (h, dir) in all {
         h.send(Command::Shutdown);
         let _ = std::fs::remove_dir_all(dir);
     }
     println!(
-        "{:?} kb/s, {made} pictures/s made:\n  {bob:?}\n  {carol:?}",
+        "{:?} kb/s, {made} pictures/s made, {late} % of the voice late:\n  {bob:?}\n  {carol:?}",
         poor.rate_kbps
     );
-    (made, [bob, carol])
+    ([made, late], [bob, carol])
 }
 
 /// One member with a poor connection takes nothing from the others, and gets
@@ -993,7 +999,7 @@ async fn one_poor_connection_does_not_lower_what_the_others_get() {
     let video = with_a_poor_connection(link(350), false).await;
     let later = with_a_poor_connection(link(350), true).await;
     let voice = with_a_poor_connection(link(32), false).await;
-    for (made, [bob, carol]) in [&video, &later, &voice] {
+    for ([made, late], [bob, carol]) in [&video, &later, &voice] {
         assert!(
             bob.voice_kbps > 25.0 && bob.frames_per_packet < 1.1,
             "{bob:?}"
@@ -1005,19 +1011,19 @@ async fn one_poor_connection_does_not_lower_what_the_others_get() {
         assert!(bob.pictures > 0.6 * made, "{bob:?} of {made}");
         assert!(bob.kbps > 1.5 * carol.kbps, "{bob:?} {carol:?}");
         assert!(bob.kbps > 2.0 * bob.voice_kbps, "{bob:?} of {made}");
-        assert!(bob.concealed_pct < 3.0, "{bob:?}");
+        assert!(bob.concealed_pct < 3.0 + late, "{bob:?}, {late} % late");
     }
-    for (_, [_, carol]) in [video, later] {
+    for ([_, late], [_, carol]) in [video, later] {
         assert!(carol.kbps < 350.0 && carol.pictures > 5.0, "{carol:?}");
         assert!(
-            carol.latency_p95_ms < 400.0 && carol.concealed_pct < 8.0,
+            carol.latency_p95_ms < 400.0 && carol.concealed_pct < 8.0 + late,
             "{carol:?}"
         );
     }
-    let (_, [_, carol]) = voice;
+    let ([_, late], [_, carol]) = voice;
     assert!(carol.kbps < 32.0 && carol.voice_kbps > 4.0, "{carol:?}");
     assert!(
-        carol.latency_p95_ms < 600.0 && carol.concealed_pct < 15.0,
+        carol.latency_p95_ms < 600.0 && carol.concealed_pct < 15.0 + late,
         "{carol:?}"
     );
 }
