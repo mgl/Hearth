@@ -89,7 +89,10 @@ SH
       touch "$data/state.clos" "$data/logs/clos.log" "$data/updates/trial"
     }
     gone() { # the uninstaller goes on after its first process ends
-      for _ in $(seq 30); do [[ -e $dest/clos.exe ]] || break; sleep 1; done
+      for _ in $(seq 30); do
+        [[ -e $dest || -e $data/logs || -e $data/updates ]] || break
+        sleep 1
+      done
       [[ ! -e $dest/clos.exe ]] || fail "clos.exe is still there"
       [[ ! -e $dest ]] || fail "$dest is still there"
       ! link 2>/dev/null || fail "clos:// links are still there"
