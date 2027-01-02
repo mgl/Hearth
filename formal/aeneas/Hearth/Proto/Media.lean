@@ -5,29 +5,214 @@ public import Hearth.Proto.Funs
 open Aeneas Aeneas.Std Result Hearth
 open hearth_proto
 
-/-! The media packets of `crates/proto/src/media.rs`: `parse` takes exactly
-the packets that `write` starts, and gives back what it wrote. -/
+/-! The media packets of `crates/proto/src/media.rs`: the first byte holds
+the kind and the version, `parse` takes exactly the packets that `write`
+starts with a kind and a version that go together, and gives back what it
+wrote. -/
 
 namespace hearth_proto.media
 
-def MediaKind.byte : MediaKind → U8
-  | .Voice => 1#u8
-  | .Video => 2#u8
-  | .Control => 3#u8
-  | .Sound => 4#u8
+def MediaKind.code : MediaKind → Nat
+  | .Voice => 1
+  | .Video => 2
+  | .Control => 3
+  | .Sound => 4
 
-/-- The header on the wire: kind, epoch, sender, counter. -/
+def Version.code : Version → Nat
+  | .Only => 0
+  | .Full => 1
+  | .Light => 2
+
+/-- The first byte as a number: the kind in the low half, the version in the
+high half. -/
+def first (k : MediaKind) (v : Version) : Nat := k.code + 16 * v.code
+
+/-- The first byte of a packet. -/
+def tag (k : MediaKind) (v : Version) : U8 := ⟨BitVec.ofNat 8 (first k v)⟩
+
+theorem tag_val (k : MediaKind) (v : Version) : (tag k v).val = first k v := by
+  cases k <;> cases v <;> rfl
+
+/-- What a reader takes: only the first version says what is for all the
+members of a call. -/
+def Taken (k : MediaKind) (v : Version) : Prop := k = .Control → v = .Only
+
+theorem first_inj {k k' : MediaKind} {v v' : Version} (h : first k v = first k' v') :
+    k = k' ∧ v = v' := by
+  cases k <;> cases k' <;> cases v <;> cases v' <;>
+    simp [first, MediaKind.code, Version.code] at h ⊢
+
+theorem and15 (b : U8) : (b &&& 15#u8).val = b.val % 16 := by
+  rw [UScalar.val_and]
+  exact Nat.and_two_pow_sub_one_eq_mod b.val 4
+
+theorem lit : ((⟨0#8⟩ : U8).val = 0 ∧ (⟨1#8⟩ : U8).val = 1 ∧ (⟨2#8⟩ : U8).val = 2) ∧
+    (⟨3#8⟩ : U8).val = 3 ∧ (⟨4#8⟩ : U8).val = 4 := by
+  refine ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩
+
+theorem kind_eq_spec (a b : MediaKind) :
+    MediaKind.Insts.CoreCmpPartialEqMediaKind.eq a b ⦃ r => r ↔ a = b ⦄ := by
+  unfold MediaKind.Insts.CoreCmpPartialEqMediaKind.eq
+  cases a <;> cases b <;> simp [MediaKind.read_discriminant]
+
+/-- `read_kind` takes the byte of a kind and a version it knows, when the two
+go together, and no other: a version above 2 is refused, and so is a kind
+outside 1..4. -/
+@[step]
+theorem read_kind_spec (b : U8) :
+    read_kind b ⦃ o => ∀ k v, o = some (k, v) ↔ b.val = first k v ∧ Taken k v ⦄ := by
+  unfold read_kind
+  simp only [lift, bind_ok]
+  have ha := and15 b
+  split
+  case h_5 =>
+    next x1 x2 x3 x4 =>
+    have h1 : (b &&& 15#u8).val ≠ 1 := fun h => x1 (UScalar.eq_of_val_eq h)
+    have h2 : (b &&& 15#u8).val ≠ 2 := fun h => x2 (UScalar.eq_of_val_eq h)
+    have h3 : (b &&& 15#u8).val ≠ 3 := fun h => x3 (UScalar.eq_of_val_eq h)
+    have h4 : (b &&& 15#u8).val ≠ 4 := fun h => x4 (UScalar.eq_of_val_eq h)
+    rw [ha] at h1 h2 h3 h4
+    simp only [WP.spec_ok]
+    intro k v
+    cases k <;> cases v <;>
+      simp [first, MediaKind.code, Version.code, Taken] <;> omega
+  all_goals
+    next hk =>
+    step as ⟨i1, hi1⟩
+    rw [Nat.shiftRight_eq_div_pow] at hi1
+    rw [hk] at ha
+    simp only [lit] at ha
+    clear hk
+    split
+    case h_4 =>
+      next x0 x1 x2 =>
+      have h0 : i1.val ≠ 0 := fun h => x0 (UScalar.eq_of_val_eq h)
+      have h1 : i1.val ≠ 1 := fun h => x1 (UScalar.eq_of_val_eq h)
+      have h2 : i1.val ≠ 2 := fun h => x2 (UScalar.eq_of_val_eq h)
+      simp only [WP.spec_ok]
+      intro k v
+      cases k <;> cases v <;>
+        simp [first, MediaKind.code, Version.code, Taken] <;> omega
+    all_goals
+      simp only [lit] at hi1
+      try
+        refine WP.spec_bind (core.cmp.PartialEq.ne.trait_default.spec _ _ _
+          (kind_eq_spec _ _)) fun bb hb => ?_
+        simp at hb
+        subst hb
+      simp
+      intro k v
+      cases k <;> cases v <;>
+        simp [first, MediaKind.code, Version.code, Taken] <;> omega
+
+theorem kind_code (k : MediaKind) :
+    (IScalar.hcast .U8 (read_discriminant k)).val = k.code := by
+  rw [IScalar.hcast_val_eq]
+  cases k <;> simp [read_discriminant, MediaKind.read_discriminant, MediaKind.code]
+
+theorem version_code (v : Version) :
+    (IScalar.hcast .U8 (read_discriminant v)).val = v.code := by
+  rw [IScalar.hcast_val_eq]
+  cases v <;> simp [read_discriminant, Version.read_discriminant, Version.code]
+
+/-- `kind_byte` gives the first byte of a packet. -/
+@[step]
+theorem kind_byte_spec (k : MediaKind) (v : Version) :
+    kind_byte k v ⦃ i => i = tag k v ⦄ := by
+  unfold kind_byte
+  step*
+  have hi : i = ⟨BitVec.ofNat 8 k.code⟩ :=
+    UScalar.eq_of_val_eq (by rw [i_post, kind_code]; cases k <;> rfl)
+  have h1 : i1 = ⟨BitVec.ofNat 8 v.code⟩ :=
+    UScalar.eq_of_val_eq (by rw [i1_post, version_code]; cases v <;> rfl)
+  have h2 : i2 = ⟨BitVec.ofNat 8 (16 * v.code)⟩ :=
+    UScalar.eq_of_val_eq (by rw [i2_post, h1]; cases v <;> first | rfl | (simp [Version.code, U8.size, U8.numBits]; done) | (simp [Version.code, U8.size, U8.numBits]; rfl))
+  rw [hi, h2]
+  cases k <;> cases v <;> rfl
+
+theorem tag_inj {k k' : MediaKind} {v v' : Version} (h : tag k v = tag k' v') :
+    k = k' ∧ v = v' :=
+  first_inj (by rw [← tag_val, ← tag_val, h])
+
+/-- `MediaKind::of` gives the kind that the first byte holds, when a reader
+takes this byte. -/
+@[step]
+theorem of_spec (pkt : Slice U8) :
+    MediaKind.of pkt ⦃ (o : Option MediaKind) =>
+      ∀ k, o = some k ↔ ∃ v, pkt.val.head? = some (tag k v) ∧ Taken k v ⦄ := by
+  unfold MediaKind.of
+  simp only [core.slice.Slice.first, core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
+  cases hh : pkt.val.head? with
+  | none => simp
+  | some b =>
+    simp only [Option.some.injEq, bind_ok]
+    step as ⟨o, ho⟩
+    cases o with
+    | none =>
+      simp only [core.option.Option.map, WP.spec_ok, reduceCtorEq, false_iff, not_exists, not_and]
+      rintro k v rfl ht
+      exact absurd ((ho k v).2 ⟨tag_val k v, ht⟩) (by simp)
+    | some kv =>
+      obtain ⟨k', v'⟩ := kv
+      obtain ⟨hb, ht⟩ := (ho k' v').1 rfl
+      have hb : b = tag k' v' := UScalar.eq_of_val_eq (hb.trans (tag_val _ _).symm)
+      subst hb
+      simp [core.option.Option.map,
+        MediaKind.of.closure.Insts.CoreOpsFunctionFnOnceTuplePairMediaKindVersionMediaKind.call_once]
+      intro k
+      constructor
+      · rintro rfl; exact ⟨v', rfl, ht⟩
+      · rintro ⟨v, hv, -⟩; exact (tag_inj hv).1
+
+/-- `Version::of` gives the version that the first byte holds, when a reader
+takes this byte. -/
+@[step]
+theorem version_of_spec (pkt : Slice U8) :
+    Version.of pkt ⦃ (o : Option Version) =>
+      ∀ v, o = some v ↔ ∃ k, pkt.val.head? = some (tag k v) ∧ Taken k v ⦄ := by
+  unfold Version.of
+  simp only [core.slice.Slice.first, core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
+  cases hh : pkt.val.head? with
+  | none => simp
+  | some b =>
+    simp only [Option.some.injEq, bind_ok]
+    step as ⟨o, ho⟩
+    cases o with
+    | none =>
+      simp only [core.option.Option.map, WP.spec_ok, reduceCtorEq, false_iff, not_exists, not_and]
+      rintro v k rfl ht
+      exact absurd ((ho k v).2 ⟨tag_val k v, ht⟩) (by simp)
+    | some kv =>
+      obtain ⟨k', v'⟩ := kv
+      obtain ⟨hb, ht⟩ := (ho k' v').1 rfl
+      have hb : b = tag k' v' := UScalar.eq_of_val_eq (hb.trans (tag_val _ _).symm)
+      subst hb
+      simp [core.option.Option.map,
+        Version.of.closure.Insts.CoreOpsFunctionFnOnceTuplePairMediaKindVersionVersion.call_once]
+      intro v
+      constructor
+      · rintro rfl; exact ⟨k', rfl, ht⟩
+      · rintro ⟨k, hk, -⟩; exact (tag_inj hk).2
+
+/-- A byte whose high half is above 2 is of no version that the code knows:
+the packet is of no kind and of no version. -/
+theorem unknown_version (b : U8) (h : 3 ≤ b.val / 16) : read_kind b ⦃ o => o = none ⦄ := by
+  apply WP.spec_mono (read_kind_spec b)
+  rintro (_ | ⟨k, v⟩) ho
+  · rfl
+  · have := ((ho k v).1 rfl).1
+    cases k <;> cases v <;> simp [first, MediaKind.code, Version.code] at this <;> omega
+
+/-- The header on the wire: kind and version, epoch, sender, counter. -/
 def layout (h : MediaHeader) : List U8 :=
-  h.kind.byte :: ((core.num.U32.to_be_bytes h.epoch).val ++ h.sender.val ++
+  tag h.kind h.version :: ((core.num.U32.to_be_bytes h.epoch).val ++ h.sender.val ++
     (core.num.U64.to_be_bytes h.counter).val)
 
 @[simp]
 theorem layout_length (h : MediaHeader) : (layout h).length = 21 := by
   simp [layout]
-
-theorem byte_inj {a b : MediaKind} (h : a.byte = b.byte) : a = b := by
-  rw [UScalar.eq_equiv_bv_eq] at h
-  cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
 
 theorem layout_inj {a b : MediaHeader} (h : layout a = layout b) : a = b := by
   simp only [layout, List.cons.injEq] at h
@@ -38,45 +223,13 @@ theorem layout_inj {a b : MediaHeader} (h : layout a = layout b) : a = b := by
   have hc := congrArg core.num.U64.from_be_bytes ((Array.eq_iff _ _).2 hc)
   simp only [u32_back, u64_back] at he hc
   have hs := (Array.eq_iff _ _).2 hs
-  have hk := byte_inj hk
+  obtain ⟨hk, hv⟩ := tag_inj hk
   cases a; cases b
   simp_all
-
-/-- `MediaKind::of` gives the kind whose byte comes first, if any. -/
-@[step]
-theorem of_spec (pkt : Slice U8) :
-    MediaKind.of pkt ⦃ (o : Option MediaKind) =>
-      ∀ k, o = some k ↔ pkt.val.head? = some k.byte ⦄ := by
-  unfold MediaKind.of
-  simp only [core.slice.Slice.first, core.option.Option.Insts.CoreOpsTry_traitTry.branch,
-    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual]
-  cases hh : pkt.val.head? with
-  | none => simp
-  | some b =>
-    simp only [Option.some.injEq, bind_ok]
-    split
-    · simp only [WP.spec_ok]; intro k; rw [UScalar.eq_equiv_bv_eq]; cases k <;>
-        first | exact iff_of_true rfl rfl | exact iff_of_false (by simp) (by decide)
-    · simp only [WP.spec_ok]; intro k; rw [UScalar.eq_equiv_bv_eq]; cases k <;>
-        first | exact iff_of_true rfl rfl | exact iff_of_false (by simp) (by decide)
-    · simp only [WP.spec_ok]; intro k; rw [UScalar.eq_equiv_bv_eq]; cases k <;>
-        first | exact iff_of_true rfl rfl | exact iff_of_false (by simp) (by decide)
-    · simp only [WP.spec_ok]; intro k; rw [UScalar.eq_equiv_bv_eq]; cases k <;>
-        first | exact iff_of_true rfl rfl | exact iff_of_false (by simp) (by decide)
-    · next h1 h2 h3 h4 =>
-      simp only [WP.spec_ok]
-      rintro (_ | _ | _ | _) <;> simp only [reduceCtorEq, false_iff, MediaKind.byte]
-      exacts [h1, h2, h3, h4]
 
 theorem header_len_spec : HEADER_LEN ⦃ (n : Usize) => n.val = 21 ⦄ := by
   unfold HEADER_LEN
   step*
-
-theorem discriminant_byte (k : MediaKind) :
-    IScalar.hcast .U8 (read_discriminant k) = k.byte := by
-  apply UScalar.eq_of_val_eq
-  rw [IScalar.hcast_val_eq]
-  cases k <;> simp [read_discriminant, MediaKind.read_discriminant, MediaKind.byte]
 
 /-- `write` appends the header. -/
 @[step]
@@ -108,8 +261,7 @@ theorem write_spec (h : MediaHeader) (out : alloc.vec.Vec U8)
   have ls2 : s2.val = (core.num.U64.to_be_bytes h.counter).val := by
     rw [hs2]; simp [ha1, core.num.U64.to_be_bytes, Array.to_slice]
   step as ⟨out4, h4⟩
-  have hk : i = h.kind.byte := hi.trans (discriminant_byte _)
-  rw [h4, h3, h2, h1, ls, ls1, ls2, hk]
+  rw [h4, h3, h2, h1, ls, ls1, ls2, hi]
   simp [layout]
 
 /-- A packet cut where the fields of the header end. -/
@@ -128,21 +280,22 @@ theorem cut (l : List U8) (b : U8) (h : l.head? = some b) :
     rfl
 
 /-- Whatever comes, `parse` does not panic. It takes the packet when it
-starts with a header, has room for the tag that follows, and is not too long:
-then it gives this header, its bytes, and what follows. -/
+starts with a header whose kind and version go together, has room for the tag
+that follows, and is not too long: then it gives this header, its bytes, and
+what follows. -/
 theorem parse_spec (pkt : Slice U8) :
     MediaHeader.parse pkt ⦃ r => match r with
       | .Ok (h, head, body) => pkt.val = layout h ++ body.val ∧ head.val = layout h ∧
-          16 ≤ body.length ∧ pkt.length ≤ 1100
-      | .Err _ => ¬ ∃ h body, pkt.val = layout h ++ body ∧ 16 ≤ body.length ∧
-          pkt.length ≤ 1100 ⦄ := by
+          Taken h.kind h.version ∧ 16 ≤ body.length ∧ pkt.length ≤ 1100
+      | .Err _ => ¬ ∃ h body, pkt.val = layout h ++ body ∧ Taken h.kind h.version ∧
+          16 ≤ body.length ∧ pkt.length ≤ 1100 ⦄ := by
   unfold MediaHeader.parse
   step with header_len_spec as ⟨i1, hi1⟩
   step as ⟨i2, hi2⟩
   have hmax : MAX_MEDIA_PACKET.val = 1100 := by simp [global_simps]
   by_cases hshort : pkt.length < 37
   · simp only [show pkt.len < i2 by scalar_tac, ↓reduceIte, WP.spec_ok, not_exists, not_and]
-    intro h body he hb _
+    intro h body he _ hb _
     have : pkt.length = 21 + body.length := by simp [Slice.length, he]
     omega
   by_cases hlong : pkt.length > 1100
@@ -151,6 +304,11 @@ theorem parse_spec (pkt : Slice U8) :
     intros; omega
   simp only [show ¬ pkt.len < i2 by scalar_tac, show ¬ pkt.len > MAX_MEDIA_PACKET by scalar_tac,
     ↓reduceIte]
+  step as ⟨b, hb⟩
+  have hhd : pkt.val.head? = some b := by
+    have hne : pkt.val ≠ [] := by intro h; simp [Slice.length, h] at hshort
+    obtain ⟨x, l, hp⟩ := List.exists_cons_of_ne_nil hne
+    simp [hb, hp]
   step as ⟨o, ho⟩
   cases o with
   | none =>
@@ -158,10 +316,15 @@ theorem parse_spec (pkt : Slice U8) :
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual]
     refine WP.spec_bind (Pₘ := fun _ => True) (by simp) fun v _ => ?_
     simp only [WP.spec_ok, not_exists, not_and]
-    intro h body he
-    exact absurd ((ho h.kind).2 (by simp [he, layout])) (by simp)
-  | some k =>
-    have hk := (ho k).1 rfl
+    intro h body he ht
+    have hbt : b = tag h.kind h.version := by
+      rw [he] at hhd; simpa [layout] using hhd.symm
+    exact absurd ((ho h.kind h.version).2 ⟨by rw [hbt, tag_val], ht⟩) (by simp)
+  | some kv =>
+    obtain ⟨k, v⟩ := kv
+    obtain ⟨hbv, ht⟩ := (ho k v).1 rfl
+    have hk : pkt.val.head? = some (tag k v) := by
+      rw [hhd, UScalar.eq_of_val_eq (hbv.trans (tag_val k v).symm)]
     simp only [core.option.Option.ok_or, core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
     step as ⟨s, hs, _⟩
     step as ⟨r1, hr1⟩
@@ -185,30 +348,62 @@ theorem parse_spec (pkt : Slice U8) :
     step with Hearth.from64_spec as ⟨counter, hco⟩
     step as ⟨s3, hs3, _⟩
     step as ⟨s4, hs4, hl4⟩
-    have hhead : k.byte :: (pkt.val.slice 1 5 ++ pkt.val.slice 5 13 ++ pkt.val.slice 13 21)
-        = layout { kind := k, epoch, sender, counter } := by
+    have hhead : tag k v :: (pkt.val.slice 1 5 ++ pkt.val.slice 5 13 ++ pkt.val.slice 13 21)
+        = layout { kind := k, version := v, epoch, sender, counter } := by
       simp only [layout, hep, hco, u32_forth, u64_forth, hr1.1, hr2.1, hr3.1, hs, hs1, hs2]
     have hc := cut _ _ hk
     rw [hhead] at hc
     have hs4' : s4.val = pkt.val.drop 21 := by rw [hs4, hi1]
-    refine ⟨by rw [hs4']; exact hc, ?_, by omega, by omega⟩
+    refine ⟨by rw [hs4']; exact hc, ?_, ht, by omega, by omega⟩
     rw [hs3, hi1]
     simp only [List.slice, List.drop_zero, Nat.sub_zero]
     conv_lhs => rw [hc]
     rw [List.take_append_of_le_length (by simp), List.take_of_length_le (by simp)]
 
-/-- A packet that `write` starts is parsed as what it wrote, and `parse` takes
-no other. -/
+/-- A packet that `write` starts, with a kind and a version that go together,
+is parsed as what it wrote: kind, version, epoch, sender and counter. -/
 theorem parse_iff (pkt : Slice U8) (h : MediaHeader) (body : List U8)
+    (ht : Taken h.kind h.version)
     (hb : 16 ≤ body.length) (hl : pkt.length ≤ 1100) (he : pkt.val = layout h ++ body) :
     MediaHeader.parse pkt ⦃ r => ∃ head rest, r = .Ok (h, head, rest) ∧ rest.val = body ⦄ := by
   apply WP.spec_mono (parse_spec pkt)
   rintro (⟨h', head, rest⟩ | e) hr
-  · obtain ⟨hp, -, -, -⟩ := hr
+  · obtain ⟨hp, -, -, -, -⟩ := hr
     rw [he] at hp
     obtain ⟨h1, h2⟩ := List.append_inj hp (by simp)
     exact ⟨head, rest, by rw [layout_inj h1], h2.symm⟩
-  · exact absurd ⟨h, body, he, hb, hl⟩ hr
+  · exact absurd ⟨h, body, he, ht, hb, hl⟩ hr
+
+/-- `write` does not look at what goes together, `parse` does: a packet of
+control that says another version than the first is refused. -/
+theorem parse_refuses (pkt : Slice U8) (h : MediaHeader) (body : List U8)
+    (ht : ¬ Taken h.kind h.version) (he : pkt.val = layout h ++ body) :
+    MediaHeader.parse pkt ⦃ r => ∃ e, r = .Err e ⦄ := by
+  apply WP.spec_mono (parse_spec pkt)
+  rintro (⟨h', head, rest⟩ | e) hr
+  · obtain ⟨hp, -, ht', -, -⟩ := hr
+    rw [he] at hp
+    obtain ⟨h1, -⟩ := List.append_inj hp (by simp)
+    rw [layout_inj h1] at ht
+    exact absurd ht' ht
+  · exact ⟨e, rfl⟩
+
+/-- A packet whose first byte says a version that the code does not know is
+refused, whatever the rest. -/
+theorem parse_unknown_version (pkt : Slice U8) (b : U8) (hb : pkt.val.head? = some b)
+    (hv : 3 ≤ b.val / 16) :
+    MediaHeader.parse pkt ⦃ r => ∃ e, r = .Err e ⦄ := by
+  apply WP.spec_mono (parse_spec pkt)
+  rintro (⟨h, head, rest⟩ | e) hr
+  · obtain ⟨hp, -, -, -, -⟩ := hr
+    rw [hp] at hb
+    have hbt : b = tag h.kind h.version := by simpa [layout] using hb.symm
+    have hf := tag_val h.kind h.version
+    rw [← hbt] at hf
+    generalize h.kind = k at hf
+    generalize h.version = v at hf
+    cases k <;> cases v <;> simp [first, MediaKind.code, Version.code] at hf <;> omega
+  · exact ⟨e, rfl⟩
 
 /-- The time of the relay, then the packet. -/
 theorem stamp_spec (ms : U32) (pkt : Slice U8) (h : pkt.length + 4 ≤ Usize.max) :
