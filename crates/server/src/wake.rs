@@ -31,7 +31,7 @@ use tokio::sync::Semaphore;
 /// waits, so more say nothing new.
 const RATE: (f64, f64) = (1.0 / 20.0, 6.0);
 /// Requests under way at once: the others wait.
-const AT_ONCE: usize = 256;
+const AT_ONCE: usize = if cfg!(test) { 20 } else { 256 };
 /// Devices to wake at once, a few large groups. Past so many, one is not woken.
 const WAITING: usize = 10_000;
 /// People whose wakes are counted at once.
@@ -497,6 +497,9 @@ pub(crate) mod tests {
         }
     }
 
+    /// More than are asked for at once. Those stay fewer here than the 200
+    /// connections that Windows lets wait for a program: it refuses the others,
+    /// and a wake refused is not tried again.
     #[tokio::test]
     async fn everyone_in_a_large_group_is_woken() {
         let relays = relays(1).await;

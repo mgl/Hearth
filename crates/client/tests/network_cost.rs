@@ -393,8 +393,10 @@ async fn costs() {
     b.cost();
     c.cost();
     tokio::time::sleep(Duration::from_secs(60)).await;
-    // at rest there are only keep-alives, four a minute for each connection
-    show("idle 60 s", &mut [&mut a, &mut b, &mut c], 0, 0, 12);
+    // at rest there are only keep-alives, four a minute from each end, each
+    // with its acknowledgement; and, where that one is late by a tick of the
+    // clock, as it often is on Windows, two probes that ask for it again
+    show("idle 60 s", &mut [&mut a, &mut b, &mut c], 0, 0, 16);
 
     let mut a = a.again().await;
     quiet().await;
