@@ -1035,12 +1035,8 @@ mod tests {
         for i in 100..200 {
             list.0.insert([i; 32], Member::new(Standing::Member, 30));
         }
-        for i in 10.. {
-            if !list.guest([i; 32], &CODE, 33) {
-                break;
-            }
-            assert!(usize::from(i) < 10 + MAX_VOUCHED);
-        }
+        let came = (10..100).take_while(|i| list.guest([*i; 32], &CODE, 33));
+        assert_eq!(came.count(), MAX_VOUCHED - 2, "the ticket and the phone");
         // the code is off the screen: who is in stays
         list.vouch(&BOB, &[], None, 34).unwrap();
         assert!(!list.guest(TABLET, &CODE, 35));

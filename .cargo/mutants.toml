@@ -305,4 +305,6 @@ exclude_re = [
     "replace Keeper::tell -> bool with false",
     # equivalent: the day that it starts with is set right at the first use
     "replace / with % in Tokens::of",
+    # whoever reads page after page then never ends
+    "replace List::page -> .* with \\(vec!\\[\\], true\\)",
 ]
