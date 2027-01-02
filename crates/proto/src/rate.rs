@@ -164,6 +164,8 @@ pub struct RateControl {
     last_down: Option<(Instant, u32)>,
     /// When it was first lowered for the queue that is there.
     queue_from: Option<Instant>,
+    /// What was delivered then, with a video.
+    first: Option<u32>,
     /// Whether that was the only time, for a queue that is or was
     /// [`PASSING`]: it says nothing of the path.
     passing: bool,
@@ -221,6 +223,7 @@ impl RateControl {
             queue_ms: 0,
             last_down: None,
             queue_from: None,
+            first: None,
             passing: false,
             last_tick: None,
             prev: None,
@@ -361,11 +364,18 @@ impl RateControl {
                     _ => now,
                 });
                 let fresh = now.duration_since(from) < HOLD;
-                let first = self.ceiling.filter(|_| same && fresh && self.video);
+                if !same {
+                    // of this queue, not of one before
+                    self.first = s.delivered_bps;
+                }
+                let first = self.first.filter(|_| same && fresh && self.video);
                 let rate = s.delivered_bps.map(|d| d.max(first.unwrap_or(0)));
                 if self.video && !same {
-                    // a budget without a limit says nothing: then what came
+                    // a budget without a limit says nothing: then what came.
+                    // Little may have come, from a sender that makes little:
+                    // never so low that the next decrease ends the video
                     let below = (self.budget / 5 * 4).min(rate.map_or(u32::MAX, |d| d / 4 * 3));
+                    let below = below.max(MIN_WITH_VIDEO / 3 * 4);
                     self.too_much = Some((below, now));
                 }
                 let delivered = rate.map_or(u32::MAX, |d| d / 20 * 17);
@@ -393,9 +403,17 @@ impl RateControl {
                 let floor = match rate {
                     // enough to empty the queue, and often to keep a video:
                     // the smallest one, when what comes has room for it.
-                    // Without it for a moment is seconds without it
+                    // Without it for a moment is seconds without it. Nor does
+                    // a queue that has just come end one: little may come
+                    // because little is sent, and a queue that stays ends it
                     Some(d) if self.video => (d / 5 * 3).max(match delivered {
                         MIN_WITH_VIDEO.. => MIN_WITH_VIDEO,
+                        _ if !same
+                            && queue_ms <= QUEUE_SEVERE_MS
+                            && self.budget >= MIN_WITH_VIDEO =>
+                        {
+                            MIN_WITH_VIDEO
+                        }
                         _ => delivered.min(SEVERE_WIRE),
                     }),
                     Some(_) => delivered.min(SEVERE_WIRE),
@@ -405,7 +423,8 @@ impl RateControl {
                 if self.video && self.budget > MAX_WIRE {
                     self.ceiling = Some(rate.unwrap_or(self.budget));
                 }
-                self.budget = lower.max(floor);
+                // lowered, never raised: the floor may be above it
+                self.budget = lower.max(floor).min(self.budget);
                 self.passing = self.last_down.is_none() && !refused && queue_ms <= QUEUE_SEVERE_MS;
                 self.last_down = Some((now, rtt));
                 if self.budget < MIN_WITH_VIDEO
@@ -739,15 +758,41 @@ mod tests {
         rc.update(at(250), queue(Some(350_000)));
         rc.update(at(1250), queue(Some(340_000)));
         assert_eq!(climb(&mut rc, start, 1500, 30_000), 262_500);
-        assert!(climb(&mut rc, start, 30_250, 31_250) > 270_000);
+        assert!(climb(&mut rc, start, 30_250, 33_000) > 270_000);
         // then four fifths of the budget, the lower of the two
-        assert_eq!(rc.budget(), 307_588);
+        assert_eq!(rc.budget(), 335_528);
         rc.update(at(40_000), queue(Some(400_000)));
-        assert_eq!(climb(&mut rc, start, 40_250, 69_750), 246_068);
+        assert_eq!(climb(&mut rc, start, 40_250, 69_750), 268_420);
         // forgotten with the video
         rc.set_video(false);
         rc.set_video(true);
         assert!(climb(&mut rc, start, 70_000, 75_000) > 400_000);
+        // a first queue while little comes, from a slow machine: room is
+        // left for a decrease that keeps the video
+        rc.update(at(80_000), queue(Some(230_000)));
+        rc.update(at(81_000), queue(Some(230_000)));
+        assert_eq!(rc.budget(), MIN_WITH_VIDEO);
+        assert_eq!(climb(&mut rc, start, 81_250, 100_000), 248_000);
+        // nor does a queue that has just come end it, unless it is long
+        rc.update(at(100_250), queue(Some(200_000)));
+        assert_eq!(rc.budget(), MIN_WITH_VIDEO);
+        // one that stays does
+        rc.update(at(101_250), queue(Some(200_000)));
+        assert_eq!(rc.budget(), 139_500);
+        let mut rc = RateControl::one_way(MAX_WIRE);
+        rc.set_video(true);
+        climb(&mut rc, start, 0, 0);
+        let long = |ms| Sample {
+            rtt_ms: Some(ms),
+            ..queue(Some(200_000))
+        };
+        rc.update(at(250), long(10 + QUEUE_SEVERE_MS));
+        assert_eq!(rc.budget(), MIN_WITH_VIDEO);
+        let mut rc = RateControl::one_way(MAX_WIRE);
+        rc.set_video(true);
+        climb(&mut rc, start, 0, 0);
+        rc.update(at(250), long(11 + QUEUE_SEVERE_MS));
+        assert_eq!(rc.budget(), 170_000);
         // without a measure of what comes, the budget alone
         let mut rc = RateControl::new(START_WIRE);
         rc.set_video(true);
@@ -766,11 +811,28 @@ mod tests {
         assert_eq!(at(3250, 150, 300_000).0, 223_125);
         at(13_250, 10, 300_000);
         // the next one: what comes at first counts again
-        assert_eq!(at(13_500, 150, 400_000).0, 240_000);
-        assert_eq!(at(14_500, 300, 200_000).0, 240_000);
+        assert_eq!(at(13_500, 150, 300_000).0, MIN_WITH_VIDEO);
+        assert_eq!(at(14_500, 300, 200_000).0, MIN_WITH_VIDEO);
         // and of one that comes as the last one ends
-        assert_eq!(at(16_500, 300, 200_000).0, 170_000);
-        assert_eq!(at(17_500, 300, 100_000).0, 127_500);
+        assert_eq!(at(16_500, 300, 200_000).0, MIN_WITH_VIDEO);
+        assert_eq!(at(17_500, 300, 100_000).0, 139_500);
+    }
+
+    #[test]
+    fn a_queue_never_raises_a_budget_nor_counts_what_one_before_showed() {
+        let mut at = downlink();
+        at(0, 10, 900_000);
+        // a link of 32 kb/s, whose first queue showed 63 kb/s
+        at(250, 300, 63_000);
+        at(1250, 1000, 32_000);
+        assert_eq!(at(3250, 1000, 32_000).0, SEVERE_WIRE);
+        at(10_000, 10, 25_000);
+        // the next queue: down from where it is
+        assert_eq!(at(13_000, 120, 25_700).0, 21_845);
+        assert_eq!(at(14_000, 130, 15_500).0, 21_845);
+        assert_eq!(at(16_000, 130, 15_500).0, 13_175);
+        // and what is delivered is no reason to go up
+        assert_eq!(at(19_000, 150, 400_000).0, 13_175);
     }
 
     #[test]
