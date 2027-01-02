@@ -516,12 +516,23 @@ impl Known {
                     original: true,
                 }
             }
-            Do::SaveFile { message, path } => Command::SaveFile {
-                conv: message.conv,
-                id: message.id,
-                to: self.config.folder.join(path),
-                anyway: false,
-            },
+            Do::SaveFile { message, path } => {
+                let to = self.config.folder.join(path);
+                // the name may be the one its sender gave it: that of the
+                // program of the bot, or of its settings
+                if to.symlink_metadata().is_ok() {
+                    return Err(format!(
+                        "there is already a file at {}: a saved file replaces none",
+                        to.display()
+                    ));
+                }
+                Command::SaveFile {
+                    conv: message.conv,
+                    id: message.id,
+                    to,
+                    anyway: false,
+                }
+            }
         })
     }
 
@@ -1033,6 +1044,29 @@ pub mod tests {
     fn asks(k: &mut Known, what: serde_json::Value) -> Result<Command, String> {
         let asked: crate::talk::Asked = serde_json::from_value(what).unwrap();
         k.command(asked.what)
+    }
+
+    #[test]
+    fn a_saved_file_replaces_none() {
+        let dir = std::env::temp_dir().join(format!("clos-bot-saves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("bot.py"), "the bot").unwrap();
+        let mut k = known("");
+        k.config.folder = dir.clone();
+        let message = format!("{}#{}", place(GAMES, None), "14".repeat(16));
+        let mut save = |path: &str| {
+            let what = serde_json::json!({ "do": "save_file", "message": message, "path": path });
+            asks(&mut k, what)
+        };
+        let refused = save("bot.py").unwrap_err();
+        assert!(refused.contains("already a file"), "{refused}");
+        let Ok(Command::SaveFile { to, .. }) = save("rules.txt") else {
+            panic!("a new file is saved");
+        };
+        assert_eq!(to, dir.join("rules.txt"));
+        assert_eq!(std::fs::read(dir.join("bot.py")).unwrap(), b"the bot");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

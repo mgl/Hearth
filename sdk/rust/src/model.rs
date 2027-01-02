@@ -635,7 +635,7 @@ impl Message {
         self.place.send(content).await
     }
 
-    /// Done once the file is there.
+    /// Done once the file is there. It fails if a file is already at `path`.
     pub async fn save_file(&self, path: &str) -> Result<(), Error> {
         self.sent.link.save(&self.sent.address, path).await
     }

@@ -71,7 +71,7 @@ New events and fields can come: ignore those you do not know.
 | `delete` | `message` |
 | `react` | `message`, `emoji`, and `on`: `false` to take it back |
 | `send_file` | `in`, `path`, and a `text` |
-| `save_file` | `message`, `path` |
+| `save_file` | `message`, `path`: where nothing is yet, since a file is never replaced |
 | `commands` | `commands`: each with a `name`, an `about`, and `options` (`name`, `about`, `kind`, `choices`, `required`) |
 | `aside` | `to` an `act`, `text` |
 | `form` | `to` an `act`, `name`, `title`, `questions` (`name`, `label`, `hint`, `value`, `required`, `long`) |

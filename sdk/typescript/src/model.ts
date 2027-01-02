@@ -291,7 +291,7 @@ export class Message extends Sent {
     return this.place.send(content);
   }
 
-  /** Done once the file is there. */
+  /** Done once the file is there. It fails if a file is already at `path`. */
   saveFile(path: string): Promise<void> {
     return this.#bot.save(this.address, path);
   }

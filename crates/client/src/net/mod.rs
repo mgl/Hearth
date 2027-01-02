@@ -399,6 +399,13 @@ pub fn parse_server(s: &str) -> Result<(String, Vec<[u8; 32]>)> {
     if addr.contains(|c: char| c.is_whitespace() || c.is_control() || "@/?\\".contains(c)) {
         anyhow::bail!("not a server address: {addr:?}");
     }
+    // nor what would make it read as another host to who sees it: a link
+    // from anyone may name it
+    let passes = crate::caution::target(&format!("https://{addr}"))
+        .is_some_and(|to| matches!(to.doubt, Some(crate::caution::Doubt::Letters(_))));
+    if passes || addr.contains(crate::clean::deceives) {
+        anyhow::bail!("a server address that reads as another: {addr:?}");
+    }
     let mut pins = Vec::new();
     for f in fps.split(',').map(str::trim).filter(|f| !f.is_empty()) {
         let v: Vec<u8> = (0..f.len())
@@ -933,6 +940,30 @@ mod tests {
             "a\\b:1",
         ] {
             assert!(parse_server(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_address_does_not_read_as_another_host() {
+        for bad in [
+            // the first letter is Cyrillic
+            "\u{440}elay.example:7443",
+            // written backwards from here, and a letter that nobody sees
+            "relay.\u{202e}moc.example:7443",
+            "relay\u{200b}.example:7443",
+            "relay.example\u{2060}",
+        ] {
+            assert!(parse_server(bad).is_err(), "{bad:?}");
+        }
+        for good in [
+            "relay.example",
+            "relais.café.example:7443",
+            "реле.рф:7443",
+            "192.0.2.7:7443",
+            "[2001:db8::7]:7443",
+            "localhost:7443",
+        ] {
+            assert_eq!(parse_server(good).unwrap().0, good);
         }
     }
 
