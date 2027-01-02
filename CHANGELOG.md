@@ -153,6 +153,11 @@ The first release. Clos has:
   messages and calls.
 - **Installation in one step**: one click on Windows, a disk image or one
   command on macOS, one command or a package on Linux.
+- **An uninstaller that looks after your profile**: from the settings, from
+  Windows, or `clos --uninstall`. It says what backup you have and makes one
+  before it goes on, removes the program, its shortcuts, the start at login,
+  its updates and its logs, and keeps your profile unless you ask twice to
+  delete it. Your backups are never touched.
 - **Updates that install themselves**: signed, downloaded in the background,
   and put in place at the next start. A version that fails to start twice
   gives its place back to the one before. A version before a release, such as

@@ -32,7 +32,7 @@ fn reminder(b: &Backups, fails: bool, now: u64) -> Option<Reminder> {
 }
 
 impl ClosApp {
-    fn backups(&self) -> Backups {
+    pub(super) fn backups(&self) -> Backups {
         self.client.together().backups().unwrap_or_default()
     }
 

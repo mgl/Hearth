@@ -22,6 +22,8 @@ mod theme;
 #[cfg(not(target_arch = "wasm32"))]
 mod tray;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod uninstall;
+#[cfg(not(target_arch = "wasm32"))]
 mod updates;
 #[cfg(target_arch = "wasm32")]
 mod wake;

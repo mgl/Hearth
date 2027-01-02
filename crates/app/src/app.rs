@@ -239,6 +239,11 @@ pub(crate) enum Asked {
     Unlocked,
     /// The user chose something here while another relay is on screen.
     Show,
+    /// Take Clos off this computer, after a word about backups.
+    #[cfg(not(target_arch = "wasm32"))]
+    Uninstall,
+    /// The file of a backup was written.
+    BackupSaved,
 }
 
 impl gpui::EventEmitter<Asked> for ClosApp {}

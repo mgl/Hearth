@@ -24,6 +24,7 @@ impl ClosApp {
             ))
             .child(section_title(t!("The project"), p))
             .child(card(links(project(), p), p))
+            .children(uninstall_card(p, cx))
     }
 
     /// The browser gets the version that the site has.
@@ -98,6 +99,23 @@ impl ClosApp {
             detailed.into_any_element(),
         ]
     }
+}
+
+/// A browser has nothing installed.
+#[cfg(target_arch = "wasm32")]
+fn uninstall_card(_: Pal, _: &mut Context<ClosApp>) -> Option<Div> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn uninstall_card(p: Pal, cx: &mut Context<ClosApp>) -> Option<Div> {
+    let open = Button::new("uninstall")
+        .label(t!("Uninstall…"))
+        .small()
+        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(Asked::Uninstall)));
+    let help =
+        t!("Takes Clos off this computer. Your profile stays, unless you choose to delete it too.");
+    Some(card([row(t!("Uninstall Clos"), help, open, p)], p))
 }
 
 fn name_and_version(p: Pal) -> Div {

@@ -87,6 +87,7 @@ impl Relays {
                     };
                 });
                 window.push_notification(Notification::success(t!("Backup saved.")), cx);
+                cx.emit(Asked::BackupSaved);
                 cx.notify();
             };
             app.write_file("clos-backup.clos", mime, file, saved, window, cx);

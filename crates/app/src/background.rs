@@ -540,9 +540,14 @@ impl Away {
     }
 
     fn on_link(&mut self, link: String, cx: &mut Context<Self>) {
+        match link.as_str() {
+            crate::uninstall::QUIT => return cx.quit(),
+            crate::uninstall::ARGUMENT => self.left.uninstalls = true,
+            _ => {}
+        }
         match Link::parse(&link) {
             Some(link) => self.left.links.push((link, false)),
-            None if link.is_empty() => {}
+            None if link.is_empty() || self.left.uninstalls => {}
             None => tracing::warn!("not a valid invite link"),
         }
         cx.defer(|cx| open(None, cx));

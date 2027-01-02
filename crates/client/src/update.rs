@@ -17,6 +17,8 @@
 pub(crate) mod fetch;
 mod install;
 
+pub use install::{Origin, aside, origin, previous};
+
 use crate::api::ProxySettings;
 use crate::text::{Text, text};
 use anyhow::{Context, Result, ensure};
