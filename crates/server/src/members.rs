@@ -1094,6 +1094,7 @@ mod tests {
         assert!(asked(&mut told_a) && !asked(&mut told_b));
         assert!(members.renew(now) && !members.renew(now));
         assert!(asked(&mut told_a) && asked(&mut told_b));
+        assert!(!asked(&mut told_a), "once for each change");
         members.came_again(1, now);
         members.close_stale();
         let closed = async |conn: &Wire| {
@@ -1136,5 +1137,39 @@ mod tests {
         // the relay does it by itself too, maybe already
         forget(shared).await;
         until(|| shared.store.members().unwrap().is_empty()).await;
+    }
+
+    #[tokio::test]
+    async fn an_anonymous_connection_has_a_while_to_enter_again() {
+        let relays = relays(1).await;
+        let shared = &relays[0].shared;
+        shared.members.private.store(true, Release);
+        let (near, _far) = tokio::io::duplex(1 << 10);
+        let (conn, _send, _recv) = hearth_proto::tcp::start(near, 64, Duration::from_secs(600));
+        let (tx, _told) = outbox::sized(4, 1 << 20);
+        shared.members.came(1, &tx, &Wire::Tcp(conn.clone()), None);
+        tokio::time::pause();
+        close_stale_later(shared);
+        tokio::time::sleep(Duration::from_secs(ENTRY_GRACE_SECS - 1)).await;
+        assert!(!conn.is_ended());
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(conn.is_ended());
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_comes_back_is_told_of_all_the_members() {
+        let relays = relays(1).await;
+        let shared = &relays[0].shared;
+        let many = (0..=TOLD).map(|i| {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&i.to_be_bytes());
+            (id, Member::new(Standing::Member, 30))
+        });
+        shared.members.list.write().0.extend(many);
+        let told = all(shared).into_iter().map(|e| match e {
+            Event::Members(some) => some.len(),
+            _ => panic!("members only"),
+        });
+        assert_eq!(told.collect::<Vec<_>>(), [TOLD, 1]);
     }
 }

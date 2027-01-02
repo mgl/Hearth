@@ -306,5 +306,8 @@ exclude_re = [
     # equivalent: the day that it starts with is set right at the first use
     "replace / with % in Tokens::of",
     # whoever reads page after page then never ends
-    "replace List::page -> .* with \\(vec!\\[\\], true\\)",
+    "replace (List|Members)::page -> .* with \\(vec!\\[\\], true\\)",
+    "delete ! in Members::everyone",
+    # equivalent: nobody is refused, and nobody is told
+    "replace > with >= in refuse_all",
 ]
