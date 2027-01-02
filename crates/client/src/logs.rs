@@ -129,6 +129,11 @@ pub fn keep(data: &Path) {
     );
 }
 
+/// Let go of the file, which is about to be deleted.
+pub fn stop() {
+    *LOG.lock() = None;
+}
+
 /// The file, if there is one.
 pub fn file() -> Option<PathBuf> {
     LOG.lock().as_ref().map(|log| log.dir.join(NAME))
@@ -178,6 +183,17 @@ mod tests {
             let mode = std::fs::metadata(dir.join(NAME)).unwrap().permissions();
             assert_eq!(mode.mode() & 0o777, 0o600);
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_log_lets_go_of_its_file() {
+        let id = u64::from_le_bytes(clos_crypto::prims::random());
+        let dir = std::env::temp_dir().join(format!("clos-logs-{id:x}"));
+        keep(&dir);
+        assert_eq!(file(), Some(dir.join("logs").join(NAME)));
+        stop();
+        assert_eq!(file(), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

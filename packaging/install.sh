@@ -1,6 +1,7 @@
 #!/bin/sh
 # Install Clos for the current user (~/.local), or elsewhere: PREFIX=/usr/local
-# The app runs it too, to update itself.
+# The app runs it too, to update itself. To remove what this puts in place:
+# "Uninstall" in the app's settings, or clos --uninstall.
 set -eu
 cd "$(dirname "$0")"
 prefix=${PREFIX:-$HOME/.local}

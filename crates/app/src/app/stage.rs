@@ -454,10 +454,7 @@ impl ClosApp {
                     .label(label)
                     .small()
                     .tooltip(help)
-                    .map(|b| match self.smooth_screen == smooth {
-                        true => b.primary(),
-                        false => b.outline(),
-                    })
+                    .chosen(self.smooth_screen == smooth)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.set_smooth_screen(smooth);
                         cx.notify();

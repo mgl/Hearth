@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 /// The oldest one that opens.
-pub const FIRST: u8 = 19;
+pub const FIRST: u8 = 20;
 
 /// A state with one of each, as a map gives its entries in no set order.
 fn filled() -> State {
@@ -28,6 +28,8 @@ fn filled() -> State {
     st.passes.insert(other, id);
     st.left_out.insert(A, 1);
     st.list_sent.insert(other, 1);
+    let shortcut = ("search".into(), "f9".into());
+    st.preferences.shortcuts.extend([shortcut]);
     st.heard.insert(other, 1);
     st.did.insert((1, A), 1);
     st.display_name = "Ada".into();

@@ -132,7 +132,8 @@ The first release. Clos has:
   Enter does, pictures, folder of saved files, how many messages are kept,
   volume of notifications, quality of videos, and when those of a call stop
   because you are away. Every keyboard shortcut is listed there, and Ctrl+/
-  opens the list.
+  opens the list. You choose the keys of most of them, or leave one without
+  any; Clos says so when keys already do something else.
 - **Without a mouse or a screen**: everything is reached with the keyboard, and
   the apps for Windows, macOS and Linux tell a screen reader the name and the
   role of what they show. The page in a browser does not yet.
@@ -152,6 +153,11 @@ The first release. Clos has:
   messages and calls.
 - **Installation in one step**: one click on Windows, a disk image or one
   command on macOS, one command or a package on Linux.
+- **An uninstaller that looks after your profile**: from the settings, from
+  Windows, or `clos --uninstall`. It says what backup you have and makes one
+  before it goes on, removes the program, its shortcuts, the start at login,
+  its updates and its logs, and keeps your profile unless you ask twice to
+  delete it. Your backups are never touched.
 - **Updates that install themselves**: signed, downloaded in the background,
   and put in place at the next start. A version that fails to start twice
   gives its place back to the one before. A version before a release, such as

@@ -34,7 +34,7 @@ impl ClosApp {
         self.preferences.enter_sends && !crate::on_touch_screen()
     }
 
-    fn prefer(
+    pub(super) fn prefer(
         &mut self,
         change: impl FnOnce(&mut Preferences),
         window: &mut Window,
@@ -49,6 +49,7 @@ impl ClosApp {
 
     pub(super) fn apply_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let p = &self.preferences;
+        Keys::of(&p.shortcuts).bind(cx);
         use_twelve_hours(p.twelve_hours);
         // off, it is as the system says
         match (p.still, self.system_still) {
@@ -81,11 +82,7 @@ impl ClosApp {
     ) -> Div {
         let buttons = of.into_iter().enumerate().map(|(i, (value, label))| {
             let b = Button::new((id, i)).label(label);
-            let b = match value == now {
-                true => b.primary(),
-                false => b.outline(),
-            };
-            b.on_click(
+            b.chosen(value == now).on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| set(this, value, window, cx)),
             )
         });

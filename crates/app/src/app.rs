@@ -98,12 +98,16 @@ use lock::Lock;
 use menus::OnMenu;
 use messages::{Composing, is_slow};
 use panes::Panes;
+pub(crate) use parts::Waits;
 use parts::*;
 use picker::Picking;
 pub(crate) use relays::Relays;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use relays::left::{Left, Was};
 use settings::Settings;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use shortcuts::keys as shortcut_keys;
+pub(crate) use shortcuts::{Keys, Shortcut};
 use sidebar::SIDEBAR_W;
 pub(crate) use talk::TalkKey;
 use talk::{Held, Talking, key_name};
@@ -178,33 +182,17 @@ pub(crate) const COMMAND_KEY: &str = if cfg!(target_os = "macos") {
 
 pub fn bind_keys(cx: &mut App) {
     // Cmd on macOS, Ctrl elsewhere.
-    macro_rules! k {
-        ($key:literal) => {
-            if cfg!(target_os = "macos") {
-                concat!("cmd-", $key)
-            } else {
-                concat!("ctrl-", $key)
-            }
-        };
-    }
+    let copy = match cfg!(target_os = "macos") {
+        true => "cmd-c",
+        false => "ctrl-c",
+    };
     cx.bind_keys([
-        KeyBinding::new(k!("q"), Quit, None),
-        KeyBinding::new(k!(","), OpenSettings, Some("ClosApp")),
-        KeyBinding::new(k!("/"), OpenShortcuts, Some("ClosApp")),
-        KeyBinding::new(k!("n"), AddContact, Some("ClosApp")),
-        KeyBinding::new(k!("shift-n"), NewGroup, Some("ClosApp")),
-        KeyBinding::new(k!("i"), ConversationInfo, Some("ClosApp")),
-        KeyBinding::new(k!("f"), Search, Some("ClosApp")),
-        KeyBinding::new(k!("shift-m"), ToggleMute, Some("ClosApp")),
-        KeyBinding::new(k!("shift-d"), ToggleDeafen, Some("ClosApp")),
-        KeyBinding::new(k!("shift-e"), ToggleCamera, Some("ClosApp")),
-        KeyBinding::new(k!("c"), CopySelection, Some("ClosApp")),
-        KeyBinding::new(k!("l"), LockNow, Some("ClosApp")),
-        KeyBinding::new("alt-up", PreviousConversation, Some("ClosApp")),
-        KeyBinding::new("alt-down", NextConversation, Some("ClosApp")),
+        KeyBinding::new(copy, CopySelection, Some("ClosApp")),
         KeyBinding::new("escape", Back, Some("ClosSettings")),
     ]);
     relays::bind_keys(cx);
+    // those that the user chooses, as usual until a profile opens
+    Keys::of(&Default::default()).bind(cx);
 }
 
 /// What a view is told as it is made.
@@ -252,6 +240,11 @@ pub(crate) enum Asked {
     Unlocked,
     /// The user chose something here while another relay is on screen.
     Show,
+    /// Take Clos off this computer, after a word about backups.
+    #[cfg(not(target_arch = "wasm32"))]
+    Uninstall,
+    /// The file of a backup was written.
+    BackupSaved,
 }
 
 impl gpui::EventEmitter<Asked> for ClosApp {}
@@ -284,6 +277,8 @@ pub struct ClosApp {
     hotkey: Option<(TalkKey, Task<()>)>,
     /// Set while its key is being chosen.
     choosing_key: Option<Subscription>,
+    /// Set while the keys of a shortcut are being chosen.
+    choosing_shortcut: Option<shortcuts::Choosing>,
     faces: Faces,
     /// Look for updates (desktop).
     updates: bool,
@@ -559,6 +554,7 @@ impl ClosApp {
             talking: Talking::default(),
             hotkey: None,
             choosing_key: None,
+            choosing_shortcut: None,
             faces: Faces::default(),
             updates: true,
             loudness: Loudness::default(),

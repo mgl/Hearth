@@ -393,6 +393,7 @@ struct Preferences
   video: VideoQuality
   absent_after: option u16
   relay_bar: RelayBar
+  shortcuts: {str: str}
 
 struct PrekeyHeader
   key: PublicKey

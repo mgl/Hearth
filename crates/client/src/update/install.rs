@@ -172,23 +172,49 @@ fn place() -> Result<PathBuf> {
     Ok(exe)
 }
 
+/// How this app came to be where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Our installer or script put it there, or the user did on macOS: this
+    /// user can replace it, and remove it: `Clos.app` on macOS, the program
+    /// elsewhere.
+    Own(PathBuf),
+    /// A package of the system did, which only the system removes.
+    Package,
+    /// Someone built it, or copied the program there.
+    Copy,
+}
+
+pub fn origin() -> Origin {
+    place().map_or(Origin::Copy, origin_of)
+}
+
+fn origin_of(place: PathBuf) -> Origin {
+    let own = if cfg!(windows) {
+        // the installer's own folder
+        place.with_file_name("unins000.exe").exists()
+    } else if cfg!(target_os = "macos") {
+        // from the archive or the disk image, macOS runs a copy elsewhere
+        writable(&place)
+    } else {
+        ours(&place)
+    };
+    match own {
+        true => Origin::Own(place),
+        false if cfg!(target_os = "linux") && place.starts_with("/usr/bin") => Origin::Package,
+        false => Origin::Copy,
+    }
+}
+
 /// Why this app cannot install an update itself, in words for the user.
 pub fn obstacle() -> Option<Text> {
-    let package = || text!("Install it as you installed Clos.");
-    let Ok(place) = place() else {
-        return Some(package());
-    };
-    if cfg!(windows) {
-        // the installer's own folder
-        let installed = place.with_file_name("unins000.exe").exists();
-        return (!installed).then(package);
+    match origin() {
+        Origin::Own(_) => None,
+        Origin::Copy if cfg!(target_os = "macos") && place().is_ok() => Some(text!(
+            "Move Clos to the Applications folder: it can then update itself."
+        )),
+        _ => Some(text!("Install it as you installed Clos.")),
     }
-    if cfg!(target_os = "macos") {
-        // from the archive or the disk image, macOS runs a copy elsewhere
-        return (!writable(&place))
-            .then(|| text!("Move Clos to the Applications folder: it can then update itself."));
-    }
-    (!ours(&place)).then(package)
 }
 
 /// Whether the script of the archive put the Linux app at `place`, where this
@@ -209,12 +235,12 @@ fn writable(place: &Path) -> bool {
 /// if the new one does not start: beside it, where whoever could write can
 /// change the app as well. The folder of updates is in the profile, which
 /// more programs may write to.
-fn previous(place: &Path) -> PathBuf {
+pub fn previous(place: &Path) -> PathBuf {
     place.with_extension("previous")
 }
 
 /// Where the replaced app goes, beside it: a rename does not cross disks.
-fn aside(place: &Path) -> PathBuf {
+pub fn aside(place: &Path) -> PathBuf {
     place.with_extension("update")
 }
 
@@ -501,6 +527,24 @@ mod tests {
         assert!(!ours(Path::new("/usr/bin/clos")));
         // the program of the tests is in no place an update could go
         assert!(obstacle().is_some());
+        assert_eq!(origin(), Origin::Copy);
+        remove(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_app_knows_who_put_it_there() {
+        let dir = folder("origin");
+        let bin = dir.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let place = bin.join("clos");
+        assert_eq!(origin_of(place.clone()), Origin::Own(place));
+        assert_eq!(origin_of(dir.join("clos")), Origin::Copy);
+        assert_eq!(origin_of("/usr/bin/clos".into()), Origin::Package);
+        assert_eq!(
+            origin_of("/usr/local/bin/missing/bin/clos".into()),
+            Origin::Copy
+        );
         remove(&dir);
     }
 

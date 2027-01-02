@@ -18,6 +18,8 @@ pub(crate) struct Left {
     pub current: usize,
     /// Links to follow, once they can be.
     pub links: Vec<(Link, bool)>,
+    /// The user asked to uninstall: the window says the rest.
+    pub uninstalls: bool,
     /// The passphrase is asked for again.
     pub locked: bool,
     pub(super) idle: Idle,
@@ -183,6 +185,7 @@ impl Relays {
             spaces: spaces.collect(),
             current: self.current,
             links: std::mem::take(&mut self.links),
+            uninstalls: std::mem::take(&mut self.uninstalls),
             locked,
             idle: std::mem::take(&mut self.idle),
         })
@@ -209,6 +212,7 @@ impl Relays {
             self.add_space(profile, boot, window, cx);
         }
         self.links.extend(left.links);
+        self.uninstalls |= left.uninstalls;
         self.show(left.current, false, window, cx);
         if left.locked {
             self.lock(window, cx);

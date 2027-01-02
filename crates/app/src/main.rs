@@ -3,7 +3,7 @@
 // else Windows opens a terminal with the app, and closing it stops the app
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use clos_app::autostart;
+use clos_app::{autostart, uninstall};
 use clos_client::{
     Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, desktop, instance,
     logs, memory, update,
@@ -30,7 +30,8 @@ const TRIAL: Duration = Duration::from_secs(10);
 /// What the app was started with.
 struct Launch {
     /// The first argument as the app already open would take it: an invite
-    /// link, or nothing. It is followed once the profiles are open.
+    /// link, a request to uninstall, or nothing. It is followed once the
+    /// profiles are open.
     message: String,
     cfg: ClientConfig,
     passphrase: Option<String>,
@@ -41,6 +42,9 @@ impl Launch {
     /// The argument: an invite link (`clos://add/...`, `https://.../#join/...`),
     /// or a relay, which replaces the one saved in the first profile. Without either, the app asks for one.
     fn new(arg: Option<String>, passphrase: Option<String>) -> Result<Self, &'static str> {
+        // asked of the app, in its window
+        let asks = arg.clone().filter(|a| a == uninstall::ARGUMENT);
+        let arg = arg.filter(|_| asks.is_none());
         let scheme = |a: &String| a.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("clos:"));
         let link = arg.clone();
         let link = link.filter(|a| scheme(a) || a.contains('#') && Link::parse(a).is_some());
@@ -65,13 +69,12 @@ impl Launch {
             .or_else(|| std::env::var("CLOS_SERVER").ok());
         let cfg = ClientConfig {
             server,
-            data_dir: std::env::var_os("CLOS_DATA")
-                .map_or_else(ClientConfig::default_data_dir, Into::into),
+            data_dir: data_dir(),
             passphrase: None,
             audio: std::env::var_os("CLOS_NO_AUDIO").is_none(),
         };
         Ok(Self {
-            message: link.unwrap_or_default(),
+            message: asks.or(link).unwrap_or_default(),
             cfg,
             passphrase,
             theme: match std::env::var("CLOS_THEME").as_deref() {
@@ -107,6 +110,19 @@ fn main() {
     }
     logs::start();
     let arg = std::env::args().nth(1);
+    match arg.as_deref() {
+        // the app that runs saves and quits: an uninstaller waits for it
+        Some(uninstall::QUIT) => {
+            let quit = uninstall::quit(&data_dir());
+            std::process::exit(i32::from(!quit));
+        }
+        Some(a) => {
+            if let Some(Some(erase)) = uninstall::asked(a) {
+                return uninstall_here(erase);
+            }
+        }
+        None => {}
+    }
     // as the computer starts
     let hidden = arg.as_deref() == Some(autostart::ARGUMENT);
     let launch = Launch::new(arg.filter(|_| !hidden), passphrase).unwrap_or_else(|e| {
@@ -138,6 +154,40 @@ fn main() {
         }
     });
     app.run(move |cx| open(launch, Links { sender, opened }, hidden, cx));
+}
+
+/// Where the profiles are.
+fn data_dir() -> PathBuf {
+    std::env::var_os("CLOS_DATA").map_or_else(ClientConfig::default_data_dir, Into::into)
+}
+
+/// Uninstall without a window, for an app that no longer opens one or a
+/// script: the answer about the profile is in the argument.
+fn uninstall_here(erase: bool) {
+    desktop::use_terminal();
+    let data = data_dir();
+    let fail = |why: &str| {
+        eprintln!("Clos: {why}");
+        std::process::exit(1);
+    };
+    if !uninstall::quit(&data) {
+        fail("Clos is running and does not quit: quit it, then try again");
+    }
+    let left = uninstall::left();
+    if let Err(e) = uninstall::run(&data, erase) {
+        fail(&format!("{e:#}"));
+    }
+    match erase {
+        true => {
+            println!("Your profile was deleted from this computer. Your backups were not touched.")
+        }
+        false => println!("Your profile was kept, in {}", data.display()),
+    }
+    match left {
+        uninstall::Left::Nothing => println!("Clos is uninstalled."),
+        uninstall::Left::Package(command) => println!("Now remove the package: {command}"),
+        uninstall::Left::Program(file) => println!("Now delete the program: {}", file.display()),
+    }
 }
 
 /// On Linux, one that can leave the display while no window is open.

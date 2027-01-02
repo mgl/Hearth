@@ -391,13 +391,13 @@ async function phone(url, peer, out) {
   await settings('Calls');
   await waitLog(/ui: device lists \(2 inputs, 2 outputs\)/, 'the lists of devices', at);
   let before = mark();
-  await click(1022, 613 + bar); // "Noise suppression" switch
+  await click(1022, 627 + bar); // "Noise suppression" switch
   await waitLog(reopened, 'the microphone to reopen without noise suppression', before);
   before = mark();
-  await click(911, 321 + bar); // "Speakers" list
+  await click(911, 335 + bar); // "Speakers" list
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-devices.png`);
-  await click(884, 427 + bar); // its third entry: "Fake Audio Output 2"
+  await click(884, 441 + bar); // its third entry: "Fake Audio Output 2"
   await waitLog(/speakers set to/, 'the call to move to the chosen speakers', before);
   before = mark();
   await click(911, 107 + bar); // "Microphone" list
@@ -449,7 +449,7 @@ async function phone(url, peer, out) {
   await page.mouse.move(776, 400);
   await page.mouse.wheel(0, 2000); // to the end, which the bar does not move
   await page.waitForTimeout(500);
-  await click(1022, 364); // "Push to talk" switch
+  await click(1022, 324); // "Push to talk" switch
   await leaveSettings();
   await page.waitForTimeout(1000);
   const silent = await sent();

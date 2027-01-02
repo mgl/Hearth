@@ -98,6 +98,46 @@ install the new package.
 for a new one when you ask. Looking for updates shows your IP address to GitHub:
 you can turn it off there.
 
+## Uninstall
+
+First make sure you have a [backup](../../use/contacts/#your-profile) and
+know its passphrase: your identity, contacts and messages are on your devices
+only, and nobody can bring them back.
+
+*Settings > About > Uninstall…* says what backup you have, lets you make one,
+then removes Clos: the program, its shortcuts, the start at login, its
+updates and its logs. **Your profile stays on the computer** unless you tick
+*Also delete my profile from this computer*. Install Clos again, and you are
+back where you left. Your backup files are never touched.
+
+<Tabs syncKey="os">
+<TabItem label="Windows" icon="seti:windows">
+
+*Settings > Apps > Installed apps > Clos > Uninstall* asks the same
+questions, and works even if Clos no longer opens.
+
+</TabItem>
+<TabItem label="Linux" icon="linux">
+
+`clos --uninstall` opens the same dialog, and so does *Uninstall Clos* in the
+menu of the application's icon. With the `.deb` or the `.rpm`, Clos removes
+what is yours, then you remove the package: `sudo apt remove clos` or
+`sudo dnf remove clos`.
+
+</TabItem>
+<TabItem label="macOS" icon="apple">
+
+`/Applications/Clos.app/Contents/MacOS/clos --uninstall` opens the same
+dialog. Dragging Clos to the Trash removes the app alone, and leaves the
+start at login and the logs.
+
+</TabItem>
+</Tabs>
+
+If Clos no longer opens a window, or in a script, `clos --uninstall=keep`
+uninstalls and keeps the profile, and `clos --uninstall=erase` deletes it too,
+without a question.
+
 ## When something goes wrong
 
 Clos keeps a log on your computer, and sends it to nobody: *Settings > About
@@ -119,7 +159,7 @@ The address of a relay can also be given on the command line
 | Variable | Meaning |
 |---|---|
 | `CLOS_SERVER` | relay address (as the argument; replaces the saved one) |
-| `CLOS_DATA` | [profile folder](../../use/contacts/#your-profile); uninstalling keeps it |
+| `CLOS_DATA` | [profile folder](../../use/contacts/#your-profile); [uninstalling](#uninstall) keeps it unless you ask |
 | `CLOS_PASSPHRASE` | passphrase of the profile, instead of typing it at start |
 | `CLOS_NO_AUDIO` | no audio devices |
 | `CLOS_LANG` | language of the interface: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN` (default: that of the system) |

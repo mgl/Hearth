@@ -1512,11 +1512,17 @@ pub struct Preferences {
     /// ([`Absence`]); `None`: they never do.
     pub absent_after: Option<u16>,
     pub relay_bar: RelayBar,
+    /// The keyboard shortcuts that are not the usual ones: the keys of each by
+    /// the name that the app gives it, nothing for one that has none. The app
+    /// alone reads them.
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Preferences {
     /// What [`Self::history`] may be: all of it is in memory.
     pub const HISTORY: std::ops::RangeInclusive<u32> = 1000..=50_000;
+    /// How many [`Self::shortcuts`] are kept, and how long each may be.
+    pub const SHORTCUTS: usize = 64;
 }
 
 impl Default for Preferences {
@@ -1532,6 +1538,7 @@ impl Default for Preferences {
             video: VideoQuality::Best,
             absent_after: Some(10),
             relay_bar: RelayBar::WhenSeveral,
+            shortcuts: BTreeMap::new(),
         }
     }
 }

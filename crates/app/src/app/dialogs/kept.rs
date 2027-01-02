@@ -122,13 +122,10 @@ impl ClosApp {
                 n => format!("{label} · {n}"),
             };
             let tab = Button::new(("kept-part", part as usize)).label(label);
-            let tab = match part == d.part {
-                true => tab.primary(),
-                false => tab.outline(),
-            };
-            tab.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.change_kept(|d| (d.part, d.steps) = (part, 1), cx)
-            }))
+            tab.chosen(part == d.part)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.change_kept(|d| (d.part, d.steps) = (part, 1), cx)
+                }))
         });
         let step = match d.part {
             KeptPart::Media => MEDIA_STEP,

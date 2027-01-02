@@ -45,6 +45,11 @@ impl Engine {
     pub(super) fn set_preferences(&mut self, mut p: Preferences) {
         let (least, most) = Preferences::HISTORY.into_inner();
         p.history = p.history.clamp(least, most);
+        let (most, mut kept) = (Preferences::SHORTCUTS, 0);
+        p.shortcuts.retain(|name, keys| {
+            kept += 1;
+            kept <= most && name.len() <= most && keys.len() <= most
+        });
         self.media.video.set_most(p.video.most());
         self.st.preferences = p;
         self.present();

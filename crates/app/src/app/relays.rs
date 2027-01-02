@@ -19,6 +19,8 @@ mod backups;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod left;
 mod lock;
+#[cfg(not(target_arch = "wasm32"))]
+mod uninstall;
 
 /// Width of the rail.
 pub(super) const RAIL_W: f32 = 64.;
@@ -162,6 +164,8 @@ enum Modal {
     Add(AddDialog),
     Rename(String, Entity<InputState>),
     Remove(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    Uninstall(uninstall::Uninstall),
 }
 
 /// The list of the relays in the settings, which are drawn by one of them.
@@ -200,6 +204,13 @@ pub(crate) struct Relays {
     /// that came from outside is shown first, and does nothing by itself.
     links: Vec<(Link, bool)>,
     modal: Option<Modal>,
+    /// The dialog to uninstall is to open, once the profiles are there.
+    #[cfg(not(target_arch = "wasm32"))]
+    uninstalls: bool,
+    /// When that dialog sent the user to make a backup, which leads back to
+    /// it.
+    #[cfg(not(target_arch = "wasm32"))]
+    backs_up_first: Option<std::time::Instant>,
     backing_up: Option<backups::BackingUp>,
     restoring: Option<backups::Restoring>,
     /// The last menu shown.
@@ -250,6 +261,15 @@ impl Relays {
         let links = cx.spawn_in(window, async move |this, cx| {
             while let Ok(link) = links.recv().await {
                 let followed = this.update_in(cx, |this, window, cx| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    match link.as_str() {
+                        crate::uninstall::QUIT => return cx.quit(),
+                        crate::uninstall::ARGUMENT => {
+                            this.ask_uninstall(window, cx);
+                            return come_forward(window);
+                        }
+                        _ => {}
+                    }
                     match Link::parse(&link) {
                         Some(link) => this.follow(link, false, window, cx),
                         None if link.is_empty() => {}
@@ -300,6 +320,10 @@ impl Relays {
             failed: None,
             links: Vec::new(),
             modal: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            uninstalls: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            backs_up_first: None,
             backing_up: None,
             restoring: None,
             menu: None,
@@ -420,6 +444,12 @@ impl Relays {
             Asked::Restored => self.restored(app, window, cx),
             Asked::NotRestored { here } => self.not_restored(*here, window, cx),
             Asked::Follow(link) => self.follow(link.clone(), true, window, cx),
+            #[cfg(not(target_arch = "wasm32"))]
+            Asked::Uninstall => self.ask_uninstall(window, cx),
+            #[cfg(not(target_arch = "wasm32"))]
+            Asked::BackupSaved => self.backup_saved(window, cx),
+            #[cfg(target_arch = "wasm32")]
+            Asked::BackupSaved => {}
             Asked::Show => {
                 let of = |s: &Space| s.app(cx).is_some_and(|a| a == app);
                 if let Some(i) = self.spaces.iter().position(of) {
@@ -590,6 +620,8 @@ impl Relays {
     }
 
     fn follow_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.follow_uninstall(window, cx);
         // which relay a profile is on is known once it is open
         let waits = |s: &Space| {
             let boot = s.boot.read(cx);
@@ -820,6 +852,8 @@ impl Relays {
             Modal::Add(d) => Some(&d.address),
             Modal::Rename(_, name) => Some(name),
             Modal::Remove(_) => None,
+            #[cfg(not(target_arch = "wasm32"))]
+            Modal::Uninstall(_) => None,
         };
         let first = Cell::new(first.cloned());
         self.modal = Some(modal);
@@ -859,6 +893,9 @@ impl Relays {
                 self.remove(profile, window, cx);
                 true
             }
+            // not with the Enter key: only its button does it
+            #[cfg(not(target_arch = "wasm32"))]
+            Modal::Uninstall(_) => false,
         };
         if done {
             tracing::debug!("ui: dialog done");
@@ -978,6 +1015,8 @@ impl Relays {
                             .child(accept(t!("Remove")).danger()),
                     )
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(Modal::Uninstall(d)) => self.render_uninstall(d, dialog, cancel, p, cx),
         }
     }
 

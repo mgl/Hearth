@@ -80,7 +80,8 @@ Each device has its own setting. The lock keeps people away from your screen; se
 
 ## Keyboard shortcuts
 
-On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
+On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>. These are the keys
+until you choose others.
 
 | Shortcut | Action |
 |---|---|
@@ -101,6 +102,19 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl</kbd>+<kbd>/</kbd> | this list, in the app |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | lock Clos, if it has a passphrase |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | quit |
+
+### Choosing other keys
+
+In **Settings → Keyboard shortcuts**, click the keys of a shortcut, then press
+the new ones: a function key, <kbd>Insert</kbd> or <kbd>Pause</kbd>, or any key
+with <kbd>Ctrl</kbd> or <kbd>Alt</kbd>. <kbd>Esc</kbd> leaves it as it was.
+While you choose, **Remove** leaves the shortcut without keys and **Reset**
+gives it back its usual ones; **Reset all shortcuts** does so for all of them.
+
+Clos refuses keys that already do something else, and names what. The keys
+for sending, editing, pasting, <kbd>Esc</kbd> and going to a relay stay as they
+are, and quitting always has keys. Your choice is kept with your profile, on
+this device.
 
 ## Without the mouse
 

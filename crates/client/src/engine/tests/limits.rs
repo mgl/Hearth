@@ -472,15 +472,27 @@ async fn preferences_apply_at_once_within_their_bounds() {
     }
     b.told();
     b.e.dirty = false;
+    let search = ("search".to_string(), "alt-s".to_string());
+    let longest = ("deafen".to_string(), "b".repeat(64));
+    let long = [
+        ("lock".to_string(), "a".repeat(65)),
+        ("a".repeat(65), String::new()),
+    ];
+    let short = [search, longest];
+    let many = (0..70).map(|n| (format!("z{n:02}"), String::new()));
     let wanted = Preferences {
         history: 5,
         text_size: 125,
         video: VideoQuality::Low,
+        shortcuts: short.iter().cloned().chain(long).chain(many).collect(),
         ..Preferences::default()
     };
     b.e.command(Command::SetPreferences(wanted.clone()));
+    // 64 at most, those that were too long among them
+    let many = (0..60).map(|n| (format!("z{n:02}"), String::new()));
     let kept = Preferences {
         history: 1000,
+        shortcuts: short.into_iter().chain(many).collect(),
         ..wanted
     };
     assert_eq!(b.e.st.preferences, kept);

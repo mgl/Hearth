@@ -276,7 +276,7 @@ impl ClosApp {
     /// Show a dialog in place of the one open, if any.
     pub(super) fn open_modal(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
         window.close_all_dialogs(cx);
-        self.choosing_key = None;
+        (self.choosing_key, self.choosing_shortcut) = (None, None);
         self.talk(Held::Here, false); // the dialog takes the keys
         // the browser end-to-end test waits for these `ui:` lines
         tracing::debug!("ui: dialog open");
@@ -656,7 +656,7 @@ impl ClosApp {
             .child(cancel)
             .children(accept.map(|label| {
                 let slow = self.waits.dialog.is_some_and(is_slow);
-                Self::accept_button(label, cx).primary().loading(slow)
+                Self::accept(cx).primary().waits(label, slow)
             }))
     }
 
@@ -679,12 +679,15 @@ impl ClosApp {
     }
 
     fn accept_button(label: Cow<'static, str>, cx: &mut Context<Self>) -> Button {
-        Button::new("dlg-ok").label(label).on_click(cx.listener(
-            |this, _: &ClickEvent, window, cx| {
-                if this.submit_modal(window, cx) {
-                    window.close_dialog(cx);
-                }
-            },
-        ))
+        Self::accept(cx).label(label)
+    }
+
+    /// Without its label.
+    fn accept(cx: &mut Context<Self>) -> Button {
+        Button::new("dlg-ok").on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            if this.submit_modal(window, cx) {
+                window.close_dialog(cx);
+            }
+        }))
     }
 }

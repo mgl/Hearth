@@ -106,6 +106,8 @@ pub(super) struct Settings {
     sound: Option<(Vec<AudioDevice>, Vec<AudioDevice>)>,
     cameras: Option<Vec<AudioDevice>>,
     focus: FocusHandle,
+    /// How many people were turned away, at most, since the settings opened.
+    pub(super) turned_away: u32,
     _subs: Vec<Subscription>,
 }
 
@@ -196,7 +198,7 @@ pub(super) fn card(rows: impl IntoIterator<Item = impl IntoElement>, p: Pal) -> 
 /// what changes it.
 pub(super) fn row(
     title: impl Into<SharedString>,
-    help: impl Into<SharedString>,
+    help: impl Into<Among>,
     control: impl IntoElement,
     p: Pal,
 ) -> Div {
@@ -222,10 +224,23 @@ pub(super) fn row(
         .child(div().flex_none().max_w_full().child(control))
 }
 
+/// An option: title, explanation and its switch.
+pub(super) fn switched(
+    (title, help): (Cow<'static, str>, impl Into<Among>),
+    switch: Switch,
+    p: Pal,
+) -> Div {
+    // the switch stays beside its text, however narrow
+    h_flex()
+        .gap_4()
+        .child(row(title.clone(), help, div(), p).flex_1().min_w_0())
+        .child(switch.accessibility_label(title))
+}
+
 /// A field across the whole card.
 pub(super) fn wide(
     title: impl Into<SharedString>,
-    help: impl Into<SharedString>,
+    help: impl Into<Among>,
     control: impl IntoElement,
     p: Pal,
 ) -> Div {
@@ -412,6 +427,7 @@ impl ClosApp {
             sound: None,
             cameras: None,
             focus,
+            turned_away: self.turned_away,
             _subs: subs,
         });
         // the browser end-to-end test waits for these `ui:` lines
@@ -439,7 +455,7 @@ impl ClosApp {
 
     /// What was being done in the part shown is over.
     fn leave_part(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.choosing_key = None;
+        (self.choosing_key, self.choosing_shortcut) = (None, None);
         match self.settings.as_ref().and_then(|s| s.part) {
             Some(Part::Profile) => self.save_name(window, cx),
             Some(Part::Devices) => self.stop_linking(),
@@ -612,7 +628,7 @@ impl ClosApp {
     pub(super) fn option(
         &self,
         id: &'static str,
-        text: (Cow<'static, str>, Cow<'static, str>),
+        text: (Cow<'static, str>, impl Into<Among>),
         on: bool,
         set: impl Fn(&mut Self, bool) + 'static,
         p: Pal,
@@ -625,25 +641,17 @@ impl ClosApp {
     pub(super) fn option_in(
         &self,
         id: &'static str,
-        (title, help): (Cow<'static, str>, Cow<'static, str>),
+        (title, help): (Cow<'static, str>, impl Into<Among>),
         on: bool,
         set: impl Fn(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Div {
-        // the switch stays beside its text, however narrow
-        h_flex()
-            .gap_4()
-            .child(row(title.clone(), help, div(), p).flex_1().min_w_0())
-            .child(
-                Switch::new(id)
-                    .checked(on)
-                    .accessibility_label(title)
-                    .on_click(cx.listener(move |this, on: &bool, window, cx| {
-                        set(this, *on, window, cx);
-                        cx.notify();
-                    })),
-            )
+        let set = cx.listener(move |this, on: &bool, window, cx| {
+            set(this, *on, window, cx);
+            cx.notify();
+        });
+        switched((title, help), Switch::new(id).checked(on).on_click(set), p)
     }
 
     pub(super) fn render_settings(
@@ -762,7 +770,7 @@ impl ClosApp {
             Part::Notifications => self.notifications_part(p, cx),
             Part::Connection => self.connection_part(s, p, cx),
             Part::Members => self.members_part(p, cx),
-            Part::Shortcuts => self.shortcuts_part(p),
+            Part::Shortcuts => self.shortcuts_part(p, cx),
             Part::About => self.about_part(p, cx),
         };
         v_flex()
@@ -1044,36 +1052,39 @@ impl ClosApp {
     fn trial_row(&self, p: Pal) -> Div {
         let on = self.trial.is_some();
         let button = Button::new("try-microphone")
-            .label(match on {
-                true => t!("Stop"),
-                false => t!("Try"),
-            })
+            .label_among(among(on.into(), [t!("Try"), t!("Stop")]))
             .outline()
             .disabled(self.call.is_some())
             .on_click(self.sends(Command::TryMicrophone(!on)));
+        let helps = [
+            t!("Not during a call."),
+            t!("Speak for five seconds, then hear yourself as the others would."),
+            t!("Speak now: you will hear it right after."),
+            t!("This is how the others hear you."),
+        ];
         let help = match self.trial {
-            _ if self.call.is_some() => t!("Not during a call."),
-            None => t!("Speak for five seconds, then hear yourself as the others would."),
-            Some(Trial::Listening) => t!("Speak now: you will hear it right after."),
-            Some(Trial::Playing) => t!("This is how the others hear you."),
+            _ if self.call.is_some() => 0,
+            None => 1,
+            Some(Trial::Listening) => 2,
+            Some(Trial::Playing) => 3,
         };
         let listening = self.trial == Some(Trial::Listening);
         // as it is heard: a voice at half the strength is not half as loud
         let level = self.level_of(&self.me).sqrt();
         v_flex()
             .gap_2()
-            .child(row(t!("Try the microphone"), help, button, p))
-            .when(listening, |d| {
-                let bar = div().h_full().rounded_full().bg(p.success);
-                d.child(
-                    div()
-                        .h(px(6.))
-                        .w_full()
-                        .rounded_full()
-                        .bg(p.border)
-                        .child(bar.w(gpui::relative(level))),
-                )
-            })
+            .child(row(t!("Try the microphone"), among(help, helps), button, p))
+            .child(
+                // its room stays
+                div()
+                    .h(px(6.))
+                    .w_full()
+                    .rounded_full()
+                    .when(listening, |d| {
+                        let bar = div().h_full().rounded_full().bg(p.success);
+                        d.bg(p.border).child(bar.w(gpui::relative(level)))
+                    }),
+            )
     }
 
     /// What videos may use, and what goes with a screen.
@@ -1116,8 +1127,8 @@ impl ClosApp {
             t!("Keep running when the window is closed"),
             t!(
                 "You still get calls and messages, and a call goes on. To quit, use the icon \
-                 near the clock, or %{key}+Q in the window.",
-                key = crate::app::COMMAND_KEY
+                 near the clock, or %{keys} in the window.",
+                keys = shortcuts::keys(Shortcut::Quit, cx).unwrap_or_default()
             ),
         );
         let set = |this: &mut Self, on| {
@@ -1144,13 +1155,16 @@ impl ClosApp {
     pub(super) fn login_option(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let text = (
             t!("Start Clos when I log in"),
-            match self.background {
-                Some(false) => t!("Its window opens."),
-                _ => t!(
-                    "Without its window, so that messages and calls reach you. With a passphrase, \
-                     it asks for it first."
-                ),
-            },
+            among(
+                (self.background == Some(false)).into(),
+                [
+                    t!(
+                        "Without its window, so that messages and calls reach you. With a \
+                         passphrase, it asks for it first."
+                    ),
+                    t!("Its window opens."),
+                ],
+            ),
         );
         let set = |_: &mut Self, on, window: &mut Window, cx: &mut Context<Self>| {
             set_autostart(on, window, cx)
