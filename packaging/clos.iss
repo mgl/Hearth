@@ -238,10 +238,21 @@ end;
 { No line below may start with a bracket: it would be read as a section.
   The questions are asked before anything else. Once answered, the uninstaller
   starts again with the answer, and without its own "are you sure". }
+function Ask(const Title, Text: String; const Typ: TMsgBoxType; const Buttons: Cardinal;
+  const First, Second: String): Integer;
+var
+  Labels: TArrayOfString;
+begin
+  SetArrayLength(Labels, 2);
+  Labels[0] := CustomMessage(First);
+  Labels[1] := CustomMessage(Second);
+  Result := TaskDialogMsgBox(CustomMessage(Title), CustomMessage(Text), Typ, Buttons, Labels, 0);
+end;
+
 function InitializeUninstall: Boolean;
 var
   Profile, Answer: String;
-  Code: Integer;
+  Code, Chosen: Integer;
 begin
   Result := True;
   Profile := Given('PROFILE');
@@ -250,29 +261,21 @@ begin
   if (Profile <> '') or UninstallSilent then
     Exit;
   Result := False;
-  case TaskDialogMsgBox(CustomMessage('BackupTitle'), CustomMessage('BackupText'),
-    mbConfirmation, MB_YESNOCANCEL, [CustomMessage('BackupOpen'),
-    CustomMessage('BackupSkip')], 0) of
-    IDYES:
-      { Clos asks the rest, with the profile open; if it does not start, we do }
-      if Exec(ExpandConstant('{app}\clos.exe'), '--uninstall', '', SW_SHOWNORMAL, ewNoWait, Code) then
-        Exit;
-    IDCANCEL:
+  Chosen := Ask('BackupTitle', 'BackupText', mbConfirmation, MB_YESNOCANCEL, 'BackupOpen', 'BackupSkip');
+  if Chosen = IDCANCEL then
+    Exit;
+  { Clos asks the rest, with the profile open; if it does not start, we do }
+  if Chosen = IDYES then
+    if Exec(ExpandConstant('{app}\clos.exe'), '--uninstall', '', SW_SHOWNORMAL, ewNoWait, Code) then
       Exit;
-  end;
   Answer := 'keep';
-  case TaskDialogMsgBox(CustomMessage('ProfileTitle'), CustomMessage('ProfileText'),
-    mbConfirmation, MB_YESNOCANCEL, [CustomMessage('ProfileKeep'),
-    CustomMessage('ProfileErase')], 0) of
-    IDNO:
-      { the first button, which Enter presses, keeps it }
-      if TaskDialogMsgBox(CustomMessage('SureTitle'), CustomMessage('SureText'),
-        mbError, MB_YESNO, [CustomMessage('SureKeep'),
-        CustomMessage('SureErase')], 0) = IDNO then
-        Answer := 'erase';
-    IDCANCEL:
-      Exit;
-  end;
+  Chosen := Ask('ProfileTitle', 'ProfileText', mbConfirmation, MB_YESNOCANCEL, 'ProfileKeep', 'ProfileErase');
+  if Chosen = IDCANCEL then
+    Exit;
+  { the first button, which Enter presses, keeps it }
+  if Chosen = IDNO then
+    if Ask('SureTitle', 'SureText', mbError, MB_YESNO, 'SureKeep', 'SureErase') = IDNO then
+      Answer := 'erase';
   Exec(ExpandConstant('{uninstallexe}'), '/SILENT /NORESTART /PROFILE=' + Answer, '',
     SW_SHOWNORMAL, ewNoWait, Code);
 end;
