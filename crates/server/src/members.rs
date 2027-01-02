@@ -1129,4 +1129,16 @@ mod tests {
         until(|| b.members.entry_key() == a.members.entry_key()).await;
         assert_ne!(a.members.entry_key(), key);
     }
+
+    #[tokio::test]
+    async fn the_disk_forgets_them_too() {
+        let relays = relays(1).await;
+        let shared = &relays[0].shared;
+        let refused = Member::new(Standing::Refused, 5);
+        shared.members.list.write().0.insert(BOB, refused);
+        save(shared, vec![BOB]).await.unwrap();
+        // the relay does it by itself too, maybe already
+        forget(shared).await;
+        until(|| shared.store.members().unwrap().is_empty()).await;
+    }
 }
