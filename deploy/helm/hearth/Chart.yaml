@@ -1,7 +1,7 @@
 apiVersion: v2
 name: hearth
 description: >-
-  Hearth: end-to-end encrypted chat and voice without accounts. The relay
+  Clos: end-to-end encrypted chat and voice without accounts. The relay
   (QUIC/WebTransport over UDP, TLS/TCP fallback) and, optionally, the
   browser client.
 type: application

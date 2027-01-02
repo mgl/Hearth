@@ -1,0 +1,6 @@
+RESULT event(Assembled(a,b,w,x,y,z)) ==> event(Sealed(a,b,w,x,y,z)) is false.
+RESULT not (event(Sealed(a,b,w,x,y,z)) && attacker(w)) cannot be proved.
+RESULT not (event(Sealed(a,b,w,x,y,z)) && attacker(x)) cannot be proved.
+RESULT not (event(Sealed(a,b,w,x,y,z)) && attacker(y)) cannot be proved.
+RESULT not (event(Sealed(a,b,w,x,y,z)) && attacker(z)) cannot be proved.
+RESULT not event(Assembled(a,b,w,x,y,z)) is false.

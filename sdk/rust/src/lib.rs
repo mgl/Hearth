@@ -1,4 +1,4 @@
-//! Write bots for Hearth.
+//! Write bots for Clos.
 //!
 //! ```no_run
 //! use hearth_bot_sdk::{Bot, Command, Message, Result};

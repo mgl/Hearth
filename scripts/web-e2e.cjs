@@ -184,13 +184,15 @@ async function phone(url, peer, out) {
   // call, its bar is above them.
   const PARTS = ['Profile', 'Devices', 'Security', 'Privacy', 'Appearance', 'Messages', 'Calls'];
   let bar = 0;
+  // The bar of the relays shows from the second one.
+  let relays = 0;
   const settings = async (part) => {
     let at = mark();
     await press('Control+Comma');
     await waitLog(/ui: settings open/, 'the settings', at);
     if (part === 'Profile') return;
     at = mark();
-    await click(164, 72 + 38 * PARTS.indexOf(part) + bar);
+    await click(100 + relays, 72 + 38 * PARTS.indexOf(part) + bar);
     await waitLog(new RegExp(`ui: settings ${part}`), `the settings, ${part}`, at);
   };
   const leaveSettings = async () => {
@@ -226,30 +228,30 @@ async function phone(url, peer, out) {
   // The peer's picture on its own, who they are, their message selected and
   // copied, and what a right click on it offers.
   at = mark();
-  await click(540, 528);
+  await click(476, 528);
   await waitLog(/ui: picture open/, 'the picture to open', at);
   await page.waitForTimeout(500);
   await shot(page, `${out}/web-viewer.png`);
   await press('Escape');
   await waitLog(/ui: picture closed/, 'the picture to close', at);
   at = mark();
-  await click(375, 353); // their name
+  await click(311, 353); // their name
   await waitLog(/ui: dialog open/, "the peer's profile", at);
   await page.waitForTimeout(500);
   await shot(page, `${out}/web-profile.png`);
   await press('Escape');
   await page.waitForTimeout(1000);
   at = mark();
-  await page.mouse.move(362, 379);
+  await page.mouse.move(298, 379);
   await page.mouse.down();
-  await page.mouse.move(450, 379, { steps: 5 });
-  await page.mouse.move(560, 379, { steps: 5 });
+  await page.mouse.move(386, 379, { steps: 5 });
+  await page.mouse.move(496, 379, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(300);
   await press('Control+c');
   await waitLog(/ui: copied/, 'the selected text to be copied', at);
   at = mark();
-  await page.mouse.click(500, 379, { button: 'right' });
+  await page.mouse.click(436, 379, { button: 'right' });
   await waitLog(/ui: menu/, 'the menu of a message', at);
   await page.waitForTimeout(300);
   await shot(page, `${out}/web-menu.png`);
@@ -277,7 +279,7 @@ async function phone(url, peer, out) {
   // Voice messages: play the peer's (a 2.5 s tone), then record one from the
   // fake microphone and send it. The peer decodes it and logs its length.
   at = mark();
-  await click(445, 653); // play, on the peer's voice message
+  await click(381, 653); // play, on the peer's voice message
   await waitLog(/ui: voice message playing, 2500 ms/, 'the voice message to play', at);
   await page.waitForTimeout(1000);
   await shot(page, `${out}/web-voice-playing.png`);
@@ -291,7 +293,7 @@ async function phone(url, peer, out) {
 
   // Files: send one with the attach button, through the browser's picker.
   // The peer downloads it and logs its size and FNV-1a checksum.
-  const file = Buffer.from('Hearth file test\n'.repeat(6000)); // 2 chunks
+  const file = Buffer.from('Clos file test\n'.repeat(6000)); // 2 chunks
   const checksum = data => {
     let fnv = 0xcbf29ce484222325n;
     for (const b of data) fnv = ((fnv ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;
@@ -300,7 +302,7 @@ async function phone(url, peer, out) {
   require('fs').writeFileSync(`${out}/file.expected`, checksum(file));
   // Paperclip, left of the composer.
   at = mark();
-  await click(398, 709);
+  await click(334, 709);
   await waitLog(/ui: file picker/, 'the attach button to open the file picker', at);
   await (await picker()).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: file });
   await page.waitForTimeout(3000);
@@ -313,7 +315,7 @@ async function phone(url, peer, out) {
   const photo = Buffer.concat([bare.subarray(0, 33), note, bare.subarray(33)]);
   require('fs').writeFileSync(`${out}/photo.expected`, checksum(bare));
   at = mark();
-  await click(398, 709);
+  await click(334, 709);
   await waitLog(/ui: file picker/, 'the attach button to open the file picker', at);
   await (await picker()).setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: photo });
   await waitLog(/ui: asked before sending/, 'the question about the photo', at);
@@ -326,7 +328,7 @@ async function phone(url, peer, out) {
   await page.reload();
   await waitLog(/ui: ready/, 'the page to reload', at, 60000);
   at = mark();
-  await click(164, 148); // first direct conversation
+  await click(100, 148); // first direct conversation
   await waitLog(/ui: conversation open/, 'the conversation to reopen', at);
   await shot(page, `${out}/web-after-reload.png`);
 
@@ -369,14 +371,14 @@ async function phone(url, peer, out) {
   await press('Control+Shift+KeyE');
   await waitLog(/ui: Camera of ours/, 'our camera', at);
   await received('Camera', 'our camera');
-  await click(255, 657); // "Share the screen", in the call bar
+  await click(191, 657); // "Share the screen", in the call bar
   await received('Screen', 'our screen');
   await shot(page, `${out}/web-video.png`);
-  await click(801, 270); // our screen, in large: sharp or smooth
+  await click(769, 270); // our screen, in large: sharp or smooth
   await page.waitForTimeout(1000);
   await shot(page, `${out}/web-own-screen.png`);
   await press('Control+Shift+KeyE');
-  await click(255, 657); // "Stop sharing the screen"
+  await click(191, 657); // "Stop sharing the screen"
   await page.waitForTimeout(1000);
   await shot(page, `${out}/web-video-watching.png`);
   // Settings during the call: turn noise suppression off, pick the second
@@ -389,18 +391,18 @@ async function phone(url, peer, out) {
   await settings('Calls');
   await waitLog(/ui: device lists \(2 inputs, 2 outputs\)/, 'the lists of devices', at);
   let before = mark();
-  await click(1054, 613 + bar); // "Noise suppression" switch
+  await click(1022, 613 + bar); // "Noise suppression" switch
   await waitLog(reopened, 'the microphone to reopen without noise suppression', before);
   before = mark();
-  await click(943, 321 + bar); // "Speakers" list
+  await click(911, 321 + bar); // "Speakers" list
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-devices.png`);
-  await click(916, 427 + bar); // its third entry: "Fake Audio Output 2"
+  await click(884, 427 + bar); // its third entry: "Fake Audio Output 2"
   await waitLog(/speakers set to/, 'the call to move to the chosen speakers', before);
   before = mark();
-  await click(943, 107 + bar); // "Microphone" list
+  await click(911, 107 + bar); // "Microphone" list
   await page.waitForTimeout(600);
-  await click(916, 213 + bar); // "Fake Audio Input 2"
+  await click(884, 213 + bar); // "Fake Audio Input 2"
   await waitLog(reopened, 'the microphone to reopen on the chosen device', before);
   await shot(page, `${out}/web-settings.png`);
   await leaveSettings();
@@ -419,7 +421,7 @@ async function phone(url, peer, out) {
   at = mark();
   await settings('Calls');
   await waitLog(/ui: device lists \(1 inputs, 2 outputs\)/, 'the lists of devices', at);
-  await click(943, 107 + bar); // "Microphone" list: the chosen one is "(absent)"
+  await click(911, 107 + bar); // "Microphone" list: the chosen one is "(absent)"
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-unplugged.png`);
   // plugged back while the list is open: it redraws itself
@@ -447,7 +449,7 @@ async function phone(url, peer, out) {
   await page.mouse.move(776, 400);
   await page.mouse.wheel(0, 2000); // to the end, which the bar does not move
   await page.waitForTimeout(500);
-  await click(1054, 364); // "Push to talk" switch
+  await click(1022, 364); // "Push to talk" switch
   await leaveSettings();
   await page.waitForTimeout(1000);
   const silent = await sent();
@@ -469,7 +471,7 @@ async function phone(url, peer, out) {
   // A picture for the profile, then a group with one and with an invite link.
   await settings('Profile');
   at = mark();
-  await click(626, 123 + bar); // "Add a picture…"
+  await click(594, 123 + bar); // "Add a picture…"
   await (await picker()).setFiles(`${out}/web-chat.png`);
   await waitLog(/ui: picture chosen/, 'the picture to be made', at);
   await shot(page, `${out}/web-picture.png`);
@@ -500,7 +502,7 @@ async function phone(url, peer, out) {
   bar = 0;
   await settings('Calls');
   at = mark();
-  await click(1056, 240); // "Try"
+  await click(1024, 240); // "Try"
   await waitLog(/ui: microphone trial Some\(Playing\)/, 'the microphone to be heard', at);
   await waitLog(/ui: microphone trial None/, 'what it heard to be played', at);
   await leaveSettings();
@@ -509,7 +511,7 @@ async function phone(url, peer, out) {
   // it, refuses a wrong one and opens with the right one.
   await settings('Security');
   at = mark();
-  await click(1043, 308); // "Passphrase", "Set…"
+  await click(1011, 308); // "Passphrase", "Set…"
   await waitLog(/ui: dialog open/, 'the passphrase dialog', at);
   await type('correct horse');
   await press('Tab'); // "Repeat it" (the eye buttons take no focus)
@@ -534,7 +536,10 @@ async function phone(url, peer, out) {
 
   // A second relay beside the first, with an identity of its own.
   at = mark();
-  await click(32, 86); // "Add a relay", under the first
+  await click(130, 28); // the relay, above the conversations
+  await page.waitForTimeout(500);
+  await shot(page, `${out}/web-relay-menu.png`);
+  await click(160, 148); // "Add a relay"
   await waitLog(/ui: dialog open/, 'the add-relay dialog', at);
   await press('Control+a');
   await type(relay2, 5);
@@ -542,6 +547,7 @@ async function phone(url, peer, out) {
   await press('Enter');
   await waitLog(/ui: relay 2/, 'the second relay to show', at);
   await waitLog(/ui: online/, 'the second relay to connect', at);
+  relays = 64;
   await shot(page, `${out}/web-relays.png`);
   at = mark();
   await press('Control+1');

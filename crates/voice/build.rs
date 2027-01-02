@@ -32,7 +32,7 @@ fn main() {
             files.extend(mk_list(&text, v).into_iter().map(|f| opus.join(f)));
         }
     }
-    // multistream / projection are not used by Hearth
+    // multistream / projection are not used by Clos
     files.retain(|f| {
         let n = f.file_name().unwrap().to_string_lossy();
         !(n.starts_with("opus_multistream")

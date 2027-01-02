@@ -70,7 +70,7 @@ async fn the_log_tells_of_limits_and_how_the_relay_does() {
 
     let limit = lines("nearly at the limit of");
     assert_eq!(limit.len(), 1, "{limit:?}");
-    assert!(limit[0].contains("connections.max") && limit[0].contains("max=2"));
+    assert!(limit[0].contains("connections.max") && limit[0].contains("(2 of 2)"));
     assert_eq!(lines("browsers.certificate expires").len(), 1);
     let status = lines("status");
     assert_eq!(status.len(), 1, "{status:?}");
@@ -87,4 +87,22 @@ async fn the_log_tells_of_limits_and_how_the_relay_does() {
         p.session.close(0, b"");
     }
     server.shutdown().await;
+
+    // the disk has no room for what the settings allow
+    if cfg!(unix) {
+        let mut config = hearth_server::Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            data: Some(dir.clone()),
+            ..Default::default()
+        };
+        config.files.storage = u64::MAX;
+        let server = hearth_server::start(config).await.unwrap();
+        let start = std::time::Instant::now();
+        while lines("but the disk has room for").is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        server.shutdown().await;
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

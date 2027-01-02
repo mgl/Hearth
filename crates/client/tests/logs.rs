@@ -14,7 +14,7 @@ fn the_file_tells_what_went_wrong_and_quotes_nobody() {
     let file = logs::file().unwrap();
     assert_eq!(file, dir.join("logs").join("hearth.log"));
     let read = || std::fs::read_to_string(&file).unwrap();
-    let version = format!("Hearth {} on ", env!("CARGO_PKG_VERSION"));
+    let version = format!("Clos {} on ", env!("CARGO_PKG_VERSION"));
     assert!(read().contains(&version), "{}", read());
 
     let detail = || tracing::debug!(target: "hearth_client", "a detail");

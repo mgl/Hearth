@@ -2,7 +2,7 @@
   "name": "hearth-docs",
   "type": "module",
   "private": true,
-  "description": "Hearth's documentation site, built with Starlight. Install with pnpm.",
+  "description": "Clos's documentation site, built with Starlight. Install with pnpm.",
   "license": "Apache-2.0",
   "packageManager": "pnpm@12.30.1",
   "engines": {

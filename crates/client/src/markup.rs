@@ -31,7 +31,7 @@ pub struct Block {
     pub text: String,
     /// The passages that have one, in order, none over another.
     pub forms: Vec<(Range<usize>, Form)>,
-    /// Web pages, and invites to Hearth.
+    /// Web pages, and invites to Clos.
     pub links: Vec<Range<usize>>,
 }
 
@@ -350,7 +350,7 @@ pub fn shows_nothing(body: &str) -> bool {
     parse(body, false).iter().all(|b| blank(&b.text))
 }
 
-/// Where the links of a text are: web pages, and invites to Hearth.
+/// Where the links of a text are: web pages, and invites to Clos.
 fn links(text: &str) -> Vec<Range<usize>> {
     let mut links: Vec<Range<usize>> = Vec::new();
     for (start, _) in text.match_indices("://") {

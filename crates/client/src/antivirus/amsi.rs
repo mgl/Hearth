@@ -29,7 +29,7 @@ pub fn scan(data: &[u8], name: &str) -> Answer {
 
 fn ask(data: &[u8], name: &str) -> Option<i32> {
     let len = u32::try_from(data.len()).ok()?;
-    let (us, name) = (wide("Hearth"), wide(name));
+    let (us, name) = (wide("Clos"), wide(name));
     // SAFETY: this thread is ours, and only leaves COM below
     done("COM", unsafe {
         CoInitializeEx(null_mut(), COINIT_MULTITHREADED as u32)

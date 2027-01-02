@@ -17,10 +17,12 @@ use hearth_proto::{ErrorCode, IdentityKey, TOKEN_BATCH, TOKEN_BYTES, Token};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::*};
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 
 struct Day {
+    /// The day, from 1970, or when the tokens before these became void, ms.
     number: u64,
     issuer: Arc<Issuer>,
     granted: HashMap<IdentityKey, u64>,
@@ -28,9 +30,9 @@ struct Day {
 }
 
 impl Day {
-    fn new(number: u64, secret: Option<&Secret>) -> Self {
+    fn new(number: u64, secret: Option<&Secret>, purpose: &str) -> Self {
         let issuer = match secret {
-            Some(s) => Issuer::from_seed(&s.key("upload tokens", number as i64)),
+            Some(s) => Issuer::from_seed(&s.key(purpose, number as i64)),
             None => Issuer::generate(),
         };
         Self {
@@ -45,21 +47,51 @@ impl Day {
 pub struct Tokens {
     day: Mutex<Day>,
     secret: Option<Secret>,
+    /// Names the key among those that come from the secret.
+    purpose: &'static str,
+    /// When those granted until then became void, ms.
+    renewed: AtomicU64,
 }
 
 impl Tokens {
     /// `secret`: the cluster's, if the relay is in one.
     pub fn new(now: u64, secret: Option<Secret>) -> Self {
+        Self::of("upload tokens", now, secret)
+    }
+
+    /// Those that open an anonymous connection to a private relay
+    /// (`members`).
+    pub fn for_entries(now: u64, secret: Option<Secret>) -> Self {
+        Self::of("entry tokens", now, secret)
+    }
+
+    fn of(purpose: &'static str, now: u64, secret: Option<Secret>) -> Self {
         Self {
-            day: Mutex::new(Day::new(now / DAY_MS, secret.as_ref())),
+            day: Mutex::new(Day::new(now / DAY_MS, secret.as_ref(), purpose)),
             secret,
+            purpose,
+            renewed: 0.into(),
         }
+    }
+
+    /// The tokens granted before `at` are void. Returns false if they were.
+    pub fn renew(&self, at: u64) -> bool {
+        self.renewed.fetch_max(at, AcqRel) < at
+    }
+
+    pub fn renewed(&self) -> u64 {
+        self.renewed.load(Acquire)
     }
 
     fn today<T>(&self, now: u64, f: impl FnOnce(&mut Day) -> T) -> T {
         let mut day = self.day.lock();
-        if day.number != now / DAY_MS {
-            *day = Day::new(now / DAY_MS, self.secret.as_ref());
+        let renewed = self.renewed();
+        let number = match renewed / DAY_MS == now / DAY_MS {
+            true => renewed,
+            false => now / DAY_MS,
+        };
+        if day.number != number {
+            *day = Day::new(number, self.secret.as_ref(), self.purpose);
         }
         f(&mut day)
     }

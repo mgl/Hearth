@@ -238,7 +238,7 @@ impl Storage {
             let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
         let Some(lock) = Lock::take(File::create(dir.join("lock"))?) else {
-            bail!("another Hearth instance is already using {}", dir.display());
+            bail!("another Clos instance is already using {}", dir.display());
         };
         std::fs::create_dir_all(dir.join("history"))?;
         let path = dir.join(STATE);

@@ -20,6 +20,8 @@ pub const DEFAULTS: &str = include_str!("../relay.toml");
 pub struct Config {
     /// Told to the apps; empty: none.
     pub name: String,
+    /// Only for those whom an operator let in (`members.rs`).
+    pub private: bool,
     pub listen: SocketAddr,
     /// `None`: in memory only.
     #[serde(deserialize_with = "path")]
@@ -32,7 +34,24 @@ pub struct Config {
     pub browsers: Browsers,
     pub wake: Wake,
     pub cluster: Cluster,
+    pub alerts: Alerts,
     pub log: Log,
+}
+
+/// Where the operator hears of problems (`alerts.rs`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Alerts {
+    /// Empty: only in the log.
+    pub url: String,
+    pub format: AlertFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AlertFormat {
+    Text,
+    Slack,
+    Discord,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -40,6 +59,11 @@ pub struct Connections {
     pub max: usize,
     pub per_ip: usize,
     pub new_per_ip: usize,
+    /// Hold clients to what our apps do (`conduct.rs`).
+    pub check_clients: bool,
+    /// Those who may wait for an answer at a private relay.
+    pub requests: usize,
+    pub requests_per_ip: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -204,6 +228,11 @@ impl Config {
                 && b.secret.is_some() == !b.key.is_empty(),
             "bucket.endpoint, bucket.name, bucket.key and bucket.secret go together"
         );
+        let to = &c.alerts.url;
+        ensure!(
+            to.is_empty() || to.starts_with("https://") || to.starts_with("http://"),
+            "alerts.url is not the address of a web page"
+        );
         c.log
             .filter()
             .with_context(|| format!("log.level = {:?}", c.log.level))?;
@@ -353,6 +382,7 @@ fn set(settings: &mut Table, key: &str, text: &str) -> Result<()> {
 fn parse_like(old: &Value, text: &str) -> Result<Value> {
     Ok(match old {
         Value::Integer(_) => Value::Integer(text.parse().context("not a whole number")?),
+        Value::Boolean(_) => Value::Boolean(text.parse().context("not true or false")?),
         Value::Array(_) => text
             .split(',')
             .map(str::trim)
@@ -376,7 +406,11 @@ fn bytes<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
 }
 
 fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
-    let text = String::deserialize(d)?;
+    parse_duration(&String::deserialize(d)?).map_err(D::Error::custom)
+}
+
+/// Read "2 hours" and the like.
+pub fn parse_duration(text: &str) -> Result<Duration, String> {
     let seconds = text.split_once(' ').and_then(|(n, unit)| {
         let unit = match unit.trim_end_matches('s') {
             "day" => 86_400,
@@ -387,9 +421,7 @@ fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
         n.parse::<u64>().ok()?.checked_mul(unit)
     });
     seconds.map(Duration::from_secs).ok_or_else(|| {
-        D::Error::custom(format!(
-            "{text:?} is not a duration, like \"30 days\", \"12 hours\" or \"5 minutes\""
-        ))
+        format!("{text:?} is not a duration, like \"30 days\", \"12 hours\" or \"5 minutes\"")
     })
 }
 
@@ -425,6 +457,16 @@ mod tests {
     }
 
     #[test]
+    fn what_is_on_can_be_turned_off_from_anywhere() {
+        let on = |env: &[_], set: &[_]| read("", env, set).map(|c| c.connections.check_clients);
+        assert!(on(&[], &[]).unwrap());
+        assert!(!on(&[("HEARTH_CONNECTIONS_CHECK_CLIENTS", "false")], &[]).unwrap());
+        assert!(!on(&[], &[("connections.check_clients", "false")]).unwrap());
+        let e = error("", &[], &[("connections.check_clients", "no")]);
+        assert!(e.contains("not true or false"), "{e}");
+    }
+
+    #[test]
     fn the_defaults_are_the_documented_ones() {
         let (settings, c) = Sources::default().read(|_| None).unwrap();
         assert_eq!(settings, DEFAULTS.parse().unwrap());
@@ -432,12 +474,16 @@ mod tests {
             c,
             Config {
                 name: String::new(),
+                private: false,
                 listen: "0.0.0.0:7443".parse().unwrap(),
                 data: Some("hearth-server-data".into()),
                 connections: Connections {
                     max: 50_000,
                     per_ip: 32,
                     new_per_ip: 100,
+                    check_clients: true,
+                    requests: 500,
+                    requests_per_ip: 10,
                 },
                 messages: Messages {
                     storage: 4 << 30,
@@ -479,6 +525,10 @@ mod tests {
                     node: String::new(),
                     secret: None,
                     copy_files_after: Duration::from_secs(300),
+                },
+                alerts: Alerts {
+                    url: String::new(),
+                    format: AlertFormat::Text,
                 },
                 log: Log {
                     level: "info".into(),
@@ -615,6 +665,7 @@ mod tests {
             ("[files]\nkeep = \"30\"", "\"30\" is not a duration"),
             ("[files]\nmax_size = \"65 GiB\"", "above 64 GiB"),
             ("[files]\nrate = \"63 KiB\"", "below 64 KiB"),
+            ("[alerts]\nurl = \"ntfy.sh/x\"", "alerts.url is not"),
             ("[log]\nlevel = \"a=b=c\"", "log.level = \"a=b=c\""),
             ("[log]\nformat = \"xml\"", "unknown variant `xml`"),
             ("[browsers]\nkey = \"k\"", "go together"),

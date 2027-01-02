@@ -26,7 +26,7 @@ to ten minutes more. The relay cannot read any of it
 
 ## Notifications
 
-While you look at something else, Hearth shows new messages, requests and
+While you look at something else, Clos shows new messages, requests and
 calls as system notifications. Click one to open the conversation, or
 **Answer** or **Decline** a call right there (where the system shows
 buttons). Messages that come close together make one notification, and they
@@ -75,14 +75,14 @@ invitations do not notify you either: they wait in the sidebar.
 
 ## With the window closed
 
-Closing the window does not quit Hearth: you still get calls and messages, and
-a call goes on. Hearth then only shows as an icon, near the clock on Windows and
+Closing the window does not quit Clos: you still get calls and messages, and
+a call goes on. Clos then only shows as an icon, near the clock on Windows and
 Linux, in the menu bar on macOS. The icon has a dot when something is unread.
 Its menu opens the window as you left it, mutes or ends the call, and quits.
 **Ctrl+Q** (**⌘Q** on macOS) in the window quits too. All your relays go on, and
 share that icon.
 
-Without its window, Hearth uses less memory, and does nothing until something
+Without its window, Clos uses less memory, and does nothing until something
 arrives. If you set it to lock when you are away, it still does.
 
 To quit when you close the window, turn off **Settings › Notifications › Keep
@@ -90,20 +90,20 @@ running when the window is closed**.
 
 Some Linux desktops show no such icons: GNOME needs the
 [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
-Start Hearth again to open the window. The settings say so where it is the case.
+Start Clos again to open the window. The settings say so where it is the case.
 
 ## When you log in
 
-**Settings › Notifications › Start Hearth when I log in** has it start with your
+**Settings › Notifications › Start Clos when I log in** has it start with your
 session, without its window, so that messages and calls reach you. The first
 window offers it too. The window opens if the profile has a passphrase, to ask
-for it, or if Hearth quits when its window is closed. Off by default; Windows,
+for it, or if Clos quits when its window is closed. Off by default; Windows,
 macOS and the Linux desktops list it with the other programs that start by
 themselves.
 
 ## In the browser
 
-Hearth asks for the permission to show notifications when you send your first
+Clos asks for the permission to show notifications when you send your first
 message, and shows them while its tab is open. Once it is closed, neither
 messages nor calls reach you there: messages wait on the relay until you open it
 again.

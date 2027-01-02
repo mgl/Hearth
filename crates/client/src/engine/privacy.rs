@@ -99,7 +99,7 @@ impl Engine {
             None => Text::counted("1 new request", "%{count} new requests", 1),
         };
         Alert {
-            title: "Hearth".to_string().into(),
+            title: "Clos".to_string().into(),
             body,
             ..a
         }
@@ -412,7 +412,7 @@ mod tests {
             });
             alerts.collect::<Vec<_>>()
         };
-        let hidden = |body: &str| [("Hearth".to_string(), body.to_string())];
+        let hidden = |body: &str| [("Clos".to_string(), body.to_string())];
         b.writes_to_us(*PEER);
         assert_eq!(shown(&mut b), hidden("New message"));
         b.adds_us(random());

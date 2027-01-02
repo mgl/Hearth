@@ -199,7 +199,7 @@ fn check(
 /// The update in `list`, once the signature is checked.
 fn signed(list: Vec<u8>, signature: Vec<u8>, key: &IdentityKey) -> Result<Update> {
     release::verify(key, &list, &signature)
-        .map_err(|_| anyhow::anyhow!("the list of files is not signed by Hearth"))?;
+        .map_err(|_| anyhow::anyhow!("the list of files is not signed by Clos"))?;
     let found = find(std::str::from_utf8(&list)?, SUFFIX).context("no file for this system")?;
     let (version, file, sha256) = found;
     Ok(Update {

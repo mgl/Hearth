@@ -60,6 +60,7 @@ mod tests {
                     at,
                 },
                 tcp: false,
+                standing: None,
             });
             self.published()
         }

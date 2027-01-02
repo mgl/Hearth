@@ -45,6 +45,8 @@ openssl rand -hex 32 > /etc/hearth/cluster-secret # once, then copy it
   them one after the other, 20 seconds apart. Each brings what it holds to
   where it now belongs. The data folder of one you remove may hold messages
   and files: restart the others first, and stop it last.
+- **A private relay**: set `private` on all of them. They share their members and
+  requests, and a command on one counts for all.
 - `connections.max`, `messages.storage`, the limits per address and
   `files.storage` are for each relay. `files.daily_upload` is for all of them together.
 

@@ -1,10 +1,12 @@
 //! What a client asks for on its control stream.
 
-use super::CurrentRoom;
 use super::files::{Chunk, Files};
+use super::{CurrentRoom, door};
 use crate::Shared;
 use crate::cluster::front;
+use crate::conduct::{Faults, weight};
 use crate::limits::*;
+use crate::members;
 use crate::networks::Network;
 use crate::outbox::Outbox;
 use crate::rooms::Member;
@@ -53,6 +55,9 @@ pub(super) struct Control<'a> {
     frames: TokenBucket,
     /// Paces the messages sent, by their size for each recipient.
     bytes: TokenBucket,
+    /// Whether requests have a weight, and faults count.
+    checks: bool,
+    faults: Faults,
 }
 
 impl<'a> Control<'a> {
@@ -64,6 +69,7 @@ impl<'a> Control<'a> {
         bulk_tx: &'a mpsc::Sender<ServerMsg>,
         room: &'a CurrentRoom,
     ) -> Self {
+        let checks = shared.config.read().connections.check_clients;
         Self {
             shared,
             conn,
@@ -74,6 +80,8 @@ impl<'a> Control<'a> {
             files: None,
             frames: TokenBucket::new(CONTROL_RATE.0, CONTROL_RATE.1),
             bytes: TokenBucket::new(BYTES_RATE.0, BYTES_RATE.1),
+            checks,
+            faults: Faults::new(checks),
         }
     }
 
@@ -95,14 +103,16 @@ impl<'a> Control<'a> {
                 // Later rather than never: a client may have hundreds of
                 // messages to send at once, as when it leaves a call in a
                 // large group. It is not read meanwhile, which slows it down.
-                self.frames.take_when_ready(1.0).await;
+                let weight = if self.checks { weight(&msg) } else { 1.0 };
+                self.frames.take_when_ready(weight).await;
             }
             let (kind, started) = (timed(&msg), Instant::now());
             self.handle(me, msg).await?;
+            self.faults.check()?;
             if let Some(kind) = kind {
-                let kind = KeyValue::new("request", kind);
-                let took = started.elapsed().as_secs_f64();
-                METRICS.request_time.record(took, &[kind]);
+                let (kind, took) = (KeyValue::new("request", kind), started.elapsed());
+                METRICS.request_time.record(took.as_secs_f64(), &[kind]);
+                self.shared.health.requests.request(took);
             }
         }
         Ok(())
@@ -134,6 +144,51 @@ impl<'a> Control<'a> {
                 };
                 self.answer(req, granted.map(tokens))
             }
+            ClientMsg::GetEntries { req, blinded } => {
+                // there are none at a relay that is not private
+                if me.standing().is_none() {
+                    return self.refuse(req, ErrorCode::BadRequest);
+                }
+                let (shared, id) = (self.shared.clone(), me.identity);
+                let grant = move || shared.members.grant(&id, &blinded);
+                let granted = tokio::task::spawn_blocking(grant).await;
+                let granted = granted.unwrap_or(Err(ErrorCode::Internal));
+                let tokens = |Grant { evaluated, proof }| ServerMsg::Tokens {
+                    req,
+                    evaluated,
+                    proof,
+                };
+                self.answer(req, granted.map(tokens))
+            }
+            ClientMsg::MyDevices { devices, ticket } => {
+                // as for a person, at a relay that is not private
+                if me.standing().is_none() {
+                    return Ok(());
+                }
+                let vouched = members::vouch(self.shared, &me.identity, &devices, ticket).await;
+                vouched.or_else(|code| self.refuse(0, code))
+            }
+            ClientMsg::GetMembers { req, after } => {
+                if me.standing() != Some(Standing::Operator) {
+                    return self.refuse(req, ErrorCode::NotOperator);
+                }
+                let (members, more) = self.shared.members.page(after.as_ref());
+                self.reply(ServerMsg::Members { req, members, more })
+            }
+            ClientMsg::Decide { req, who, what } => {
+                if me.standing() != Some(Standing::Operator) {
+                    return self.refuse(req, ErrorCode::NotOperator);
+                }
+                let decided = members::decide(self.shared, Some(&me.identity), who, what).await;
+                self.answer(req, decided.map(|()| ServerMsg::Decided { req }))
+            }
+            ClientMsg::RefuseAll { req } => {
+                if me.standing() != Some(Standing::Operator) {
+                    return self.refuse(req, ErrorCode::NotOperator);
+                }
+                let refused = members::refuse_all(self.shared).await;
+                self.answer(req, refused.map(|_| ServerMsg::Decided { req }))
+            }
             ClientMsg::PublishBundle {
                 key,
                 signed_prekey,
@@ -142,7 +197,7 @@ impl<'a> Control<'a> {
             } => {
                 // the relay serves no other
                 if verify_signed_prekey(&me.identity, &key, &signed_prekey).is_err() {
-                    return self.refuse(0, ErrorCode::BadRequest);
+                    return self.fault(ErrorCode::BadRequest);
                 }
                 let now = now_millis();
                 if !self.client.published {
@@ -173,7 +228,7 @@ impl<'a> Control<'a> {
             }
             ClientMsg::UploadOneTime { keys } => {
                 if keys.len() > MAX_ONE_TIME_PREKEYS {
-                    return self.refuse(0, ErrorCode::TooLarge);
+                    return self.fault(ErrorCode::TooLarge);
                 }
                 if !self.client.published {
                     return self.refuse(0, ErrorCode::BadRequest);
@@ -189,12 +244,24 @@ impl<'a> Control<'a> {
                 }
                 Ok(())
             }
-            _ => self.refuse(0, ErrorCode::BadRequest),
+            _ => self.fault(ErrorCode::BadRequest),
         }
     }
 
     async fn anonymous(&mut self, msg: ClientMsg) -> Result<()> {
         match msg {
+            // only when it was asked to: looking at a token takes a while
+            ClientMsg::Enter { .. } if !self.shared.members.asked(self.client.conn_id) => Ok(()),
+            ClientMsg::Enter { token } => match door::check(self.shared, token).await {
+                Some(as_of) => {
+                    self.shared.members.came_again(self.client.conn_id, as_of);
+                    Ok(())
+                }
+                None => {
+                    let key = self.shared.members.entry_key();
+                    self.reply(ServerMsg::Entry { key })
+                }
+            },
             ClientMsg::FetchBundle { req, identity } => {
                 let bundle = front::fetch_bundle(self.shared, identity).await;
                 self.reply(ServerMsg::Bundle { req, bundle })
@@ -226,6 +293,9 @@ impl<'a> Control<'a> {
                 index,
                 data,
             } => {
+                if data.len() > BLOB_CHUNK {
+                    self.faults.add();
+                }
                 let put = Chunk::Put {
                     req,
                     blob,
@@ -254,13 +324,18 @@ impl<'a> Control<'a> {
                 }
                 Ok(())
             }
-            _ => self.refuse(0, ErrorCode::BadRequest),
+            _ => self.fault(ErrorCode::BadRequest),
         }
     }
 
     /// Tokens for the identity, within what its network may have.
-    async fn grant(&self, me: &Session, mut blinded: Vec<[u8; 32]>) -> Result<Grant, ErrorCode> {
+    async fn grant(
+        &mut self,
+        me: &Session,
+        mut blinded: Vec<[u8; 32]>,
+    ) -> Result<Grant, ErrorCode> {
         if blinded.is_empty() || blinded.len() > TOKEN_BATCH {
+            self.faults.add();
             return Err(ErrorCode::BadRequest);
         }
         let (networks, now) = (&self.shared.networks, now_millis());
@@ -285,6 +360,7 @@ impl<'a> Control<'a> {
         payload: Vec<u8>,
     ) -> Result<Vec<IdentityKey>, ErrorCode> {
         if payload.len() > MAX_PAYLOAD || to.len() > MAX_RECIPIENTS || to.is_empty() {
+            self.faults.add();
             return Err(ErrorCode::TooLarge);
         }
         let bytes = cost(&to, &payload);
@@ -303,7 +379,7 @@ impl<'a> Control<'a> {
 
     fn signal(&mut self, to: Vec<Recipient>, payload: Vec<u8>) -> Result<()> {
         if payload.len() > MAX_SIGNAL || to.len() > MAX_RECIPIENTS {
-            return self.refuse(0, ErrorCode::TooLarge);
+            return self.fault(ErrorCode::TooLarge);
         }
         if !self.bytes.take(cost(&to, &payload) as f64) {
             return self.refuse(0, ErrorCode::RateLimited);
@@ -347,6 +423,12 @@ impl<'a> Control<'a> {
 
     fn answer(&self, req: u32, result: Result<ServerMsg, ErrorCode>) -> Result<()> {
         answer(self.tx, req, result)
+    }
+
+    /// Refuse what no app of ours asks for.
+    fn fault(&mut self, code: ErrorCode) -> Result<()> {
+        self.faults.add();
+        self.refuse(0, code)
     }
 
     fn refuse(&self, req: u32, code: ErrorCode) -> Result<()> {
@@ -397,7 +479,15 @@ fn timed(msg: &ClientMsg) -> Option<&'static str> {
         | ClientMsg::BlobGet { .. }
         | ClientMsg::LeaveRoom
         | ClientMsg::DownlinkBudget { .. }
-        | ClientMsg::WatchVideos(_) => return None,
+        | ClientMsg::WatchVideos(_)
+        | ClientMsg::Enter { .. }
+        | ClientMsg::GetEntries { .. }
+        | ClientMsg::AskToJoin { .. }
+        | ClientMsg::Vouched { .. }
+        | ClientMsg::MyDevices { .. }
+        | ClientMsg::GetMembers { .. }
+        | ClientMsg::Decide { .. }
+        | ClientMsg::RefuseAll { .. } => return None,
     })
 }
 

@@ -23,7 +23,7 @@ impl HearthApp {
         let rows = [row(
             t!("Passphrase"),
             match self.passphrase {
-                true => t!("Hearth asks for it at each start."),
+                true => t!("Clos asks for it at each start."),
                 false => t!(
                     "Without one, anyone who can read this device's files can open your \
                               profile."
@@ -221,7 +221,7 @@ impl HearthApp {
         let calls = wide(
             t!("Who can call me"),
             match now.calls {
-                Callers::Contacts => t!("Only your contacts can make Hearth ring."),
+                Callers::Contacts => t!("Only your contacts can make Clos ring."),
                 Callers::Chosen => t!(
                     "The calls of others do not ring, and show as missed. They are not told why \
                      you do not answer."
@@ -330,14 +330,14 @@ impl HearthApp {
     fn lock_card(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let title = t!("Lock when I am away");
         if !self.passphrase {
-            let help = t!("Set a passphrase first: it is what opens Hearth again.");
+            let help = t!("Set a passphrase first: it is what opens Clos again.");
             return card([row(title, help, div(), p)], p);
         }
         let choices = LOCK_AFTER.map(|after| (after, super::preferences::minutes(after)));
         let after = wide(
             title,
             t!(
-                "Hearth asks for the passphrase again once you have not used it for that long, \
+                "Clos asks for the passphrase again once you have not used it for that long, \
                  except during a call. Messages still arrive; notifications no longer say from \
                  whom."
             ),

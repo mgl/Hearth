@@ -1,4 +1,4 @@
-# Bots for Hearth, in Go
+# Bots for Clos, in Go
 
 Only the standard library. Go 1.24 or later.
 
@@ -17,7 +17,7 @@ hearthbot.Command(bot, "hello", "Say hello", func(m *hearthbot.Message, o hello)
 log.Fatal(bot.Run())
 ```
 
-`hearth-bot` starts the program and connects it to Hearth: `hearth-bot new my-bot
+`hearth-bot` starts the program and connects it to Clos: `hearth-bot new my-bot
 --lang go` makes a folder that is ready to run, with this kit in it.
 
 - [Create a bot](https://mgl.github.io/Hearth/bots/create/)

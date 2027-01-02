@@ -11,6 +11,7 @@
 
 use crate::bucket::Bucket;
 use crate::config::Files;
+use crate::health::{Share, reserve};
 use bytes::Bytes;
 use hearth_proto::{BlobId, ErrorCode, blob_chunk_len, blob_chunks, hex};
 use parking_lot::{Mutex, RwLock};
@@ -18,6 +19,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 /// An upload with no chunk for this long is abandoned.
@@ -58,6 +60,10 @@ pub struct Blobs {
     /// Where complete files go, if not in `dir`.
     pub bucket: Option<Bucket>,
     st: Mutex<State>,
+    /// Those refused for lack of space, since the last look at the relay.
+    pub refused: AtomicU64,
+    /// What the disk leaves them.
+    room: AtomicU64,
 }
 
 impl State {
@@ -123,6 +129,8 @@ impl Blobs {
             limits: RwLock::new(limits),
             bucket: None,
             st: Mutex::default(),
+            refused: 0.into(),
+            room: u64::MAX.into(),
         }
     }
 
@@ -164,7 +172,18 @@ impl Blobs {
             limits: RwLock::new(limits),
             bucket: None,
             st: Mutex::new(st),
+            refused: 0.into(),
+            room: u64::MAX.into(),
         })
+    }
+
+    /// Leave some of the disk free, for the messages.
+    pub fn fit(&self, disk: Option<Share>) {
+        let room = disk.map_or(u64::MAX, |d| {
+            let left = d.max.saturating_sub(d.used);
+            (self.stored().1 + left).saturating_sub(reserve(d.max))
+        });
+        self.room.store(room, Relaxed);
     }
 
     fn path(&self, id: &BlobId, part: bool) -> Option<PathBuf> {
@@ -179,7 +198,8 @@ impl Blobs {
     /// The files that must go for what is stored and reserved to fit, all
     /// older than what was created at `created`; `None` if they are too young.
     fn too_many(&self, st: &State, limits: &Files, created: u64, now: u64) -> Option<Vec<BlobId>> {
-        let short = st.used.saturating_sub(limits.storage);
+        let storage = limits.storage.min(self.room.load(Relaxed));
+        let short = st.used.saturating_sub(storage);
         if short == 0 {
             return Some(Vec::new());
         }
@@ -187,7 +207,7 @@ impl Blobs {
         // a copy of an old file does not push out a later one
         let before = young.min(created);
         // some more at once: finding them takes a while
-        let old = st.oldest(before, short + limits.storage / 100);
+        let old = st.oldest(before, short + storage / 100);
         old.or_else(|| st.oldest(before, short))
     }
 
@@ -206,6 +226,7 @@ impl Blobs {
         st.used += size;
         if self.too_many(&st, &limits, created, now).is_none() {
             st.used -= size;
+            self.refused.fetch_add(1, Relaxed);
             return Err(ErrorCode::QuotaExceeded);
         }
         st.uploads.insert(
@@ -680,6 +701,23 @@ mod tests {
         b.create(id, 5, T0 + 9, late + hour).unwrap();
         b.put(id, 0, vec![0; 5], late + hour).await.unwrap();
         assert_eq!(there(&b), [false, false, true, true]);
+    }
+
+    #[tokio::test]
+    async fn files_leave_room_on_the_disk() {
+        let b = Blobs::memory(limits());
+        upload(&b, &[1; 300], T0).await;
+        // a tenth of it stays free
+        let disk = |used| Some(Share { used, max: 1000 });
+        b.fit(disk(700));
+        assert_eq!(create(&b, 201, T0), Err(ErrorCode::QuotaExceeded));
+        assert_eq!(b.refused.load(Relaxed), 1);
+        b.cancel(create(&b, 200, T0).unwrap());
+        b.fit(disk(950));
+        assert_eq!(create(&b, 1, T0), Err(ErrorCode::QuotaExceeded));
+        assert_eq!(b.refused.load(Relaxed), 2);
+        b.fit(None);
+        b.cancel(create(&b, 2000, T0).unwrap());
     }
 
     #[tokio::test]

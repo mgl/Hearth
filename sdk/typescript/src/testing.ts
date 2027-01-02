@@ -1,4 +1,4 @@
-/** Test a bot without Hearth.
+/** Test a bot without Clos.
  *
  *     const trial = await Trial.of(bot);
  *     const [answer] = await trial.command("roll", { dice: "2d6" });

@@ -8,6 +8,7 @@
 mod downlink;
 
 use crate::config::Calls;
+use crate::health::{LOSSY, Late};
 use crate::networks::Network;
 use crate::outbox::Outbox;
 use bytes::Bytes;
@@ -135,6 +136,11 @@ impl Room {
             told: Mutex::default(),
             most_video: MAX_VIDEO.into(),
         }
+    }
+
+    /// The most video that one member may send, in bits per second.
+    pub fn most_video(&self) -> u32 {
+        self.most_video.load(Ordering::Relaxed)
     }
 
     /// Call `f` for each of the other relays with members in the room.
@@ -415,6 +421,18 @@ impl Rooms {
         (ours.len(), ours.iter().sum())
     }
 
+    /// Those members, and how many of them lose much of what is sent to them.
+    pub fn listeners(&self) -> Late {
+        let mut listeners = Late::default();
+        for r in self.all() {
+            for m in r.members.read().iter() {
+                listeners.all += 1;
+                listeners.late += u64::from(m.rate.lock().loss.pct() >= LOSSY);
+            }
+        }
+        listeners
+    }
+
     fn all(&self) -> Vec<Arc<Room>> {
         self.rooms.lock().values().cloned().collect()
     }
@@ -576,6 +594,17 @@ mod tests {
             .collect()
     }
 
+    #[tokio::test]
+    async fn one_member_sends_as_much_video_as_the_operator_lets_them() {
+        let rooms = rooms();
+        let (m, ..) = member(1);
+        let room = rooms.join([9; 16], m).unwrap();
+        assert_eq!(room.most_video(), MAX_VIDEO);
+        rooms.limits.write().video_rate = 100_000;
+        rooms.adapt_rates(|_, _| ());
+        assert_eq!(room.most_video(), 800_000);
+    }
+
     #[test]
     fn a_reported_budget_holds_for_ten_seconds() {
         let t0 = Instant::now();
@@ -585,6 +614,20 @@ mod tests {
         assert_eq!(r.budget(t0), 30_000);
         assert_eq!(r.budget(t0 + Duration::from_millis(9_999)), 30_000);
         assert_eq!(r.budget(t0 + Duration::from_secs(10)), MAX_WIRE);
+    }
+
+    #[tokio::test]
+    async fn those_who_lose_much_are_counted() {
+        let rooms = Rooms::new(crate::Config::default().calls);
+        let (a, ..) = member(1);
+        let (b, ..) = member(2);
+        let (c, ..) = member(3);
+        for (m, lost) in [(&a, 9), (&b, 10), (&c, 50)] {
+            m.rate.lock().loss.add(100, lost);
+        }
+        let room = Arc::new(room(vec![a, b, c]));
+        rooms.rooms.lock().insert(room.id, room);
+        assert_eq!(rooms.listeners(), Late { late: 2, all: 3 });
     }
 
     #[test]

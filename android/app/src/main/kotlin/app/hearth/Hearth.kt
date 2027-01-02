@@ -16,7 +16,7 @@ class Hearth : Application(), Outside {
     val waking by lazy { Waking(this) }
     val notices by lazy { Notices(this) }
 
-    /** Whether the user looks at Hearth: they need no notification then. */
+    /** Whether the user looks at Clos: they need no notification then. */
     var visible = false
 
     override fun onCreate() {

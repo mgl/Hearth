@@ -8,7 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.util.Log
 
-/** Keeps the call going, and its microphone open, when Hearth is not on screen. */
+/** Keeps the call going, and its microphone open, when Clos is not on screen. */
 class CallService : Service() {
     private var sound: Sound? = null
     /** Turns the screen off against the ear. */
@@ -56,7 +56,7 @@ class CallService : Service() {
                 context.startForegroundService(Intent(context, CallService::class.java))
             } catch (e: RuntimeException) {
                 // Android forbids it from the background, but there is no call then
-                Log.w("Hearth", "no sound for this call", e)
+                Log.w("Clos", "no sound for this call", e)
             }
         }
 

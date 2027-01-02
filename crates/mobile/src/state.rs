@@ -6,7 +6,7 @@ use hearth_client::markup::{self, plain};
 use hearth_client::{
     AlertSettings, CallEnd, CallId, CallPhase, CallView, ConnState, ContactView, ConvId,
     DeviceView, Event, GroupId, GroupView, IdentityKey, LinkStep, MessageStatus, MessageView,
-    Reply, Snapshot, WakeKey, identity_to_string,
+    Outside, Reply, Snapshot, WakeKey, identity_to_string,
 };
 use rust_i18n::t;
 use std::cmp::Reverse;
@@ -22,6 +22,7 @@ pub(crate) struct State {
     name: String,
     devices: Vec<DeviceView>,
     connection: Connection,
+    outside: Option<Outside>,
     joining: Joining,
     check: String,
     contacts: HashMap<IdentityKey, ContactView>,
@@ -44,6 +45,7 @@ impl State {
             name: String::new(),
             devices: Vec::new(),
             connection: Connection::Connecting,
+            outside: None,
             joining: Joining::No,
             check: String::new(),
             contacts: HashMap::new(),
@@ -71,6 +73,12 @@ impl State {
                     return None;
                 }
                 self.connection = c;
+            }
+            Event::Door(d) => {
+                if d.outside == self.outside {
+                    return None;
+                }
+                self.outside = d.outside;
             }
             Event::Profile { display_name, .. } => self.name = display_name,
             Event::OwnDevices(d) => self.devices = d,
@@ -162,6 +170,7 @@ impl State {
         self.ready = true;
         self.me = s.me;
         self.removed = s.removed;
+        self.outside = s.door.outside;
         self.name = s.display_name;
         self.devices = s.own_devices;
         self.contacts = s.contacts.into_iter().map(|c| (c.id, c)).collect();
@@ -204,7 +213,11 @@ impl State {
                 _ if linked => Account::Joined,
                 _ => Account::New,
             },
-            connection: self.connection.clone(),
+            connection: match (&self.connection, self.outside) {
+                (Connection::Offline { .. }, _) | (_, None) => self.connection.clone(),
+                (_, Some(Outside::Refused)) => Connection::Refused,
+                _ => Connection::NotLetIn,
+            },
             joining: self.joining,
             check: self.check.clone(),
             conversations,
@@ -463,7 +476,9 @@ fn summary(m: &MessageView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_client::{Access, Alert, AttachmentView, ChannelView, ConvAlerts, Person, RoomView};
+    use hearth_client::{
+        Access, Alert, AttachmentView, ChannelView, ConvAlerts, DoorView, Person, RoomView,
+    };
     use std::sync::Arc;
 
     fn key(n: u8) -> IdentityKey {
@@ -617,6 +632,34 @@ mod tests {
         assert_eq!(s.home().connection, Connection::Offline { reason });
         s.apply(Event::Connection(ConnState::Connecting { attempt: 2 }));
         assert_eq!(s.home().connection, Connection::Connecting);
+    }
+
+    #[test]
+    fn a_private_relay_says_that_it_is_closed() {
+        let mut s = State::new(key(1));
+        let door = |outside| {
+            Event::Door(DoorView {
+                outside,
+                ..Default::default()
+            })
+        };
+        assert_eq!(s.apply(door(None)), None);
+        assert_eq!(s.apply(door(Some(Outside::Waiting))), Some(Change::Home));
+        assert_eq!(s.home().connection, Connection::NotLetIn);
+        s.apply(door(Some(Outside::Refused)));
+        assert_eq!(s.home().connection, Connection::Refused);
+        let reason = String::from("in use");
+        s.apply(Event::Connection(ConnState::Offline {
+            retry_in_ms: None,
+            reason: reason.clone(),
+        }));
+        assert_eq!(s.home().connection, Connection::Offline { reason });
+        s.apply(door(None));
+        s.apply(Event::Connection(ConnState::Connected {
+            rtt_ms: 1,
+            tcp: false,
+        }));
+        assert_eq!(s.home().connection, Connection::Connected);
     }
 
     #[test]

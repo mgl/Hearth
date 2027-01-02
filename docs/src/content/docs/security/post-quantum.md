@@ -1,11 +1,11 @@
 ---
 title: Post-quantum
-description: How Hearth resists an attacker with a quantum computer, and what differs from Signal.
+description: How Clos resists an attacker with a quantum computer, and what differs from Signal.
 ---
 
 A quantum computer able to break X25519 and Ed25519 does not exist yet, but
 traffic recorded today could be decrypted once one does, and identities made
-today should outlive that day. Hearth pairs a classical algorithm with a
+today should outlive that day. Clos pairs a classical algorithm with a
 post-quantum one wherever a public key protects people from each other or from
 the relay: an attacker has to break both.
 

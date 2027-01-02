@@ -375,6 +375,12 @@ impl HearthApp {
                 name = name,
                 max = fmt_size(antivirus::MAX_SCAN)
             ))),
+            Scan::Missed(antivirus::Why::Unsure) => Some(Notification::warning(t!(
+                "“%{name}” is saved. Your antivirus found no virus, but it may not read all of a \
+                 file larger than %{max}.",
+                name = name,
+                max = fmt_size(antivirus::MAX_SURE)
+            ))),
             Scan::Missed(antivirus::Why::NoAnswer) => Some(Notification::warning(t!(
                 "“%{name}” is saved, but not scanned: no antivirus answered.",
                 name = name
@@ -886,6 +892,9 @@ pub(super) fn file_card(
             match scan {
                 Scan::Started => (t!("Antivirus scan in progress…").into(), p.fg),
                 Scan::Clean => (t!("Saved · No virus found").into(), p.muted_fg),
+                Scan::Missed(antivirus::Why::Unsure) => {
+                    (t!("Saved · Scan uncertain").into(), p.muted_fg)
+                }
                 Scan::Missed(_) => (t!("Saved · Not scanned").into(), p.muted_fg),
                 Scan::Virus(_) => (t!("Virus found, not saved").into(), p.danger),
             }
@@ -930,6 +939,11 @@ pub(super) fn file_card(
         _ => (fmt_size(a.size).into(), p.muted_fg),
     };
     let refused = matches!(offers, Offers::Play(Some(_)));
+    // for a screen reader too
+    let line = |part: &str, text| {
+        let id = SharedString::from(format!("{part}-{}", hex(&m.id)));
+        gpui::Text::new(id.into(), text)
+    };
     let msg = m.clone();
     h_flex()
         .w(px(340.))
@@ -970,7 +984,7 @@ pub(super) fn file_card(
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.fg)
                         .truncate()
-                        .child(a.name.clone()),
+                        .child(line("file-name", a.name.clone().into())),
                 )
                 .child(
                     div()
@@ -978,7 +992,7 @@ pub(super) fn file_card(
                         .text_color(status_color)
                         // why it is not played is to be read whole
                         .when(!refused, |d| d.truncate())
-                        .child(status),
+                        .child(line("file-status", status)),
                 ),
         )
         .when(matches!(offers, Offers::Play(None)) && !moving, |d| {

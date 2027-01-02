@@ -221,7 +221,7 @@ gpui_kit_assets::icon_assets!(
     ]
 );
 
-/// Hearth's logo, in one color: for `svg`, which gives it that of the text.
+/// Clos's logo, in one color: for `svg`, which gives it that of the text.
 pub const LOGO: &str = "hearth/logo.svg";
 
 pub struct Assets;
@@ -298,6 +298,6 @@ mod tests {
         ] {
             assert!(embedded(family), "{family}");
         }
-        assert!(!embedded("Hearth Sans"));
+        assert!(!embedded("Clos Sans"));
     }
 }

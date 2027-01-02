@@ -1,6 +1,6 @@
 ---
 title: With an AI assistant
-description: A prompt to start from, and what the assistant is told about Hearth.
+description: A prompt to start from, and what the assistant is told about Clos.
 ---
 
 An assistant that writes code, such as Codex, Cursor or Copilot, can
@@ -14,7 +14,7 @@ do with what people write.
 give it this, with your own description:
 
 ```text
-Make me a bot for Hearth, an encrypted messenger, in Python.
+Make me a bot for Clos, an encrypted messenger, in Python.
 
 What it does:
 - /poll asks a question, with a button for each answer.

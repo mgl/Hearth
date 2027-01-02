@@ -52,8 +52,9 @@ pub struct Opener {
     pub start: Starter,
     pub on_start: OnStart,
     pub together: Together,
-    /// All the relays, for the settings.
+    /// See [`Start::relays`].
     pub relays: AnyView,
+    pub relay_menu: AnyView,
     /// To try first (`HEARTH_PASSPHRASE`).
     pub passphrase: Option<String>,
 }
@@ -193,6 +194,7 @@ impl Boot {
             given: !self.first.is_empty(),
             ready: false,
             relays: self.opener.relays.clone(),
+            relay_menu: self.opener.relay_menu.clone(),
         };
         let app = cx.new(|cx| HearthApp::new(client, start, window, cx));
         #[cfg(not(target_arch = "wasm32"))]
@@ -299,7 +301,7 @@ impl Boot {
                 }
                 None => {
                     tracing::error!("hearth: could not start: {e}");
-                    Stage::Failed(t!("Hearth could not start: %{error}", error = e).into())
+                    Stage::Failed(t!("Clos could not start: %{error}", error = e).into())
                 }
             },
         };
@@ -327,7 +329,7 @@ impl Boot {
                     Err(e) => {
                         tracing::error!("could not erase a profile: {e:#}");
                         let e = format!("{e:#}");
-                        let e = t!("Hearth could not start: %{error}", error = e);
+                        let e = t!("Clos could not start: %{error}", error = e);
                         this.stage = Stage::Failed(e.into());
                     }
                 }
@@ -347,7 +349,7 @@ impl Boot {
     fn other_version(&self, sure: bool, busy: bool, cx: &mut Context<Self>) -> Div {
         let (title, why) = match sure {
             false => (
-                t!("This profile comes from another version of Hearth"),
+                t!("This profile comes from another version of Clos"),
                 t!(
                     "It is not damaged, but this version cannot read it. The version that made it \
                      still can."
@@ -440,7 +442,7 @@ pub(crate) fn lock_screen(
     cx: &App,
 ) -> Div {
     let t = cx.theme();
-    let title = t!("Hearth is locked");
+    let title = t!("Clos is locked");
     let ask = t!("Type the passphrase of this profile to open it.");
     in_place_of_all(I::Lock, title, ask, cx, |d| {
         d.children(note.map(|n| div().text_sm().text_color(t.foreground).child(n)))

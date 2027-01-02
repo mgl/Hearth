@@ -112,7 +112,7 @@ async fn browsers_connect_over_a_websocket() {
     let dir = std::env::temp_dir().join(format!("hearth-ws-{}", std::process::id()));
     let (server, ca) = relay(&dir).await;
     tokio::time::timeout(Duration::from_secs(20), async {
-        // only the Hearth path
+        // only the Clos path
         let other = connect(server.addr, &ca, "/other", &CHROMIUM).await;
         assert!(other.is_err());
         connect(server.addr, &ca, WEB_PATH, &CHROMIUM)

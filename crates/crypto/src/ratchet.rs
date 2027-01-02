@@ -306,27 +306,7 @@ impl Ratchet {
     }
 
     fn skip(&mut self, until: u32) -> Result<()> {
-        let Some(mut ck) = self.ckr else {
-            return Ok(());
-        };
-        if until <= self.nr {
-            return Ok(());
-        }
-        if until - self.nr > MAX_SKIP {
-            return Err(CryptoError::TooManySkipped);
-        }
-        let dhr = self.dhr.ok_or(CryptoError::Internal)?;
-        for n in self.nr..until {
-            let (next, mk) = kdf_ck(&ck);
-            ck = next;
-            self.skipped.push_back((dhr, n, mk));
-            if self.skipped.len() > MAX_SKIPPED_STORED {
-                self.skipped.pop_front();
-            }
-        }
-        self.nr = until;
-        self.ckr = Some(ck);
-        Ok(())
+        skip(self, until)
     }
 
     fn dh_ratchet(&mut self, h: &Header) -> Result<()> {
@@ -381,6 +361,32 @@ impl Ratchet {
         self.exchange = next;
         ss
     }
+}
+
+/// [`Ratchet::skip`]. Proved in Lean, from this code: see
+/// `formal/README.md`.
+fn skip(r: &mut Ratchet, until: u32) -> Result<()> {
+    let Some(mut ck) = r.ckr else {
+        return Ok(());
+    };
+    if until <= r.nr {
+        return Ok(());
+    }
+    if until - r.nr > MAX_SKIP {
+        return Err(CryptoError::TooManySkipped);
+    }
+    let dhr = r.dhr.ok_or(CryptoError::Internal)?;
+    for n in r.nr..until {
+        let (next, mk) = kdf_ck(&ck);
+        ck = next;
+        r.skipped.push_back((dhr, n, mk));
+        if r.skipped.len() > MAX_SKIPPED_STORED {
+            r.skipped.pop_front();
+        }
+    }
+    r.nr = until;
+    r.ckr = Some(ck);
+    Ok(())
 }
 
 #[cfg(test)]

@@ -45,6 +45,7 @@ mod call;
 mod calllog;
 mod crowd;
 mod devices;
+mod door;
 mod files;
 mod groups;
 mod guard;
@@ -76,6 +77,7 @@ use absence::Absent;
 use alerts::{Burst, Told};
 use call::{Call, Talk};
 use devices::Rekeys;
+use door::Door;
 use files::{Saving, Sending, Upload};
 use guard::Floods;
 use limits::Warned;
@@ -124,6 +126,10 @@ pub enum Internal {
     },
     /// The copy of our main device's profile, on a new one.
     CopyTaken(Result<Vec<u8>, Text>),
+    /// The people of a private relay that we run.
+    Members(Option<Vec<MemberInfo>>),
+    /// It did not take our answer to one of them.
+    NotDecided,
     /// The record of a person.
     Devices(IdentityKey, Option<Vec<u8>>),
     /// The relay has this version of the list of our devices.
@@ -256,6 +262,7 @@ pub struct Engine {
     wishes: wishes::Wishes,
     statuses: Statuses,
     connected: bool,
+    door: Door,
     /// As last told.
     conn: ConnState,
     /// Whether a window shows what we tell.
@@ -267,6 +274,8 @@ pub struct Engine {
     /// For how many seconds the relay keeps messages, once it said so.
     relay_keeps: Option<u64>,
     relay_keeps_files: Option<u64>,
+    /// How it does, as it said last.
+    relay_health: Health,
     anon_connected: bool,
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
@@ -427,7 +436,9 @@ impl Engine {
             wake_at: None,
             woken_at: None,
             relay_keeps: None,
+            door: Door::default(),
             relay_keeps_files: None,
+            relay_health: Health::default(),
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
@@ -729,6 +740,8 @@ impl Engine {
                 result,
             } => self.copy_given(key, to, &code, result),
             Internal::CopyTaken(copy) => self.copy_taken(copy),
+            Internal::Members(all) => self.members_listed(all),
+            Internal::NotDecided => self.not_decided(),
             Internal::DevicesKept(v) => {
                 self.devices_kept = Some((v, Instant::now()));
                 self.devices_cost = false;
@@ -752,6 +765,12 @@ impl Engine {
             }
             Command::SetRelay(addr) => self.set_relay(&addr),
             Command::RenameRelay(name) => self.rename_relay(&name),
+            Command::AskToJoin { name, note } => self.ask_to_join(&name, &note),
+            Command::ListMembers => self.list_members(),
+            Command::Decide { who, what } => {
+                self.decide(|req| ClientMsg::Decide { req, who, what });
+            }
+            Command::RefuseAll => self.decide(|req| ClientMsg::RefuseAll { req }),
             Command::AcceptInvite(Invite { id, name, relay }) => {
                 self.use_relay_of(relay, "This contact");
                 // as a command: our other devices add them too

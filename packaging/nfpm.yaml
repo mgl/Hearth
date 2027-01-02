@@ -6,7 +6,7 @@ version: ${VERSION}
 arch: amd64
 section: net
 priority: optional
-maintainer: Hearth contributors <mgl@users.noreply.github.com>
+maintainer: Clos contributors <mgl@users.noreply.github.com>
 homepage: https://github.com/mgl/hearth
 license: Apache-2.0
 description: |

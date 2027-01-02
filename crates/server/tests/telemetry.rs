@@ -16,6 +16,9 @@ async fn refusals_and_gauges_are_exported() {
                 max: 77,
                 per_ip: 0,
                 new_per_ip: 0,
+                check_clients: true,
+                requests: 500,
+                requests_per_ip: 10,
             },
             ..Default::default()
         })

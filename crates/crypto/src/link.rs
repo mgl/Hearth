@@ -108,6 +108,12 @@ impl LinkCode {
         Identity::from_seed(*self.derive(b"hearth-link-v2 address"))
     }
 
+    /// What the new device shows a private relay, which has its hash from the
+    /// main one, to be let in. It tells nothing of the code.
+    pub fn ticket(&self) -> Zeroizing<[u8; 32]> {
+        self.derive(b"hearth-link-v2 ticket")
+    }
+
     fn key(&self, way: Way) -> Aead {
         Aead::new(&self.derive(match way {
             Way::Ask => b"hearth-link-v1 ask",
@@ -282,6 +288,15 @@ mod tests {
         assert_eq!(a.public, b.public);
         let other = LinkCode::generate().address().unwrap();
         assert_ne!(a.public, other.public);
+    }
+
+    #[test]
+    fn a_ticket_is_that_of_one_code_and_tells_no_other_key() {
+        let (code, other) = (LinkCode::generate(), LinkCode::generate());
+        let same = LinkCode::parse(&code.text()).unwrap();
+        assert_eq!(code.ticket(), same.ticket());
+        assert_ne!(code.ticket(), other.ticket());
+        assert_ne!(code.ticket(), code.derive(b"hearth-link-v2 address"));
     }
 
     #[test]

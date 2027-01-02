@@ -1,4 +1,4 @@
-//! Test a bot without Hearth.
+//! Test a bot without Clos.
 //!
 //! ```
 //! # use hearth_bot_sdk::{Bot, Command, Message};

@@ -1,5 +1,5 @@
 //! The language of the interface: that of the system or of the browser, or
-//! English when Hearth is not translated into it.
+//! English when Clos is not translated into it.
 //!
 //! The code holds the English texts, which are also the keys of the
 //! translations in `locales/`: `t!("Hello %{name}", name = name)`. A text
@@ -38,7 +38,7 @@ static CHOSEN: Mutex<Chosen> = Mutex::new(Chosen {
     forced: false,
 });
 
-/// Starts with `forced`, if Hearth speaks it, or as the system is.
+/// Starts with `forced`, if Clos speaks it, or as the system is.
 pub fn init(forced: Option<String>) {
     rust_i18n::extend!(gpui_component);
     let tag = forced.and_then(|f| spoken([f]));
@@ -77,8 +77,8 @@ pub fn choose(tag: Option<&'static str>) {
     }
 }
 
-/// The first of the wanted languages (BCP 47 tags, best first) that Hearth
-/// speaks, whatever the region: Hearth has one variant of each.
+/// The first of the wanted languages (BCP 47 tags, best first) that Clos
+/// speaks, whatever the region: Clos has one variant of each.
 fn spoken(wanted: impl IntoIterator<Item = String>) -> Option<&'static str> {
     let base = |tag: &str| {
         let end = tag.find(['-', '_', '.', '@']).unwrap_or(tag.len());

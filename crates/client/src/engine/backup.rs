@@ -30,7 +30,7 @@ impl Engine {
             Err(e) => {
                 let here = e.is::<crate::store::AlreadyHere>();
                 self.error(if here {
-                    text!("An identity of this backup is already in Hearth: it stays as it is.")
+                    text!("An identity of this backup is already in Clos: it stays as it is.")
                 } else {
                     text!(
                         "Could not open the backup: %{error}.",

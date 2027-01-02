@@ -75,7 +75,7 @@ impl Engine {
             ConvId::Direct(p) if p == self.me() => {
                 text!(
                     "One of your devices misses messages: too many wait for it already. Open \
-                     Hearth on it, or remove it in the settings."
+                     Clos on it, or remove it in the settings."
                 )
             }
             ConvId::Direct(p) => text!(

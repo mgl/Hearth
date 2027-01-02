@@ -8,13 +8,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-The first release. Hearth has:
+The first release. Clos has:
 
 - **Conversations** between two people, and groups with text channels, several
   administrators, invite links and pictures.
 - **Invite links** that open in any messenger, also as a QR code: they lead to a
   page that opens the app or the browser version, with the invitation filled in.
-  On first launch it leaves only a name to type. Without one, Hearth takes the
+  On first launch it leaves only a name to type. Without one, Clos takes the
   address of a relay, or shows how to set one up in five minutes.
 - **Roles and moderation** in groups: roles with a color, channels that only some
   read or write in, moderators who delete messages, remove and ban members. Who
@@ -43,9 +43,13 @@ The first release. Hearth has:
   contacts and in your groups. Showing when you are online is off by default.
 - **Privacy choices**: who can send you a request, add you to a group or call
   you, and a lock that asks for the passphrase again when you are away.
+- **Private relays**: whoever runs a relay can choose who uses it. People ask to
+  join from their app, and an operator accepts, refuses or removes them, in the
+  app or with a command. The relay reads nothing else from those it has not let
+  in.
 - **Several relays** in one app, side by side: a bar at the left goes from one
-  to another, and messages and calls arrive from all of them. Each relay knows
-  you under another identity, and can announce its name.
+  to another, or a menu when you hide it, and messages and calls arrive from all
+  of them. Each relay knows you under another identity, and can announce its name.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
   Videos and sounds play in the conversation, once clicked, on the graphics card
@@ -65,7 +69,7 @@ The first release. Hearth has:
   another. Everyone who can hear a call is shown in it. Someone who enters an
   empty voice room is told to the others, without a sound.
 - **Discreet connections**: to the network, the app talks to its relay as a
-  browser does to a web site. Nothing in clear names Hearth.
+  browser does to a web site. Nothing in clear names Clos.
 - **Bots and webhooks**: a bot is a member that a program of yours runs, in any
   language, on your own machine. The app gives it only its commands, its mentions
   and the answers to it, unless an administrator lets it read everything, which
@@ -74,22 +78,29 @@ The first release. Hearth has:
   and moderate. Kits in Python, TypeScript, Go and Rust, and one command,
   `hearth-bot new`, for a bot that works, with instructions for the AI that you
   have write it. Bots written for Discord with discord.py or discord.js run
-  without a change, as far as Hearth has what they use, and nothing goes to
+  without a change, as far as Clos has what they use, and nothing goes to
   Discord.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
-  you choose, and Hearth reminds you when you have none or an old one. Each
+  you choose, and Clos reminds you when you have none or an old one. Each
   version opens the profiles and backups of those before it.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender
   keys and sealed envelopes. Encryption and signatures also hold against quantum
   computers. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
-- **Protection against abuse**: limits for each network on the relay, a mailbox
-  that strangers cannot fill, and an app that neither a flood nor a message made
-  to crash it stops. Whoever sends or misses a message that a limit stopped is
-  told. Hearth warns before it opens a link that passes for another site, or saves
-  a file that can run a program.
+- **Relays that are easy to look after**: a relay tells its operator, on a phone
+  or in a messenger, when something is full, slow or failing, and what to do about
+  it. `hearth-server status` shows how it does, `maintenance` announces a stop to
+  everyone in their app, and `backup` copies the keys that make the relay. The
+  app says when its relay is slow, full or stopped for maintenance. Files leave
+  room on the disk for messages.
+- **Protection against abuse**: limits for each network on the relay, which
+  also holds modified apps to what Clos's apps do, a mailbox that strangers
+  cannot fill, and an app that neither a flood nor a message made to crash it
+  stops. Whoever sends or misses a message that a limit stopped is told. Clos
+  warns before it opens a link that passes for another site, or saves a file that
+  can run a program.
 - **Antivirus check of files**, off by default: on Windows, the antivirus of the
   computer looks at each file received before it is saved, and the file shows
   it. One with a virus is saved only after a warning. Everywhere, a button
@@ -97,13 +108,13 @@ The first release. Hearth has:
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
   names a whole group, and each member decides whether it counts. Browsers and
-  the Android app notify when Hearth is closed too, if you turn it on: the relay
+  the Android app notify when Clos is closed too, if you turn it on: the relay
   wakes them through their push service, which learns nothing of the messages.
-- **Its window closed**, Hearth goes on: calls are not cut, messages and calls
+- **Its window closed**, Clos goes on: calls are not cut, messages and calls
   still notify, and an icon near the clock, or in the menu bar of macOS, brings
   the window back as it was. On Windows, a small window shows who calls for as
-  long as it rings. Hearth then uses less memory and next to no processor time.
-  A setting makes closing quit instead, and another starts Hearth that way when
+  long as it rings. Clos then uses less memory and next to no processor time.
+  A setting makes closing quit instead, and another starts Clos that way when
   you log in.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,

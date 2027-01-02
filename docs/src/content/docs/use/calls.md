@@ -26,7 +26,7 @@ The call bar at the bottom left shows:
 - a **signal icon**, good, fair or poor: hover it for the round-trip time,
   the loss, and the bitrate in use;
 - **who is there**: click someone to change how loud you hear them, from
-  nothing to twice as loud. Hearth remembers it. Someone shown faded is still
+  nothing to twice as loud. Clos remembers it. Someone shown faded is still
   connecting: they may hear you already;
 - **Mute** (your microphone) and **Deafen** (your speakers too);
 - **camera** and **screen** buttons, to show them;
@@ -49,7 +49,7 @@ browser has no such button.
 
 ### Sharp or smooth
 
-On your own screen, as Hearth shows it above the conversation:
+On your own screen, as Clos shows it above the conversation:
 
 - **Sharp**, the usual choice, keeps text readable, with up to 24 pictures a
   second;
@@ -76,13 +76,13 @@ call, once nobody has used your computer for 10 minutes:
 - your camera is paused: the others no longer see it.
 
 Voices go on, so anyone can call you back, and so does a screen you share.
-Hearth warns you a minute before, over the videos. Everything comes back as soon
+Clos warns you a minute before, over the videos. Everything comes back as soon
 as you move the mouse, press a key or speak, and a notice says that it was
 paused.
 
 You are not away while you use another program, or talk. While someone's screen
-is shown to you, Hearth waits for an hour. In the browser, and on the few Linux
-desktops that do not tell when the computer is used, only what you do in Hearth
+is shown to you, Clos waits for an hour. In the browser, and on the few Linux
+desktops that do not tell when the computer is used, only what you do in Clos
 counts.
 
 Choose the delay, or **Never**, in **Settings › Voice and video › Save bandwidth
@@ -100,18 +100,18 @@ On the desktop, the key also works while another app is in front, and only
 during a call:
 
 - **Linux**: through the desktop's global shortcuts (GNOME 48 and later, KDE
-  Plasma, Hyprland), which may ask you first. Elsewhere, Hearth must be in
+  Plasma, Hyprland), which may ask you first. Elsewhere, Clos must be in
   front.
 - **Windows and macOS**: no other app sees the key during the call. If another
-  one already uses it, Hearth must be in front.
+  one already uses it, Clos must be in front.
 
-In the browser, the key works while Hearth's tab is in front.
+In the browser, the key works while Clos's tab is in front.
 
 ## On a slow network
 
 Voice adapts by itself, from 48 down to 6 kb/s, and lost packets are rebuilt.
 Videos get smaller, and stop before the voice suffers: one marked as paused
-comes back by itself. If your network blocks UDP, Hearth switches to TLS over
+comes back by itself. If your network blocks UDP, Clos switches to TLS over
 TCP.
 
 [Bad networks](../../internals/bad-networks/) says what a call survives. When no

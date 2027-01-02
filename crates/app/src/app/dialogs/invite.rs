@@ -64,7 +64,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let help = t!(
-            "Send this link to a friend, or have them scan the code. It opens Hearth, or says how \
+            "Send this link to a friend, or have them scan the code. It opens Clos, or says how \
              to get it, then adds you and brings them to your relay."
         );
         let copy = Button::new("invite-copy")

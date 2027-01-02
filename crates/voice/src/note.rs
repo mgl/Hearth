@@ -291,7 +291,7 @@ mod ogg {
         head.push(0); // mapping family: mono or stereo
         page(&mut out, FIRST, 0, 0, &[&head]);
         let mut tags = b"OpusTags".to_vec();
-        let vendor = b"Hearth";
+        let vendor = b"Clos";
         tags.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
         tags.extend_from_slice(vendor);
         tags.extend_from_slice(&0u32.to_le_bytes()); // no comments

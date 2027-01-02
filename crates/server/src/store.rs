@@ -13,8 +13,10 @@
 
 use crate::config::Messages;
 use crate::cut;
+use crate::health::Pace;
 use crate::kv::{Broken, Kv, Table, Write};
 use crate::limits::TokenBucket;
+use crate::members::Member;
 use anyhow::Result;
 use bytes::{BufMut, Bytes};
 use hearth_proto::{
@@ -694,6 +696,32 @@ impl Share {
         Ok(())
     }
 
+    /// Keep `m`, or forget who it was.
+    pub fn keep_member(&mut self, who: &IdentityKey, m: Option<&Member>) -> Stored<()> {
+        let member = Write(Table::Members, who.to_vec(), m.and_then(encode));
+        Ok(self.kv.write(vec![member])?)
+    }
+
+    /// Whether the relay was private when it last ran.
+    pub fn private(&self) -> Stored<bool> {
+        Ok(self.kv.has(Table::Members, PRIVATE)?)
+    }
+
+    pub fn set_private(&mut self, on: bool) -> Stored<()> {
+        let mark = on.then(Bytes::new);
+        Ok(self
+            .kv
+            .write(vec![Write(Table::Members, PRIVATE.to_vec(), mark)])?)
+    }
+
+    /// The identities with a bundle here, of those that start with `first`.
+    pub fn published_ids(&self, first: u8) -> Stored<Vec<IdentityKey>> {
+        let mut all = Vec::new();
+        let each = |who: &[u8], _| all.extend(IdentityKey::try_from(who));
+        self.kv.scan(Table::Passes, &[first], each)?;
+        Ok(all)
+    }
+
     /// Forget what is too old at `now`, of the keys that start with `first`.
     pub fn expire(&mut self, first: u8, now: u64) -> Stored<()> {
         let mut old = Vec::new();
@@ -728,6 +756,9 @@ impl Share {
         Ok(())
     }
 }
+
+/// Where it is noted that the relay is private: no identity is that short.
+const PRIVATE: &[u8] = b"private";
 
 type Job = Box<dyn FnOnce(&mut Share) + Send>;
 
@@ -907,6 +938,16 @@ impl Store {
         done.await.unwrap_or(Err(ErrorCode::Internal))
     }
 
+    /// The members of a private relay, those who ask, and those refused.
+    pub fn members(&self) -> Stored<Vec<(IdentityKey, Member)>> {
+        let mut all = Vec::new();
+        self.kv.scan(Table::Members, &[], |who, m| {
+            let member = decode(Some(m)).ok().flatten();
+            all.extend(IdentityKey::try_from(who).ok().zip(member));
+        })?;
+        Ok(all)
+    }
+
     /// How many messages wait, and for how long.
     pub fn set_limits(&self, m: &Messages) {
         self.counts.set_limits(m);
@@ -932,6 +973,11 @@ impl Store {
     /// Whether the disk refuses what is stored.
     pub fn failing(&self) -> bool {
         self.kv.failing()
+    }
+
+    /// How long the disk takes to write what was done.
+    pub fn writes(&self) -> &Pace {
+        &self.kv.writes
     }
 
     /// If the disk failed, see whether it works again.
@@ -1628,6 +1674,7 @@ pub(crate) mod tests {
         assert_eq!(store.queued(), (20, 190 + 4 - 9));
         assert!(Store::open(Some(&dir)).is_err(), "in use");
         store.synced().await.unwrap();
+        assert!(store.writes().take().all > 0);
         store.close().await;
         assert!(store.with(&B, |s| s.pending(&B)).await.is_err());
         assert!(store.synced().await.is_err());

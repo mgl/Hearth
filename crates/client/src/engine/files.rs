@@ -210,7 +210,7 @@ impl Engine {
     pub(super) fn reopened(&mut self, id: MsgId, file: Result<OutFile, Text>) {
         let was = self.st.uploads.get(&id).map(|u| u.view.size);
         match file {
-            // an update of Hearth may make another photo of the same one
+            // an update of Clos may make another photo of the same one
             Ok(file) if was.is_some_and(|was| was != file.source.size()) => {
                 self.uploaded(id, Err(text!("The file changed while it was being sent.")));
             }

@@ -32,6 +32,28 @@ For each network (an IPv4 address, or an IPv6 /64), it:
 - takes a place in a full voice channel back from a network that holds more
   than half of them.
 
+A [private relay](../../relay/private/#against-attacks) reads nothing but a request
+to join from those it has not let in, and keeps most of its room for the others.
+
+### Modified apps
+
+No relay can tell a modified app from the original: the code is public, and a
+modified one can answer whatever the original would. Services that try ask the
+maker of the phone or of the system to vouch for the app, which would tell them
+who uses Clos, and would shut out Linux, browsers, bots and whoever builds
+Clos themselves. So the relay checks what a client does, not what it is
+(`connections.check_clients`, on by default). It:
+
+- closes a connection that keeps asking for what no app asks for. A few such
+  requests are let go, and others behind the same address notice nothing;
+- limits the sound and the video that each person sends in a call, each apart,
+  so that a flood of one does not drown the voices;
+- slows down who joins calls, changes what they can receive or publishes keys
+  over and over, which makes the relay and the others in the call work.
+
+This needs no exchange with the client, tells the relay nothing more about
+anyone, and costs it a few additions for each packet.
+
 An address counts in memory only, for a day at most, and is neither logged nor
 written to disk.
 

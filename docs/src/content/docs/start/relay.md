@@ -42,7 +42,7 @@ docker build --target relay -t ghcr.io/mgl/hearth-relay https://github.com/mgl/h
      -e HEARTH_NAME="Friday games" ghcr.io/mgl/hearth-relay:latest
    ```
 
-4. **In Hearth**, type your name, choose **I have no link**, and give the address
+4. **In Clos**, type your name, choose **I have no link**, and give the address
    of the server with the port: `203.0.113.7:7443`, or
    `relay.example.org:7443` if you have a domain name.
 
@@ -80,7 +80,7 @@ sudo docker run -d --name hearth-relay --restart unless-stopped \
   -e HEARTH_NAME="Friday games" ghcr.io/mgl/hearth-relay:latest
 ```
 
-Use `relay.example.org:7443` in Hearth before you invite anyone: an invite link
+Use `relay.example.org:7443` in Clos before you invite anyone: an invite link
 holds the address that your own app uses.
 
 ## At home
@@ -106,6 +106,7 @@ address. Two things can stand in the way:
 
 ## Next
 
+- [Private relay](../../relay/private/): only the people you let in can use it.
 - [Deploy a relay](../../relay/deploy/): networks that block UDP, monitoring,
   Kubernetes.
 - [Configuration](../../relay/configuration/): size of the files, how long

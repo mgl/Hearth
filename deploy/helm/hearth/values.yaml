@@ -1,4 +1,4 @@
-# Default values for the Hearth chart.
+# Default values for the Clos chart.
 
 nameOverride: ""
 fullnameOverride: ""
@@ -154,7 +154,7 @@ grafana:
     labelValue: "1"
     # namespace the sidecar watches; empty: the release's
     namespace: ""
-    folder: Hearth
+    folder: Clos
     folderAnnotation: grafana_folder
 
 # Alerting rules (Prometheus Operator PrometheusRule)
@@ -168,7 +168,7 @@ serviceAccount:
   name: ""
   annotations: {}
 
-# Restrict traffic to what Hearth needs (enforced by the cluster's CNI).
+# Restrict traffic to what Clos needs (enforced by the cluster's CNI).
 networkPolicy:
   enabled: false
   # With relay.opentelemetry.endpoint, the relay may reach the OpenTelemetry

@@ -407,6 +407,7 @@ async fn a_relay_has_the_name_it_says_unless_the_user_gave_it_another() {
             keep_files: 2_592_000,
             waking: Default::default(),
             tcp,
+            standing: None,
             name: says.into(),
         });
         names(b.told())
@@ -500,4 +501,38 @@ async fn preferences_apply_at_once_within_their_bounds() {
     b.e.command(Command::SetPreferences(more));
     assert_eq!(b.e.st.preferences.history, 50_000);
     assert_eq!(b.told().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn how_the_relay_does_is_told_at_each_change() {
+    let mut b = Bench::new("relay-health");
+    let told = |b: &mut Bench| -> Vec<Health> {
+        let told = b.told().into_iter().filter_map(|e| match e {
+            Event::RelayHealth(h) => Some(h),
+            _ => None,
+        });
+        told.collect()
+    };
+    let planned = |note: &str| Health {
+        trouble: Some(Trouble::MessagesFull),
+        maintenance: Some(Maintenance {
+            start: 1,
+            end: 2,
+            note: note.into(),
+        }),
+    };
+    let long = format!(" a\n\u{202e}b{}", "c".repeat(300));
+    let shown = format!("ab{}", "c".repeat(MAX_NOTE - 2));
+    b.e.server_msg(ServerMsg::Health(planned(&long)));
+    b.e.server_msg(ServerMsg::Health(planned(&long)));
+    assert_eq!(told(&mut b), [planned(&shown)], "cleaned, and once");
+    b.e.net_event(offline());
+    assert_eq!(told(&mut b), [], "the relay stopped, as it said");
+    b.e.net_event(connected());
+    assert_eq!(told(&mut b), [Health::default()], "until it says more");
+    b.e.server_msg(ServerMsg::Health(planned("")));
+    assert_eq!(told(&mut b), [planned("")]);
+    let relay = "other.example:4433".to_string();
+    b.e.command(Command::SetRelay(relay));
+    assert_eq!(told(&mut b), [Health::default()], "another relay");
 }

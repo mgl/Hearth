@@ -46,6 +46,8 @@ struct Today {
     /// The day, from 1970.
     number: u64,
     identities: usize,
+    /// To join a private relay.
+    requests: usize,
     /// Upload tokens.
     tokens: u64,
     /// Bytes of messages that wait for their recipients.
@@ -155,6 +157,17 @@ impl Networks {
                 return Err(ErrorCode::NetworkLimit);
             }
             t.identities += 1;
+            Ok(())
+        })
+    }
+
+    /// Count a request to join, if one more may come.
+    pub fn new_request(&self, of: Network, config: &Config, now: u64) -> Result<(), ErrorCode> {
+        self.today(of, now, |t| {
+            if t.requests >= config.connections.requests_per_ip {
+                return Err(ErrorCode::NetworkLimit);
+            }
+            t.requests += 1;
             Ok(())
         })
     }

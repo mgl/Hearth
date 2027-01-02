@@ -8,7 +8,7 @@ license.workspace = true
 [features]
 # RTT probe for quinn connections (desktop client, relay)
 quic = ["dep:quinn", "dep:quinn-proto"]
-# Hearth over TLS/TCP when UDP is blocked (desktop client, relay)
+# Clos over TLS/TCP when UDP is blocked (desktop client, relay)
 tcp = ["dep:socket2", "dep:libc", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/net"]
 
 [dependencies]

@@ -1,3 +1,4 @@
 RESULT not attacker_p2(first[]) is true.
 RESULT not attacker_p2(later[]) is true.
-RESULT not event(Opened(m)) is false.
+RESULT not event(Opened(first[])) is false.
+RESULT not event(OpenedLater(m)) is false.

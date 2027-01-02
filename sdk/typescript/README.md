@@ -1,4 +1,4 @@
-# Bots for Hearth, in TypeScript
+# Bots for Clos, in TypeScript
 
 No dependency, and typed. Node.js 22.18 or later.
 
@@ -15,7 +15,7 @@ bot.command("hello", hello, (message, { word = "Hello" }) =>
 await bot.run();
 ```
 
-`hearth-bot` starts the program and connects it to Hearth: `hearth-bot new my-bot
+`hearth-bot` starts the program and connects it to Clos: `hearth-bot new my-bot
 --lang typescript` makes a folder that is ready to run, with this kit in it.
 
 - [Create a bot](https://mgl.github.io/Hearth/bots/create/)

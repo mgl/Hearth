@@ -8,6 +8,7 @@ use hearth_crypto::identity::Identity;
 use hearth_proto::{
     BLOB_CHUNK, ClientMsg, ErrorCode, OneTimePrekey, Recipient, ServerMsg, TOKEN_BATCH,
     TOKEN_BYTES, blob_tokens,
+    media::{MAX_MEDIA_PACKET, MediaKind, STAMP_LEN},
 };
 use hearth_server::{Config, ServerHandle};
 use std::time::Duration;
@@ -340,5 +341,138 @@ async fn one_time_prekeys_are_not_used_up_by_asking() {
     }
     assert!((100..=101).contains(&given), "{given}");
     assert_eq!(bob.sync().await, [], "50 are left: no need for others");
+    server.shutdown().await;
+}
+
+/// What no app asks for, each in its way.
+fn nonsense(i: usize) -> ClientMsg {
+    match i % 4 {
+        0 => ClientMsg::Ack { ids: vec![] },
+        1 => ClientMsg::Send {
+            req: 1,
+            to: vec![],
+            payload: vec![],
+        },
+        2 => ClientMsg::GetTokens {
+            req: 1,
+            blinded: vec![],
+        },
+        _ => ClientMsg::Signal {
+            to: vec![],
+            payload: vec![0; 2000],
+        },
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn who_keeps_asking_for_what_no_app_asks_for_is_cut_off() {
+    for check in [true, false] {
+        let server = relay(|c| c.connections.check_clients = check).await;
+        let mut mallory = Peer::anonymous(server.addr).await;
+        for i in 0..10 {
+            mallory.send(&nonsense(i)).await;
+            let answer = mallory.next().await;
+            assert!(matches!(answer, ServerMsg::Error { .. }), "{answer:?}");
+        }
+        // she was answered so far
+        assert_eq!(mallory.sync().await, []);
+        mallory.send(&nonsense(0)).await;
+        if check {
+            assert!(mallory.closed().await);
+        } else {
+            assert_eq!(mallory.sync().await.len(), 1);
+        }
+        // others, at the same address, notice nothing
+        let mut alice = Peer::anonymous(server.addr).await;
+        for i in 0..12 {
+            alice.send(&ClientMsg::WatchVideos(i % 2 == 0)).await;
+        }
+        assert_eq!(alice.sync().await, []);
+        server.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nobody_drowns_a_call_with_what_they_call_voice() {
+    let server = relay(|_| ()).await;
+    let mut call = Vec::new();
+    for i in 0..3 {
+        let mut p = Peer::anonymous(server.addr).await;
+        let (room, member, seat) = ([7; 16], [i; 32], [i; 16]);
+        p.send(&ClientMsg::JoinRoom { room, member, seat }).await;
+        p.sync().await;
+        call.push(p);
+    }
+    let [mallory, alice, bob] = &call[..] else {
+        unreachable!()
+    };
+    let flood = vec![MediaKind::Voice as u8; MAX_MEDIA_PACKET];
+    // one a millisecond, also where a sleep lasts for fifteen of them (Windows)
+    let (started, mut sent) = (std::time::Instant::now(), 0);
+    while sent < 600 {
+        while sent < started.elapsed().as_millis().min(600) {
+            mallory.session.send_datagram(flood.clone().into());
+            sent += 1;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    alice
+        .session
+        .send_datagram(vec![MediaKind::Voice as u8; 200].into());
+    let mut flooded = 0;
+    loop {
+        let heard = tokio::time::timeout(Duration::from_secs(5), bob.session.recv_datagram());
+        let heard = heard.await.expect("Alice is not heard").unwrap();
+        if heard.len() == STAMP_LEN + 200 {
+            break;
+        }
+        flooded += 1;
+    }
+    // 120 kB at once, then 40 kB a second
+    let most = 120_000.0 + 40_000.0 * started.elapsed().as_secs_f64();
+    let most = most / MAX_MEDIA_PACKET as f64;
+    assert!(f64::from(flooded) <= most, "{flooded}, more than {most}");
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nobody_comes_and_goes_in_a_call_without_end() {
+    let server = relay(|_| ()).await;
+    let mut mallory = Peer::anonymous(server.addr).await;
+    let started = std::time::Instant::now();
+    for _ in 0..68 {
+        let (room, member, seat) = ([7; 16], [1; 32], [1; 16]);
+        let join = ClientMsg::JoinRoom { room, member, seat };
+        mallory.send(&join).await;
+    }
+    mallory.sync().await;
+    // sixty at once, then four a second
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(1800), "{took:?}");
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pieces_of_files_larger_than_any_are_what_no_app_sends() {
+    let server = relay(|_| ()).await;
+    let mut mallory = Peer::anonymous(server.addr).await;
+    let put = |len| ClientMsg::BlobPut {
+        req: 1,
+        blob: [1; 16],
+        index: 0,
+        data: vec![0; len],
+    };
+    // for a file that is gone, which happens to anyone
+    for len in [BLOB_CHUNK, 1] {
+        for _ in 0..12 {
+            mallory.send(&put(len)).await;
+            let answer = mallory.next().await;
+            assert!(matches!(answer, ServerMsg::Error { .. }), "{answer:?}");
+        }
+    }
+    for _ in 0..11 {
+        mallory.send(&put(BLOB_CHUNK + 1)).await;
+    }
+    assert!(mallory.closed().await);
     server.shutdown().await;
 }

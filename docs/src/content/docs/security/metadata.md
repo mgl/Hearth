@@ -76,6 +76,22 @@ background when they connect: most uploads do not follow a request for tokens.
 The first one does, and so do those of more than 128 MB, which ask for more as
 they go.
 
+## Private relays
+
+A [private relay](../../relay/private/) checks that each connection is that of
+someone it let in, the anonymous ones too, without learning whose they are:
+
+- A signed-in member gets **entries**, blind like the upload tokens: the relay
+  counts how many each member takes, and cannot tell later who shows one. Each
+  opens one anonymous connection.
+- When someone is removed, the entries of everyone stop counting, and all
+  anonymous connections have to show a new one. Only members get them.
+
+It costs some privacy elsewhere: the app tells a private relay which devices are
+those of one person, so that they come in and leave together. Another relay is
+[not told](../limits/#what-the-relay-can-learn). Whoever runs it also sees the
+name and the note of each request.
+
 ## Waking a device
 
 A phone closes the connection of an app that is not on screen, and a browser

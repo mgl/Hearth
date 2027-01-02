@@ -1,4 +1,4 @@
-Hearth {{ .Chart.AppVersion }} is deployed.
+Clos {{ .Chart.AppVersion }} is deployed.
 {{- if .Values.relay.enabled }}
 
 Relay: UDP and TCP port {{ .Values.relay.port }} on service {{ include "hearth.fullname" . }}-relay.

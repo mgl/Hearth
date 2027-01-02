@@ -184,4 +184,18 @@ mod tests {
         let by = scalar(&[b"by"]);
         assert_eq!((moved(&none, &by), times(&none, &by)), (None, None));
     }
+
+    /// Whether the time that the work on secret numbers takes tells anything
+    /// of them, measured as dudect does (Reparaz, Balasch and Verbauwhede,
+    /// 2017): the same work is timed on one input, always the same, and on
+    /// inputs drawn at random, in an order drawn at random, and Welch's t
+    /// compares the two sets of times. |t| above 4.5 is taken as a sign of
+    /// a difference, and above 10 as one.
+    ///
+    /// This shows that a difference was not seen, on this machine, with this
+    /// compiler and this many samples; not that there is none. Run with
+    /// `cargo test -p hearth-crypto --release timing -- --ignored --nocapture
+    /// --test-threads 1`, and `HEARTH_TIMING_SAMPLES` for more samples than
+    /// 200,000.
+    mod timing;
 }

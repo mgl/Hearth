@@ -1,6 +1,6 @@
 ---
 title: Install the app
-description: Install Hearth on Windows, Linux or macOS, and keep it up to date.
+description: Install Clos on Windows, Linux or macOS, and keep it up to date.
 sidebar:
   label: Install
 ---
@@ -29,7 +29,7 @@ The packages below come with the first release. Until then,
 
 On Windows 11, run
 [Hearth-Setup.exe](https://github.com/mgl/hearth/releases/latest/download/Hearth-Setup.exe)
-and click *Install*. Hearth opens when it is done.
+and click *Install*. Clos opens when it is done.
 
 Windows may say that it does not know the publisher, because the installer is
 not signed: choose *More info*, then *Run anyway*.
@@ -41,7 +41,7 @@ not signed: choose *More info*, then *Run anyway*.
 curl -fsSL https://github.com/mgl/hearth/releases/latest/download/get-hearth.sh | sh
 ```
 
-It installs Hearth for you alone, in `~/.local` (another place: `PREFIX`),
+It installs Clos for you alone, in `~/.local` (another place: `PREFIX`),
 without administrator rights.
 
 The [latest release](https://github.com/mgl/hearth/releases/latest) also has a
@@ -59,24 +59,24 @@ On macOS 27, with Apple silicon:
 curl -fsSL https://github.com/mgl/hearth/releases/latest/download/get-hearth.sh | sh
 ```
 
-It installs Hearth in *Applications*, without administrator rights.
+It installs Clos in *Applications*, without administrator rights.
 
 There is also a disk image,
 [Hearth.dmg](https://github.com/mgl/hearth/releases/latest/download/Hearth.dmg):
-drag Hearth to *Applications*. The app is not notarized, so macOS blocks it the
+drag Clos to *Applications*. The app is not notarized, so macOS blocks it the
 first time: allow it in *System Settings*, *Privacy & Security*.
 
 </TabItem>
 </Tabs>
 
-Hearth also runs [in a browser](https://mgl.github.io/Hearth/app/), with nothing
+Clos also runs [in a browser](https://mgl.github.io/Hearth/app/), with nothing
 to install, on a relay with a
 [certificate for browsers](../relay/#for-friends-in-a-browser).
 
 ## First start
 
 A click on a friend's [invite link](../../use/contacts/#invite-a-friend) opens
-Hearth, which then only asks for your name. Otherwise, choose **I have an invite
+Clos, which then only asks for your name. Otherwise, choose **I have an invite
 link** and paste it, or **I have no link** and type the address of a relay, the
 same one as your contacts: `relay.example.org:7443`. If nobody has one yet,
 [set one up in five minutes](../relay/).
@@ -86,12 +86,12 @@ add its SHA-256 hash: `host:port#<sha256>`. Invite links have it already.
 
 ## Updates
 
-Hearth looks for a new version once a day, downloads it while you use the app,
+Clos looks for a new version once a day, downloads it while you use the app,
 and installs it the next time it starts, or at once with *Restart now*. It
 accepts only files signed by the project. A version that fails to start twice
 gives its place back to the one before.
 
-With the `.deb` or the `.rpm`, Hearth tells you about new versions, and you
+With the `.deb` or the `.rpm`, Clos tells you about new versions, and you
 install the new package.
 
 **About**, in the settings, says whether you have the latest version, and looks
@@ -100,7 +100,7 @@ you can turn it off there.
 
 ## When something goes wrong
 
-Hearth keeps a log on your computer, and sends it to nobody: *Settings > About
+Clos keeps a log on your computer, and sends it to nobody: *Settings > About
 > Show the file* opens its folder, `logs` in the
 [profile folder](../../use/contacts/#your-profile). Someone who helps you, or a
 [bug report](https://github.com/mgl/hearth/issues), will need it. Turn on

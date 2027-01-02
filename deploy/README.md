@@ -1,4 +1,4 @@
-# Deploying Hearth
+# Deploying Clos
 
 | What | Where |
 |---|---|
@@ -21,7 +21,7 @@ GRAFANA_ADMIN_PASSWORD=change-me docker compose up -d
 ```
 
 This starts the relay, an OpenTelemetry Collector, Prometheus (with the
-alert rules) and Grafana (with the **Hearth relay** dashboard as its home
+alert rules) and Grafana (with the **Clos relay** dashboard as its home
 page). Grafana and Prometheus listen on localhost only:
 <http://localhost:3000> and <http://localhost:9090>. Add
 `--profile web` to also serve the browser client on port 8080 (put a TLS
@@ -34,6 +34,7 @@ reverse proxy in front: browsers only allow the microphone on HTTPS).
 | `HEARTH_ENVIRONMENT` | `production` | `deployment.environment` label on the metrics |
 | `HEARTH_WEB_RELAY` | page host, port 7443 | Relay address the web client uses |
 | `HEARTH_FILES_STORAGE`, `HEARTH_LOG_LEVEL`, … | see [`relay.toml`](../crates/server/relay.toml) | Settings of the relay; `compose.yaml` lists those it passes on |
+| `HEARTH_ALERTS_URL`, `HEARTH_ALERTS_FORMAT` | none, `text` | Where the relay [tells you](https://mgl.github.io/Hearth/relay/operate/#be-told-of-problems) of problems |
 | `PROMETHEUS_RETENTION` | `30d` | How long Prometheus keeps metrics |
 
 To try the dashboard with traffic, run the load generator against the relay:
@@ -90,8 +91,10 @@ came (QUIC, TCP...), when it opened and when it closed, not whose it was.
 Logs go to stdout, as JSON in the images (`HEARTH_LOG_FORMAT=json`), one object
 per line, crashes included. Without a collector they are enough to follow a
 relay: every hour a `status` line has its connections, calls, waiting messages
-and files, and a warning comes when it reaches 90 % of a limit, or when its
-certificate has less than 2 days left. At `info` they name no client; `debug`
+and files, and a warning comes when something is full, slow or failing. The relay
+can [send the same warnings](https://mgl.github.io/Hearth/relay/operate/) to a
+phone or a messenger, and `hearth-server status` shows them, here with
+`docker compose exec relay hearth-server status`. At `info` they name no client; `debug`
 shows addresses.
 
 | Metric (Prometheus name) | Type | Labels |
@@ -100,6 +103,7 @@ shows addresses.
 | `hearth_relay_connection_limit` | gauge | |
 | `hearth_relay_handshakes_total` | counter | `transport`, `result` (`ok`, `failed`) |
 | `hearth_relay_connections_rejected_total` | counter | `transport`, `reason` (`limit`, `ip_limit`, `tls`, `protocol`, `timeout`) |
+| `hearth_relay_connections_misbehaved_total` | counter | connections closed for doing what no Clos app does |
 | `hearth_relay_messages_total` | counter | `delivery` (`online`, `queued`) |
 | `hearth_relay_message_bytes_total` | counter | |
 | `hearth_relay_refusals_total` | counter | `code` |
@@ -107,13 +111,15 @@ shows addresses.
 | `hearth_relay_queued_bytes`, `hearth_relay_queued_limit_bytes` | gauge | |
 | `hearth_relay_rooms`, `hearth_relay_room_members` | gauge | |
 | `hearth_relay_datagrams_received_total`, `hearth_relay_datagrams_forwarded_total` | counter | |
-| `hearth_relay_datagrams_dropped_total` | counter | `reason` (`pacing`, `rate_limit`, `oversize`) |
+| `hearth_relay_datagrams_dropped_total` | counter | `reason` (`pacing`, `rate_limit`, `call_rate`, `oversize`, `malformed`) |
 | `hearth_relay_blob_bytes_total` | counter | `direction` (`upload`, `download`) |
 | `hearth_relay_blobs`, `hearth_relay_blob_stored_bytes` | gauge | |
 | `hearth_relay_blob_storage_limit_bytes` | gauge | |
 | `hearth_relay_request_duration_seconds` | histogram | `request` (`send`, `fetch_bundle`, `get_tokens`, `create_file`, `join_call`...) |
 | `hearth_relay_storage_duration_seconds` | histogram | `operation` (`sync` and `file` on the disk, `bucket_read`, `bucket_write`), `result` (`ok`, `failed`) |
 | `hearth_relay_storage_failing` | gauge | 1 while the disk refuses what the relay stores |
+| `hearth_relay_slow` | gauge | 1 while people wait longer than they should |
+| `hearth_relay_disk_used_bytes`, `hearth_relay_disk_size_bytes` | gauge | the disk of the data folder, whoever uses it; not on Windows |
 | `hearth_relay_certificate_expires_seconds` | gauge | Unix time; only with a certificate of yours for browsers |
 | `hearth_relay_logged_total` | counter | `level` (`warn`, `error`) |
 | `process_uptime_seconds`, `process_memory_usage_bytes`, `process_open_file_descriptor_count` | gauge | the last two on Linux |
@@ -133,7 +139,8 @@ the JSON file.
 
 **Alerts.** `HearthRelayAbsent` (no relay reports), `HearthRelayStoppedReporting`,
 `HearthRelayRestarts` (more than twice in an hour), `HearthRelayStorageFailing`
-(the disk refuses), `HearthRelayStorageSlow`, `HearthRelayBucketFailing`,
+(the disk refuses), `HearthRelayStorageSlow`, `HearthRelaySlow` (people wait),
+`HearthRelayDiskNearlyFull`, `HearthRelayBucketFailing`,
 `HearthRelayCertificateExpires` (in 2 days), `HearthRelayErrors` (any error
 logged), `HearthRelayUnreachable` (a relay of several does not reach the others),
 `HearthRelayFull` (clients turned away at the connection limit),

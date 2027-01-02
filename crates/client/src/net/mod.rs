@@ -11,6 +11,7 @@
 //! the desktop, the browser's WebTransport on the web. Only connecting and
 //! authenticating differ, in `native` and `web`.
 
+mod entries;
 pub(crate) mod link;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -28,6 +29,7 @@ use crate::rt::{self, MaybeSend, MaybeSync};
 use crate::transfer::Pace;
 use anyhow::{Context, Result, anyhow};
 use bytes::Bytes;
+use entries::Entries;
 use hearth_crypto::Identity;
 use hearth_proto::*;
 pub use link::PathStats;
@@ -67,7 +69,17 @@ pub enum NetEvent {
         name: String,
         waking: Waking,
         tcp: bool,
+        /// Where we stand at a private relay.
+        standing: Option<Standing>,
     },
+    /// The relay is private, and does not let us in. Until it does
+    /// ([`NetEvent::Connected`]), only [`Net::knock`] reaches it.
+    Outside {
+        name: String,
+        state: Outside,
+    },
+    /// What we said there was refused.
+    TurnedAway(ErrorCode),
     Offline {
         retry_in_ms: Option<u64>,
         reason: String,
@@ -130,6 +142,10 @@ pub struct Net {
     /// Gives up the attempt under way: it goes the wrong way.
     rerouted: tokio::sync::Notify,
     out: Mutex<Option<mpsc::UnboundedSender<ClientMsg>>>,
+    /// The same while a private relay does not let us in.
+    door: Mutex<Option<mpsc::UnboundedSender<ClientMsg>>>,
+    /// For an anonymous one, what shows that it is a member's.
+    entries: Option<Arc<Entries>>,
     live: RwLock<Option<Box<dyn LiveSession>>>,
     pending: Mutex<HashMap<u32, oneshot::Sender<ServerMsg>>>,
     wake: tokio::sync::Notify,
@@ -152,6 +168,21 @@ impl Net {
             proxy: Mutex::new(proxy),
             ..Self::default()
         }
+    }
+
+    /// For anonymous sessions, beside those of `net`, signed in.
+    pub fn anonymous(proxy: ProxySettings, net: Arc<Net>) -> Self {
+        Self {
+            entries: Some(Arc::new(Entries::new(net))),
+            ..Self::new(proxy)
+        }
+    }
+
+    /// Say `m` to a private relay that does not let us in. Returns false when
+    /// there is none.
+    pub fn knock(&self, m: ClientMsg) -> bool {
+        let door = self.door.lock();
+        door.as_ref().is_some_and(|tx| tx.send(m).is_ok())
     }
 
     /// Queue a control message on the live connection. Returns false when offline.
@@ -256,6 +287,7 @@ impl Net {
         *self.target.lock() = Some(NetConfig {
             server: relay.addr.clone(),
             identity,
+            entries: self.entries.clone(),
             pins: Arc::new(Mutex::new(relay.pins.clone())),
             proxy: self.proxy.lock().clone(),
         });
@@ -298,6 +330,13 @@ impl Net {
         self.leave_session();
     }
 
+    /// There is no session any more.
+    fn down(&self) {
+        *self.out.lock() = None;
+        *self.door.lock() = None;
+        *self.live.write() = None;
+    }
+
     fn leave_session(&self) {
         if let Some(c) = self.live.read().as_ref() {
             c.close(0, "relay changed");
@@ -316,6 +355,7 @@ pub struct NetConfig {
     pub server: String,
     /// None: an anonymous session ([`ClientMsg::Anonymous`]).
     pub identity: Option<Arc<Identity>>,
+    entries: Option<Arc<Entries>>,
     /// Accepted certificate hashes. Desktop: the relay's long-lived certificate
     /// (empty = trust on first use). Browser: short-lived certificate hashes
     /// (empty = Web PKI). The connection updates them, learning the first one
@@ -324,6 +364,16 @@ pub struct NetConfig {
     /// The browser has its own.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub proxy: ProxySettings,
+}
+
+impl NetConfig {
+    /// What an anonymous session says first.
+    fn anonymous(&self) -> ClientMsg {
+        ClientMsg::Anonymous {
+            version: PROTOCOL_VERSION,
+            entry: self.entries.as_ref().and_then(|e| e.left()),
+        }
+    }
 }
 
 type Pins = Arc<Mutex<Vec<[u8; 32]>>>;
@@ -362,15 +412,8 @@ pub(crate) struct Connected<S: Link> {
     pub session: S,
     pub send: S::Send,
     pub recv: S::Recv,
-    pub one_time_remaining: u32,
-    pub signed_prekey: Option<[u8; 32]>,
-    /// The pass that it takes for ours.
-    pub pass: Option<hearth_proto::Pass>,
-    pub max_file: u64,
-    pub keep_messages: u64,
-    pub keep_files: u64,
-    pub name: String,
-    pub waking: Waking,
+    /// A welcome, or what a private relay says instead.
+    pub first: ServerMsg,
 }
 
 /// Say `hello` on a session just opened, and hear whether the relay lets us in.
@@ -383,28 +426,15 @@ async fn greet<S: Link>(
 ) -> Result<Connected<S>> {
     write_msg(&mut send, hello, buf).await?;
     match read_msg::<_, ServerMsg>(&mut recv, buf).await? {
-        Some(ServerMsg::Welcome {
-            one_time_remaining,
-            signed_prekey,
-            pass,
-            max_file,
-            keep_messages,
-            keep_files,
-            name,
-            wake_key: key,
-            wake: at,
-        }) => Ok(Connected {
+        Some(
+            first @ (ServerMsg::Welcome { .. }
+            | ServerMsg::Outside { .. }
+            | ServerMsg::Entry { .. }),
+        ) => Ok(Connected {
             session,
             send,
             recv,
-            one_time_remaining,
-            signed_prekey,
-            pass,
-            max_file,
-            keep_messages,
-            keep_files,
-            name,
-            waking: Waking { key, at },
+            first,
         }),
         Some(ServerMsg::Error { code, .. }) => anyhow::bail!("server refused: {code:?}"),
         other => anyhow::bail!("unexpected greeting {other:?}"),
@@ -517,8 +547,7 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
             if logged.differs(&reason) {
                 tracing::info!("net: {which} to {}: down: {reason}", cfg.server);
             }
-            *net.out.lock() = None;
-            *net.live.write() = None;
+            net.down();
             net.pending.lock().clear();
             let random = u16::from_be_bytes(hearth_crypto::prims::random());
             let wait = (reason != REPLACED).then(|| retry.after(started.elapsed(), random));
@@ -552,14 +581,7 @@ async fn drive<S: Link>(
         session,
         mut send,
         mut recv,
-        one_time_remaining,
-        signed_prekey,
-        pass,
-        max_file,
-        keep_messages,
-        keep_files,
-        name,
-        waking,
+        first,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
     // This connection answers the wakes before it. One left behind would have a
@@ -594,36 +616,38 @@ async fn drive<S: Link>(
         rt::spawn(ping(net.clone(), tx.clone())),
     ];
 
-    net.uploads.reconnected();
-    net.downloads.reconnected();
-    *net.out.lock() = Some(tx);
     let _ = events.send(NetEvent::Pins);
-    let _ = events.send(NetEvent::Connected {
-        one_time_remaining,
-        signed_prekey,
-        pass,
-        max_file,
-        keep_messages,
-        keep_files,
-        name,
-        waking,
-        tcp: session.over_tcp(),
-    });
-
+    let mut entering = None;
     let mut scratch = Vec::with_capacity(8192);
+    let mut first = Some(first);
+    // whether the relay lets us in
+    let mut inside = false;
     let reason = loop {
-        match read_msg::<_, ServerMsg>(&mut recv, &mut scratch).await {
+        let next = match first.take() {
+            Some(m) => Ok(Some(m)),
+            None => read_msg::<_, ServerMsg>(&mut recv, &mut scratch).await,
+        };
+        match next {
             Ok(Some(ServerMsg::Replaced)) => break REPLACED.to_string(),
-            Ok(Some(m)) => on_msg(net, cfg, m, events),
+            Ok(Some(ServerMsg::Entry { key })) => {
+                if let Some(entries) = cfg.entries.clone() {
+                    let tx = tx.clone();
+                    let enter = rt::spawn(async move { entries.enter(key, tx).await });
+                    // one with an older key is of no use
+                    let old: Option<rt::Task> = entering.replace(enter);
+                    old.inspect(rt::Task::abort);
+                }
+            }
+            Ok(Some(m)) if inside => on_msg(net, cfg, m, events),
+            Ok(Some(m)) => inside = at_door(net, m, &tx, session.over_tcp(), events),
             Ok(None) => break "server closed the stream".into(),
             Err(e) => break format!("{e:#}"),
         }
     };
-    *net.out.lock() = None;
-    *net.live.write() = None;
+    net.down();
     net.ping_rtt_ms
         .store(0, std::sync::atomic::Ordering::Relaxed);
-    for t in tasks {
+    for t in tasks.into_iter().chain(entering) {
         t.abort();
     }
     Link::close(&session, 0, "bye");
@@ -646,6 +670,59 @@ async fn ping(net: Arc<Net>, tx: mpsc::UnboundedSender<ClientMsg>) {
     }
 }
 
+/// What a relay says until it lets us in. Returns whether it does.
+fn at_door(
+    net: &Net,
+    m: ServerMsg,
+    tx: &mpsc::UnboundedSender<ClientMsg>,
+    tcp: bool,
+    events: &mpsc::UnboundedSender<NetEvent>,
+) -> bool {
+    let (event, inside) = match m {
+        ServerMsg::Welcome {
+            one_time_remaining,
+            signed_prekey,
+            pass,
+            max_file,
+            keep_messages,
+            keep_files,
+            name,
+            wake_key: key,
+            wake: at,
+            standing,
+        } => {
+            net.uploads.reconnected();
+            net.downloads.reconnected();
+            // it was not told how far the relay is meanwhile
+            if net.door.lock().take().is_some() {
+                let _ = tx.send(ClientMsg::Ping { t: now_millis() });
+            }
+            *net.out.lock() = Some(tx.clone());
+            let connected = NetEvent::Connected {
+                one_time_remaining,
+                signed_prekey,
+                pass,
+                max_file,
+                keep_messages,
+                keep_files,
+                name,
+                waking: Waking { key, at },
+                tcp,
+                standing,
+            };
+            (connected, true)
+        }
+        ServerMsg::Outside { name, state } => {
+            *net.door.lock() = Some(tx.clone());
+            (NetEvent::Outside { name, state }, false)
+        }
+        ServerMsg::Error { code, .. } => (NetEvent::TurnedAway(code), false),
+        _ => return false,
+    };
+    let _ = events.send(event);
+    inside
+}
+
 /// Answers go to the request that waits for them, the rest to the engine.
 fn on_msg(net: &Net, cfg: &NetConfig, m: ServerMsg, events: &mpsc::UnboundedSender<NetEvent>) {
     match m {
@@ -665,6 +742,8 @@ fn on_msg(net: &Net, cfg: &NetConfig, m: ServerMsg, events: &mpsc::UnboundedSend
         | ServerMsg::TokenKey { req, .. }
         | ServerMsg::RecordStored { req }
         | ServerMsg::Record { req, .. }
+        | ServerMsg::Members { req, .. }
+        | ServerMsg::Decided { req }
             if let Some(tx) = net.pending.lock().remove(&req) =>
         {
             let _ = tx.send(m);
@@ -737,6 +816,18 @@ impl Net {
         let net = Self::default();
         *net.out.lock() = Some(tx);
         (net, rx)
+    }
+
+    /// What we say to a private relay that does not let us in, from now on.
+    pub(crate) fn fake_door(&self) -> mpsc::UnboundedReceiver<ClientMsg> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.door.lock() = Some(tx);
+        rx
+    }
+
+    /// Whether it was asked to connect at once, since the last call.
+    pub(crate) fn hurries(&self) -> bool {
+        std::pin::pin!(self.wake.notified()).enable()
     }
 }
 
@@ -919,9 +1010,32 @@ mod tests {
             connect_to(net, cfg)
         }
 
+        fn welcome() -> ServerMsg {
+            ServerMsg::Welcome {
+                one_time_remaining: 0,
+                signed_prekey: None,
+                pass: None,
+                max_file: 0,
+                keep_messages: 0,
+                keep_files: 0,
+                name: String::new(),
+                wake_key: None,
+                wake: None,
+                standing: None,
+            }
+        }
+
         fn connect_to(
             net: &Arc<Net>,
             cfg: NetConfig,
+        ) -> (Relay, Events, tokio::task::JoinHandle<String>) {
+            greeted(net, cfg, welcome())
+        }
+
+        fn greeted(
+            net: &Arc<Net>,
+            cfg: NetConfig,
+            first: ServerMsg,
         ) -> (Relay, Events, tokio::task::JoinHandle<String>) {
             let [(session, send, recv), (link, s, r)] = tcp_pair(65_536);
             let (tx, events) = mpsc::unbounded_channel();
@@ -931,14 +1045,7 @@ mod tests {
                     session,
                     send,
                     recv,
-                    one_time_remaining: 0,
-                    signed_prekey: None,
-                    pass: None,
-                    max_file: 0,
-                    keep_messages: 0,
-                    keep_files: 0,
-                    waking: Waking::default(),
-                    name: String::new(),
+                    first,
                 };
                 let sink: DatagramSink = Arc::new(|_| {});
                 drive(&net, &cfg, c, &tx, &sink).await
@@ -960,6 +1067,89 @@ mod tests {
             net.set_target(&relay("b"), None);
             there.ended().await;
             soon(run).await.unwrap();
+        }
+
+        /// The next but for pings.
+        async fn said(there: &mut Relay) -> ClientMsg {
+            loop {
+                let m = soon(read_msg(&mut there.recv, &mut Vec::new())).await;
+                match m.unwrap().unwrap() {
+                    ClientMsg::Ping { t } => there.tell(ServerMsg::Pong { t }).await,
+                    m => return m,
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn outside_a_private_relay_only_what_it_takes_is_said() {
+            let net = Arc::new(Net::default());
+            net.set_target(&relay("a"), None);
+            let cfg = net.target.lock().clone().unwrap();
+            let outside = ServerMsg::Outside {
+                name: "Club".into(),
+                state: Outside::Unknown,
+            };
+            let (mut there, mut events, run) = greeted(&net, cfg, outside);
+            let e = [soon(events.recv()).await, soon(events.recv()).await];
+            assert!(
+                matches!(&e[1], Some(NetEvent::Outside { name, .. }) if name == "Club"),
+                "{e:?}"
+            );
+            assert!(!net.send(ClientMsg::GetTokenKey { req: 1 }), "it closes");
+            let ticket = [1; 32];
+            assert!(net.knock(ClientMsg::Vouched { ticket }));
+            assert_eq!(said(&mut there).await, ClientMsg::Vouched { ticket });
+            let code = ErrorCode::BadToken;
+            there.tell(ServerMsg::Error { req: 0, code }).await;
+            let e = soon(events.recv()).await.unwrap();
+            assert!(matches!(e, NetEvent::TurnedAway(c) if c == code), "{e:?}");
+            there.tell(welcome()).await;
+            let e = soon(events.recv()).await.unwrap();
+            assert!(matches!(e, NetEvent::Connected { .. }), "{e:?}");
+            assert!(!net.knock(ClientMsg::Vouched { ticket }));
+            assert!(net.send(ClientMsg::GetTokenKey { req: 1 }));
+            drop(there);
+            soon(run).await.unwrap();
+            assert!(!net.send(ClientMsg::GetTokenKey { req: 2 }), "it is over");
+            assert!(net.live.read().is_none());
+        }
+
+        #[tokio::test]
+        async fn an_anonymous_session_enters_whenever_it_is_asked_to() {
+            let (signed, mut asked) = Net::fake();
+            let signed = Arc::new(signed);
+            let net = Arc::new(Net::anonymous(ProxySettings::default(), signed.clone()));
+            net.set_target(&relay("a"), None);
+            let cfg = net.target.lock().clone().unwrap();
+            let issuer = hearth_crypto::token::Issuer::generate().unwrap();
+            let key = issuer.public();
+            let (mut there, mut events, _run) =
+                greeted(&net, cfg.clone(), ServerMsg::Entry { key });
+            let Some(ClientMsg::GetEntries { req, blinded }) = soon(asked.recv()).await else {
+                panic!("no entry asked for");
+            };
+            let granted = issuer.grant(&blinded).unwrap();
+            let (evaluated, proof) = (granted.evaluated, granted.proof);
+            signed.answer(
+                req,
+                ServerMsg::Tokens {
+                    req,
+                    evaluated,
+                    proof,
+                },
+            );
+            let good = |m| matches!(m, ClientMsg::Enter { token } if issuer.granted(&token));
+            assert!(good(said(&mut there).await));
+            there.tell(welcome()).await;
+            connected(&mut events).await;
+            // again, once someone was removed
+            there.tell(ServerMsg::Entry { key }).await;
+            assert!(good(said(&mut there).await));
+            // the next session shows one at once
+            let first = cfg.anonymous();
+            assert!(
+                matches!(first, ClientMsg::Anonymous { entry: Some(t), .. } if issuer.granted(&t))
+            );
         }
 
         #[tokio::test]

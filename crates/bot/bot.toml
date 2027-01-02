@@ -1,4 +1,4 @@
-# A Hearth bot. Start it with `hearth-bot --config bot.toml`.
+# A Clos bot. Start it with `hearth-bot --config bot.toml`.
 # Paths are relative to this file.
 
 # What people see.

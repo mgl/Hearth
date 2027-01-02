@@ -1,11 +1,11 @@
-# A single-host Hearth deployment with its observability stack:
+# A single-host Clos deployment with its observability stack:
 #   relay ──OTLP──> OpenTelemetry Collector ──> Prometheus <── Grafana
 #   web (optional profile): the browser client, served by hearth-web
 #
 #   GRAFANA_ADMIN_PASSWORD=... docker compose up -d
 #   docker compose --profile web up -d     # also serve the web client
 #
-# Grafana (dashboard "Hearth relay") and Prometheus listen on localhost only:
+# Grafana (dashboard "Clos relay") and Prometheus listen on localhost only:
 # http://localhost:3000 and http://localhost:9090.
 name: hearth
 
@@ -31,6 +31,8 @@ services:
       HEARTH_FILES_STORAGE:
       HEARTH_FILES_KEEP:
       HEARTH_FILES_DAILY_UPLOAD:
+      HEARTH_ALERTS_URL:
+      HEARTH_ALERTS_FORMAT:
     volumes:
       - relay-data:/data
     read_only: true

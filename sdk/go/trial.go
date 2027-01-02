@@ -21,7 +21,7 @@ type Did struct {
 	All map[string]any
 }
 
-// Trial tests a bot without Hearth. The bot is in a group called Games, with
+// Trial tests a bot without Clos. The bot is in a group called Games, with
 // Ann, an administrator, and Bob.
 //
 // Each method returns what the bot did about it, once its handlers are done.

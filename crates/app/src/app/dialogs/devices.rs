@@ -1,5 +1,5 @@
 //! The settings that add a device to our identity, and the dialog that makes
-//! this one a device of someone who is already on Hearth.
+//! this one a device of someone who is already on Clos.
 
 use super::invite::{ShownLink, qr_code};
 use super::*;
@@ -104,7 +104,7 @@ impl HearthApp {
                 .gap_2()
                 .child(note(
                     t!(
-                        "On a phone, scan this with Hearth. On a computer, start Hearth with the \
+                        "On a phone, scan this with Clos. On a computer, start Clos with the \
                          same relay, choose “Link to my other device” and type the code. It serves \
                          once, for ten minutes. Show it to nobody."
                     ),

@@ -37,14 +37,14 @@ stands for at its top.
 | Model | Code | Proved | Time |
 |---|---|---|---|
 | [signature](proverif/signature.pv) | `identity.rs`, `curve.rs` | The hybrid signature: Bob takes a message as signed by an ID only if its owner signed it, whatever public key he is shown, whether Ed25519 or ML-DSA-44 is broken, from the start. No two public keys have the same ID, for an attacker who computes on the curve and finds the number behind any point | 1 s |
-| [pqxdh](proverif/pqxdh.pv) | `x3dh.rs`, `ratchet.rs`, `session.rs` | First message and answer stay secret, and each side takes a message as the other's only if the other sent it to them: with a quantum computer at work during the session (`quantum`) or breaking every X25519 key later ("record now, decrypt later"), or with ML-KEM broken instead, and once both identity keys leak (forward secrecy) | 1 min |
-| [ratchet](proverif/ratchet.pv) | `ratchet.rs` | Four messages, two turns of the ratchet: secret, and taken only as sent; secret once the whole state leaks afterwards (forward secrecy); secret again one turn after a leak (post-compromise security) | 1 min |
+| [pqxdh](proverif/pqxdh.pv) | `x3dh.rs`, `ratchet.rs`, `session.rs` | First message and answer stay secret, and each side takes a message as the other's only if the other sent it to them: with a quantum computer at work during the session (`quantum`) or breaking every X25519 key later ("record now, decrypt later"), with ML-KEM broken from the start instead, once both identity keys leak (forward secrecy), and while Alice also starts sessions with someone malicious (`peers`). With the identity key of one side leaked from the start, the other still knows whom it talks to | 2 min |
+| [ratchet](proverif/ratchet.pv) | `ratchet.rs` | Four messages, two turns of the ratchet: secret, and taken only as sent; secret once the whole state leaks afterwards (forward secrecy); secret again one turn after a leak (post-compromise security) | 10 s |
 | [ratchet-pq](proverif/ratchet-pq.pv) | `ratchet.rs` (`Exchange`) | The same against a quantum computer that knows every X25519 key: forward secrecy, and secret again once an ML-KEM exchange started after the leak has gone both ways | 1 s |
-| [seal](proverif/seal.pv) | `seal.rs`, `session.rs` | What a sealed envelope holds stays secret, with a quantum computer from the start or with ML-KEM broken instead, and once the identity keys leak | 1 s |
-| [seal-privacy](proverif/seal-privacy.pv) | `seal.rs` | Equivalence: the relay, even with a quantum computer, cannot tell who sent a first envelope, whether a later one is of a session or a group, or whether two belong together | 1 s |
+| [seal](proverif/seal.pv) | `seal.rs`, `session.rs`, `x3dh.rs` | What a first envelope holds stays secret, with a quantum computer from the start or with ML-KEM broken instead, once the identity keys leak, and though the same prekey answers handshakes; the message in a later envelope stays secret once the key of the session's envelopes leaks | 20 s |
+| [seal-privacy](proverif/seal-privacy.pv) | `seal.rs` | Equivalence: the relay, even with a quantum computer, or with ML-KEM broken instead, cannot tell who sent a first envelope, whether a later one is of a session or a group, or whether two belong together | 1 s |
 | [groups](proverif/groups.pv) | `sender_key.rs`, `seal.rs` (`SharedSeal`), group changes in the engine | A removed member reads nothing said while they are out, even if they come back, a newcomer nothing before; no member can pass for another, though all of them hold each other's chain keys | 1 s |
-| [files](proverif/files.pv) | `file.rs`, `transfer.rs` | A file stays secret, and is put together only as it was sealed, each chunk in its place | 1 s |
-| [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice or video, are taken only from the participant who sent them, as the kind and at the place they were sent, even with someone malicious in the call | 1 s |
+| [files](proverif/files.pv) | `file.rs`, `transfer.rs` | A file stays secret, and is put together only as it was sealed, each chunk of each part in its place | 1 s |
+| [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice, video or the sound of a screen, are taken only from the participant who sent them, as the kind and at the place they were sent, even with someone malicious in the call | 1 s |
 | [devices](proverif/devices.pv) | `devices.rs`, `link.rs`, `engine/linking.rs` | A device counts as Alice's only if her root signed it in, and what it signs as said by her only if it speaks for her (nobody can list her device under another ID); the main device adds only the device on which its code was typed; the new device takes the ID and the profile only from it, and the profile stays secret. IDs are points of the curve, as in the code, and the attacker finds the number behind any of them | 1 s |
 | [record](proverif/record.pv) | `devices.rs`, `identity.rs`, `curve.rs`, `server/src/cluster/front.rs` | The relay keeps at the slot of an ID only what the owner of that ID wrote, though everyone has the ID; whoever reads the record of an ID takes a list only if that ID signed it, from a malicious relay too, with Ed25519 or ML-DSA-44 broken; the ID is not found from what the relay sees; what the writer key signs is of no use as a signature of the identity, nor the reverse | 1 s |
 | [record-privacy](proverif/record-privacy.pv) | `devices.rs` | Equivalence: a relay that knows the devices of two people cannot tell whose list a record holds, even with a quantum computer, as long as it has neither ID | 1 s |
@@ -70,7 +70,9 @@ some line  (*-name*)   a line that the variant removes
 ```
 
 - **Scenarios** show what a property needs: `pqxdh:kci` lets Bob's identity
-  key leak, `pqxdh:quantum` gives the attacker a quantum computer from the
+  key leak, `pqxdh:kci-initiator` Alice's, `pqxdh:peers` has Alice start
+  sessions with someone whose keys the attacker holds, `pqxdh:prekeys-leak`
+  lets the secrets of Bob's signed prekeys leak later, `pqxdh:quantum` gives the attacker a quantum computer from the
   start, `pqxdh:kem-broken` breaks ML-KEM instead of X25519, `ratchet:fs`
   and `ratchet:pcs` leak the state after or during the conversation,
   `devices:code-leaks` shows the code to the attacker,
@@ -157,17 +159,26 @@ some line  (*-name*)   a line that the variant removes
 - **State that grows or rolls back.** ProVerif reasons about any number of
   sessions by forgetting their order. The replay window of calls, that a
   message id or a first message is taken once, and which state of a group
-  wins, are proved [on the code](#the-code). That a device list is never
-  replaced by an older one, on a device or on the relay, is left to the
-  tests and the `session` fuzz target.
-- **PQXDH** is proved with Alice starting sessions and Bob answering
-  anyone. Sessions that Alice starts with someone whose keys the attacker
-  holds, and Alice answering sessions at the same time, are left out: with
-  them ProVerif does not finish within hours. The ratchet is proved for one
+  wins, and that a device keeps a list of devices only until a later one
+  comes, are proved [on the code](#the-code). That the relay never replaces
+  a record by an older one is left to the tests.
+- **PQXDH** is proved with Alice starting sessions, with Bob and with
+  someone malicious, and Bob answering anyone. Alice answering sessions at
+  the same time is left out. The ratchet is proved for one
   session of four messages, with leaks at one point; skipped and
   out-of-order messages are not modelled. `ratchet-pq` takes the X25519 part
   as public and starts at a turn that begins an ML-KEM exchange: one turn in
   sixteen (`KEM_TURNS`) does.
+- **The first messages of a session.** Until the other side answers, what
+  was sent can be read by whoever later gets the secrets of the signed
+  prekey while the device still has them (three are kept, so three weeks),
+  unless the session had a one-time prekey (`pqxdh:prekeys-leak`). The
+  relay chooses whether a session has one.
+- **Other forms of an X25519 key.** A public key with a part of small order
+  added gives the same result; with that equation ProVerif does not finish.
+  The code hashes or authenticates every such key as bytes.
+- **Key commitment.** AES-GCM does not bind a ciphertext to one key; the
+  models take it that it does. Nothing in the code was found to rely on it.
 - **Hybrid signatures** are proved apart (`signature`): the other models have
   one signature that nobody forges.
 - **Deniability.** A signed handshake proves to a third party that its
@@ -265,6 +276,11 @@ theorem rests on anything but the axioms of Lean: no `sorry` goes through.
 | [Taken](aeneas/Hearth/Crypto/Taken.lean) | `crypto/src/taken.rs` | A first message that was taken is refused as long as its signed prekey is there and fewer than 4,096 others were taken under it, whatever happens under other prekeys; only those that were taken are refused, and memory stays bounded |
 | [Seen](aeneas/Hearth/Client/Seen.lean) | `client/src/seen.rs` | A message id that was taken is refused as long as fewer than 20,000 others came after it, and memory stays bounded |
 | [Admins](aeneas/Hearth/Client/Admins.lean) | `client/src/admins.rs` | Whatever the order in which members hear of lists of administrators, all end with the same one; a change replaces the list that it was made from, and those who have that list accept it; nobody takes the role from an administrator named before them unless their list tells of another change by one of those |
+| [Devices](aeneas/Hearth/Crypto/Devices.lean) | `crypto/src/devices.rs` (`replace`) | Whatever lists of devices come for an identity and in whatever order, the one that is kept is of that identity, is never older than it was, and no list that came is later; a list that was replaced never comes back |
+| [Chain](aeneas/Hearth/Crypto/Chain.lean) | `crypto/src/sender_key.rs` (`step`, `aad`) | Whatever messages come for the chain of a sender in a group and in whatever order, a message that opened never opens again, 500 keys are kept at most, and each message is opened with the key of its number and no other; two messages are bound to the same bytes only if they have the same group, sender, chain and number |
+| [Skip](aeneas/Hearth/Crypto/Skip.lean) | `crypto/src/ratchet.rs` (`skip`) | For any number, `skip` never panics; it refuses a message more than 1,000 ahead and changes nothing then, keeps 2,000 keys at most, those of the messages skipped, and never goes back |
+| [Nonce](aeneas/Hearth/Crypto/Nonce.lean) | `crypto/src/media.rs` (`nonce`) | The nonce of a media packet is its epoch, then its counter: two packets share one only if they have both; with Replay, no nonce opens twice under a key |
+| [Counts](aeneas/Hearth/Proto/Counts.lean) | `proto/src/lib.rs` (`blob_tokens`, `blob_chunks`, `blob_chunk_len`, `recipients_at_once`, `payload_fits`) | The chunks of a blob are the blob: none empty, none past the end, as many bytes together; a blob that a relay takes costs the tokens of one request at most; a message that may be sent goes to 256 recipients at most at once and never costs a relay more than one request allows |
 
 One file is not about translated code: [Curve](aeneas/Hearth/Crypto/Curve.lean)
 proves, for any group whose points are multiplied by numbers, the equalities
@@ -284,8 +300,15 @@ imports nothing, and is checked with the rest.
   primitives. Of AES-GCM the proofs use only that the tag adds 16 bytes and
   that two plaintexts never give the same ciphertext under one key, nonce and
   associated data. That nobody else can make a ciphertext that opens is
-  ProVerif's side.
-- 64-bit counters that do not overflow, where a theorem says so (`room`).
+  ProVerif's side. Of SHA-256, of HMAC-SHA-256 and of what a message key
+  opens, nothing is assumed. `kept` of `sender_key.rs`, which finds a key
+  with `position` and a closure, is not translated: `FunsExternal.lean` says
+  what it does. `GroupKeyStore`, which keeps the chain of a message only if
+  it opened, is not translated either: `take` in `Chain.lean` says it again.
+- Counters that do not overflow, where a theorem says so (`room`, and `Room`
+  for the numbers of the messages of a group). `Hearth.lean` prints the
+  axioms that the proofs use and the names that the models leave without a
+  definition.
 
 ### What they found
 
@@ -305,6 +328,13 @@ agreement (`session.rs`, `x3dh.rs`), which ask `taken.rs` before they open a
 first message and tell it after, and drop the oldest signed prekey with what was
 taken under it; the decoding of messages by `serde` and `postcard`, and the
 relay. Tests and fuzzing cover them.
+
+Also left: the rest of a session of two devices (`decrypt_inner`, which finds
+a kept key and turns the ratchet; `skip` alone is proved), what a ratchet
+header and a list of devices are signed with (`Header::authenticated`,
+`list_message`: Aeneas does not translate them), the counter of a media
+sender, rights and roles (`rights.rs`), and the reading of IDs, links and
+codes.
 
 ### Install Aeneas
 

@@ -391,6 +391,7 @@ struct Preferences
   history: u32
   video: VideoQuality
   absent_after: option u16
+  relay_bar: RelayBar
 
 struct PrekeyHeader
   key: PublicKey
@@ -711,124 +712,133 @@ enum Command
   9 RemoveDevice [u8; 32]
   10 SetRelay str
   11 RenameRelay str
-  12 AcceptInvite Invite
-  13 AddContact { id: [u8; 32], name: str }
-  14 RenameContact { id: [u8; 32], name: str }
-  15 RemoveContact [u8; 32]
-  16 Accept ConvId
-  17 Block [u8; 32]
-  18 Unblock [u8; 32]
-  19 SendText { conv: ConvId, channel: option str, body: str, reply: option Reply }
-  20 EditMessage { conv: ConvId, id: [u8; 16], body: str }
-  21 DeleteMessage { conv: ConvId, id: [u8; 16] }
-  22 React { conv: ConvId, id: [u8; 16], emoji: str, on: bool }
-  23 PinMessage { conv: ConvId, id: [u8; 16], on: bool }
-  24 Search str
-  25 LoadHistory ConvId
-  26 SendPaths { conv: ConvId, channel: option str, paths: [str], caption: str, reply: option Reply, original: bool }
-  27 SendFile { conv: ConvId, channel: option str, name: str, data: [u8], caption: str, reply: option Reply, original: bool }
-  28 RecordVoice { conv: ConvId, channel: option str }
-  29 StopRecording { send: bool }
-  30 SendVoice { conv: ConvId, channel: option str, data: [u8], duration_ms: u32 }
-  31 PlayVoice { conv: ConvId, id: [u8; 16] }
-  32 StopVoice
-  33 FetchFile { conv: ConvId, id: [u8; 16] }
-  34 SaveFile { conv: ConvId, id: [u8; 16], to: str, anyway: bool }
-  35 CancelFile { conv: ConvId, id: [u8; 16] }
-  36 CreateGroup { name: str, members: [[u8; 32]] }
-  37 RenameGroup { group: [u8; 16], name: str }
-  38 SetGroupPicture { group: [u8; 16], picture: option [u8] }
-  39 SetGroupLink { group: [u8; 16], on: bool }
-  40 JoinGroup GroupInvite
-  41 AddGroupMembers { group: [u8; 16], members: [[u8; 32]] }
-  42 RemoveGroupMember { group: [u8; 16], member: [u8; 32] }
-  43 SetGroupAdmin { group: [u8; 16], member: [u8; 32], admin: bool }
-  44 AddChannel { group: [u8; 16], name: str }
-  45 RemoveChannel { group: [u8; 16], name: str }
-  46 LeaveGroup [u8; 16]
-  47 MarkRead ConvId
-  48 ReadChannel ([u8; 16], str)
-  49 MarkUnread { conv: ConvId, channel: option str, from: option [u8; 16] }
-  50 SetReceipts bool
-  51 SetConvAlerts { conv: ConvId, alerts: ConvAlerts }
-  52 SetStatus option Status
-  53 SetSharing Sharing
-  54 SetPrivacy Privacy
-  55 LetCall { id: [u8; 32], on: bool }
-  56 SetAutoLock option u16
-  57 Lock
-  58 Unlock str
-  59 PinConv { conv: ConvId, pinned: bool }
-  60 SetLifetime { conv: ConvId, secs: option u32 }
-  61 ClearHistory ConvId
-  62 LeftOutSeen ConvId
-  63 SetAlerts AlertSettings
-  64 StartCall [u8; 32]
-  65 AcceptCall [u8; 32]
-  66 DeclineCall [u8; 32]
-  67 JoinVoice [u8; 16]
-  68 LeaveCall
-  69 SetMuted bool
-  70 SetDeafened bool
-  71 SetVolume { id: [u8; 32], percent: u8 }
-  72 SetVoiceSettings VoiceSettings
-  73 SetPushToTalk PushToTalk
-  74 Talk bool
-  75 Watch bool
-  76 Present
-  77 SetBackground option bool
-  78 SetUpdates bool
-  79 SetGraphicsCard bool
-  80 SetScreenSound bool
-  81 MessageSound
-  82 SetAppearance Appearance
-  83 SetProxy ProxySettings
-  84 SetPicker PickerSettings
-  85 SetPreferences Preferences
-  86 SetLanguage option str
-  87 ListAudioDevices
-  88 SetAudioDevices DeviceChoice
-  89 ShowCamera bool
-  90 ShowScreen option ScreenChoice
-  91 ListCameras
-  92 ListScreens
-  93 Shutdown
-  94 SetBackups Backups
-  95 BackUpDaily
-  96 SetLoudness Loudness
-  97 TryMicrophone bool
-  98 SetSmoothScreen bool
-  99 Find Query
-  100 Forward { conv: ConvId, id: [u8; 16], to: ConvId, channel: option str }
-  101 SetDraft { conv: ConvId, channel: option str, text: str }
-  102 Typing { conv: ConvId, channel: option str }
-  103 SetTyping bool
-  104 SetFileScan bool
-  105 SetLinkPreviews bool
-  106 WakeAt option WakeAddress
-  107 SetVerified { id: [u8; 32], on: bool }
-  108 JoinRoom { group: [u8; 16], room: str }
-  109 AddRoom { group: [u8; 16], name: str }
-  110 RemoveRoom { group: [u8; 16], name: str }
-  111 SetRoomAccess { group: [u8; 16], name: str, enter: Access }
-  112 SetChannelAccess { group: [u8; 16], name: str, read: Access, write: Access }
-  113 SetRole { group: [u8; 16], id: option u32, name: str, color: u8, moderates: bool, by_bots: bool }
-  114 RemoveRole { group: [u8; 16], id: u32 }
-  115 GiveRole { group: [u8; 16], id: u32, member: [u8; 32], on: bool }
-  116 BanGroupMember { group: [u8; 16], member: [u8; 32], messages: bool }
-  117 UnbanGroupMember { group: [u8; 16], member: [u8; 32] }
-  118 RemoveMessage { group: [u8; 16], id: [u8; 16] }
-  119 GivePast { group: [u8; 16], on: bool }
-  120 ActAsBot [BotCommand]
-  121 SetBotAccess { group: [u8; 16], bot: [u8; 32], reads_all: bool }
-  122 SendParts { conv: ConvId, channel: option str, body: str, reply: option Reply, parts: Parts }
-  123 SetParts { conv: ConvId, id: [u8; 16], body: str, parts: option Parts }
-  124 Act { conv: ConvId, on: ActOn, act: Act }
-  125 Answer { to: [u8; 32], on: ActOn, answer: Answer }
+  12 AskToJoin { name: str, note: str }
+  13 ListMembers
+  14 Decide { who: [u8; 32], what: Decision }
+  15 RefuseAll
+  16 AcceptInvite Invite
+  17 AddContact { id: [u8; 32], name: str }
+  18 RenameContact { id: [u8; 32], name: str }
+  19 RemoveContact [u8; 32]
+  20 Accept ConvId
+  21 Block [u8; 32]
+  22 Unblock [u8; 32]
+  23 SendText { conv: ConvId, channel: option str, body: str, reply: option Reply }
+  24 EditMessage { conv: ConvId, id: [u8; 16], body: str }
+  25 DeleteMessage { conv: ConvId, id: [u8; 16] }
+  26 React { conv: ConvId, id: [u8; 16], emoji: str, on: bool }
+  27 PinMessage { conv: ConvId, id: [u8; 16], on: bool }
+  28 Search str
+  29 LoadHistory ConvId
+  30 SendPaths { conv: ConvId, channel: option str, paths: [str], caption: str, reply: option Reply, original: bool }
+  31 SendFile { conv: ConvId, channel: option str, name: str, data: [u8], caption: str, reply: option Reply, original: bool }
+  32 RecordVoice { conv: ConvId, channel: option str }
+  33 StopRecording { send: bool }
+  34 SendVoice { conv: ConvId, channel: option str, data: [u8], duration_ms: u32 }
+  35 PlayVoice { conv: ConvId, id: [u8; 16] }
+  36 StopVoice
+  37 FetchFile { conv: ConvId, id: [u8; 16] }
+  38 SaveFile { conv: ConvId, id: [u8; 16], to: str, anyway: bool }
+  39 CancelFile { conv: ConvId, id: [u8; 16] }
+  40 CreateGroup { name: str, members: [[u8; 32]] }
+  41 RenameGroup { group: [u8; 16], name: str }
+  42 SetGroupPicture { group: [u8; 16], picture: option [u8] }
+  43 SetGroupLink { group: [u8; 16], on: bool }
+  44 JoinGroup GroupInvite
+  45 AddGroupMembers { group: [u8; 16], members: [[u8; 32]] }
+  46 RemoveGroupMember { group: [u8; 16], member: [u8; 32] }
+  47 SetGroupAdmin { group: [u8; 16], member: [u8; 32], admin: bool }
+  48 AddChannel { group: [u8; 16], name: str }
+  49 RemoveChannel { group: [u8; 16], name: str }
+  50 LeaveGroup [u8; 16]
+  51 MarkRead ConvId
+  52 ReadChannel ([u8; 16], str)
+  53 MarkUnread { conv: ConvId, channel: option str, from: option [u8; 16] }
+  54 SetReceipts bool
+  55 SetConvAlerts { conv: ConvId, alerts: ConvAlerts }
+  56 SetStatus option Status
+  57 SetSharing Sharing
+  58 SetPrivacy Privacy
+  59 LetCall { id: [u8; 32], on: bool }
+  60 SetAutoLock option u16
+  61 Lock
+  62 Unlock str
+  63 PinConv { conv: ConvId, pinned: bool }
+  64 SetLifetime { conv: ConvId, secs: option u32 }
+  65 ClearHistory ConvId
+  66 LeftOutSeen ConvId
+  67 SetAlerts AlertSettings
+  68 StartCall [u8; 32]
+  69 AcceptCall [u8; 32]
+  70 DeclineCall [u8; 32]
+  71 JoinVoice [u8; 16]
+  72 LeaveCall
+  73 SetMuted bool
+  74 SetDeafened bool
+  75 SetVolume { id: [u8; 32], percent: u8 }
+  76 SetVoiceSettings VoiceSettings
+  77 SetPushToTalk PushToTalk
+  78 Talk bool
+  79 Watch bool
+  80 Present
+  81 SetBackground option bool
+  82 SetUpdates bool
+  83 SetGraphicsCard bool
+  84 SetScreenSound bool
+  85 MessageSound
+  86 SetAppearance Appearance
+  87 SetProxy ProxySettings
+  88 SetPicker PickerSettings
+  89 SetPreferences Preferences
+  90 SetLanguage option str
+  91 ListAudioDevices
+  92 SetAudioDevices DeviceChoice
+  93 ShowCamera bool
+  94 ShowScreen option ScreenChoice
+  95 ListCameras
+  96 ListScreens
+  97 Shutdown
+  98 SetBackups Backups
+  99 BackUpDaily
+  100 SetLoudness Loudness
+  101 TryMicrophone bool
+  102 SetSmoothScreen bool
+  103 Find Query
+  104 Forward { conv: ConvId, id: [u8; 16], to: ConvId, channel: option str }
+  105 SetDraft { conv: ConvId, channel: option str, text: str }
+  106 Typing { conv: ConvId, channel: option str }
+  107 SetTyping bool
+  108 SetFileScan bool
+  109 SetLinkPreviews bool
+  110 WakeAt option WakeAddress
+  111 SetVerified { id: [u8; 32], on: bool }
+  112 JoinRoom { group: [u8; 16], room: str }
+  113 AddRoom { group: [u8; 16], name: str }
+  114 RemoveRoom { group: [u8; 16], name: str }
+  115 SetRoomAccess { group: [u8; 16], name: str, enter: Access }
+  116 SetChannelAccess { group: [u8; 16], name: str, read: Access, write: Access }
+  117 SetRole { group: [u8; 16], id: option u32, name: str, color: u8, moderates: bool, by_bots: bool }
+  118 RemoveRole { group: [u8; 16], id: u32 }
+  119 GiveRole { group: [u8; 16], id: u32, member: [u8; 32], on: bool }
+  120 BanGroupMember { group: [u8; 16], member: [u8; 32], messages: bool }
+  121 UnbanGroupMember { group: [u8; 16], member: [u8; 32] }
+  122 RemoveMessage { group: [u8; 16], id: [u8; 16] }
+  123 GivePast { group: [u8; 16], on: bool }
+  124 ActAsBot [BotCommand]
+  125 SetBotAccess { group: [u8; 16], bot: [u8; 32], reads_all: bool }
+  126 SendParts { conv: ConvId, channel: option str, body: str, reply: option Reply, parts: Parts }
+  127 SetParts { conv: ConvId, id: [u8; 16], body: str, parts: option Parts }
+  128 Act { conv: ConvId, on: ActOn, act: Act }
+  129 Answer { to: [u8; 32], on: ActOn, answer: Answer }
 
 enum ConvId
   0 Direct [u8; 32]
   1 Group [u8; 16]
+
+enum Decision
+  0 Accept
+  1 Refuse
+  2 Operator
 
 enum DirectContent
   0 Message Message
@@ -965,6 +975,11 @@ enum ProxyMode
   0 System
   1 Off
   2 Manual
+
+enum RelayBar
+  0 WhenSeveral
+  1 Always
+  2 Never
 
 enum Row
   0 Buttons [Button]

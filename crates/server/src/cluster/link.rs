@@ -9,6 +9,7 @@
 
 use super::{ALPN, Cluster, Event, Reply, Request, Secret, front, owner};
 use crate::Shared;
+use crate::members;
 use anyhow::{Context, Result, ensure};
 use bytes::{BufMut, Bytes, BytesMut};
 use hearth_crypto::prims::hmac256;
@@ -251,6 +252,9 @@ async fn keep(
                         link.push(Event::Room { room, members });
                     }
                 }
+                for event in members::all(&shared) {
+                    link.push(event);
+                }
                 carry(&shared, &link, events).await;
                 shared.cluster.set_link(n, None);
                 shared.rooms.drop_relay(shared.cluster.me, n);
@@ -423,6 +427,7 @@ fn event(shared: &Arc<Shared>, link: &Arc<Link>, event: Event) {
             conn,
             payload,
         } => shared.sessions.signal(&identity, conn, payload),
+        Event::Members(who) => members::learn(shared, who),
     }
 }
 

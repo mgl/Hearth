@@ -36,10 +36,12 @@ mod backup;
 mod bots;
 mod calls;
 mod cards;
+mod condition;
 mod conversation;
 #[cfg(not(target_arch = "wasm32"))]
 mod detached;
 mod dialogs;
+mod door;
 mod events;
 mod faces;
 mod files;
@@ -86,7 +88,7 @@ pub(crate) use alerts::ToRead;
 pub(crate) use alerts::{About, Notices, whose};
 use calls::{SPEAKING, volume_slider};
 use conversation::COLUMN_W;
-use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
+use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help, typed};
 use faces::Faces;
 use files::{FileSlot, Lookup, Offers};
 use gpui_component::scroll::ScrollableElement;
@@ -127,7 +129,8 @@ actions!(
     ]
 );
 
-/// Narrower than that, the window shows the conversations or the open one.
+/// Narrower than that, the window shows the conversations or the open one. The
+/// bar of the relays changes nothing to it.
 const NARROW: f32 = 720. + relays::RAIL_W;
 
 /// Width of what shows, without the shadow around the window on Linux.
@@ -218,6 +221,9 @@ pub(crate) struct Start {
     pub(crate) ready: bool,
     /// All the relays, for the settings.
     pub(crate) relays: gpui::AnyView,
+    /// The name of the relay, which leads to the others while their bar is
+    /// hidden.
+    pub(crate) relay_menu: gpui::AnyView,
 }
 
 /// What it asks of the window, where the other relays are.
@@ -314,6 +320,11 @@ pub struct HearthApp {
     /// What can be shown, once known, in the dialog that asks.
     screens: Option<Vec<ScreenView>>,
     conn: ConnState,
+    /// Where we stand at a private relay, what we write to be let in, and who
+    /// uses it if we run it.
+    door: DoorView,
+    asking: Option<door::Asking>,
+    members: Vec<MemberInfo>,
     /// Why the last attempt to connect failed, until one works.
     trouble: Option<SharedString>,
     contacts: BTreeMap<IdentityKey, ContactView>,
@@ -395,6 +406,9 @@ pub struct HearthApp {
     aimed: text::Aimed,
     /// The picture seen on its own.
     viewer: Option<viewer::Viewer>,
+    /// The bar of the relays is beside this.
+    relay_bar: bool,
+    several_relays: bool,
     /// Which of the names offered for an `@`, or of the emojis for a `:`, is
     /// selected; `None` once they are refused.
     mention: Option<usize>,
@@ -422,6 +436,9 @@ pub struct HearthApp {
     max_file: Option<u64>,
     /// For how many seconds it keeps the messages of who is away.
     keep_messages: Option<u64>,
+    /// How it does, and what of it the user has closed.
+    relay_health: Health,
+    health_seen: Health,
     /// Files to save as soon as they arrive.
     save_when_ready: HashSet<MsgId>,
     /// What the antivirus says of those saved.
@@ -565,6 +582,9 @@ impl HearthApp {
             waking: Default::default(),
             screens: None,
             conn: ConnState::Connecting { attempt: 0 },
+            door: DoorView::default(),
+            asking: None,
+            members: Vec::new(),
             trouble: None,
             contacts: BTreeMap::new(),
             blocked: BTreeMap::new(),
@@ -615,6 +635,8 @@ impl HearthApp {
             menu: None,
             aimed: text::Aimed::default(),
             viewer: None,
+            relay_bar: false,
+            several_relays: false,
             mention: None,
             modal: None,
             settings: None,
@@ -636,6 +658,8 @@ impl HearthApp {
             asked: HashSet::new(),
             max_file: None,
             keep_messages: None,
+            relay_health: Health::default(),
+            health_seen: Health::default(),
             saving: HashMap::new(),
             scans: HashMap::new(),
             lookup: None,

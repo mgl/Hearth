@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Try Hearth alone, in one command: a relay on this computer, a few friends
+# Try Clos alone, in one command: a relay on this computer, a few friends
 # who write and talk by themselves, and the app. Nothing is kept: the profile
 # and the relay's data go when you close the app.
 #   scripts/demo.sh

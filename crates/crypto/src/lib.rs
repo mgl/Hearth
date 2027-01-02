@@ -1,4 +1,4 @@
-//! End-to-end cryptography for Hearth.
+//! End-to-end cryptography for Clos.
 //!
 //! Native builds take every primitive from `aws-lc-rs` (AWS-LC / BoringSSL
 //! lineage): AES-256-GCM uses AES-NI/VAES + CLMUL (or ARMv8 crypto extensions),

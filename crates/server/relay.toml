@@ -1,4 +1,4 @@
-# Hearth relay configuration, with the default of every setting.
+# Clos relay configuration, with the default of every setting.
 #
 # Keep only what you change, and start the relay with `--config relay.toml`.
 # A setting can also come from the environment (HEARTH_FILES_MAX_SIZE for
@@ -14,6 +14,11 @@
 # "Chess club". Empty: they show its address. People can give it another name
 # for themselves.
 name = ""
+
+# Only people who were let in may use the relay. Others can ask to join, from
+# their app: `hearth-server requests` shows them, and an operator can answer in
+# the app too. Those who already use the relay when it becomes private stay.
+private = false
 
 # Address and port, over UDP (QUIC) and TCP (networks that block UDP).
 listen = "0.0.0.0:7443"
@@ -31,6 +36,17 @@ max = 50_000
 per_ip = 32
 # New identities per day from one of these. Each device of a person is one.
 new_per_ip = 100
+# Hold clients to what Clos's apps do, for new connections: close those that
+# keep asking for what no app asks for, and limit how much sound and video one
+# person sends in a call, and how fast they can make others work. It does not
+# tell which program is at the other end: nothing can. Bots and other programs
+# that follow the protocol see no difference.
+check_clients = true
+# People who may wait for an answer at a private relay. Beyond it, or with 0,
+# nobody else can ask until some are answered.
+requests = 500
+# Requests to join per day from one of these addresses.
+requests_per_ip = 10
 
 [messages]
 # Disk space for the messages that wait for people who are away. Beyond it,
@@ -127,6 +143,16 @@ secret = ""
 # Each file is on two relays. When one of them has been gone this long, the
 # other copies its files to a third.
 copy_files_after = "5 minutes"
+
+[alerts]
+# Where to tell you, the operator, that something is full, slow or failing, and
+# that it is over: an address that a message can be posted to. Empty: only the
+# log says so. Whoever knows the address can write there: keep it to yourself.
+# `hearth-server try-alert` sends one, to see that it comes.
+url = ""
+# What it expects: "text" for ntfy and hearth-bot, "slack" also for Mattermost
+# and Rocket.Chat, or "discord".
+format = "text"
 
 [log]
 # error, warn, info, debug or trace; or per module: "info,quinn=warn".

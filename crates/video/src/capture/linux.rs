@@ -258,7 +258,7 @@ fn stream(
         }
         Target::Screen(node, fd) => (context.connect_fd_rc(fd, None).map_err(text)?, Some(node)),
     };
-    let stream = StreamRc::new(core, "Hearth", properties).map_err(text)?;
+    let stream = StreamRc::new(core, "Clos", properties).map_err(text)?;
     let _listener = stream
         .add_local_listener_with_user_data(Data {
             format: None,

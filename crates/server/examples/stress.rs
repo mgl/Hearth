@@ -320,7 +320,10 @@ impl Endpoints {
         let conn = e.connect(relay, "localhost")?.await?;
         let version = PROTOCOL_VERSION;
         let hello = match who {
-            None => ClientMsg::Anonymous { version },
+            None => ClientMsg::Anonymous {
+                version,
+                entry: None,
+            },
             Some(id) => {
                 let mut binding = [0; 32];
                 conn.export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, b"")
@@ -872,7 +875,8 @@ async fn calls(
             let media = async {
                 while let Ok(d) = c.conn.read_datagram().await {
                     let packet = &d[media::STAMP_LEN..];
-                    let sent = u64::from_be_bytes(packet[..8].try_into().expect("ours"));
+                    let sent = packet[media::HEADER_LEN..].first_chunk().expect("ours");
+                    let sent = u64::from_be_bytes(*sent);
                     delay.add(now().saturating_sub(sent));
                 }
             };
@@ -887,7 +891,8 @@ async fn calls(
                 while Instant::now() < end {
                     tick.tick().await;
                     let mut packet = vec![0; 160];
-                    packet[..8].copy_from_slice(&now().to_be_bytes());
+                    packet[0] = media::MediaKind::Voice as u8;
+                    packet[media::HEADER_LEN..][..8].copy_from_slice(&now().to_be_bytes());
                     sent += usize::from(conn.send_datagram(packet.into()).is_ok());
                 }
                 sent

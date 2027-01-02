@@ -1,5 +1,5 @@
 //! Discord names everything with a number that holds a date. Those given here
-//! come from the addresses of Hearth: the same after a restart.
+//! come from the addresses of Clos: the same after a restart.
 
 use hearth_crypto::prims::sha256;
 use std::collections::{HashMap, VecDeque};

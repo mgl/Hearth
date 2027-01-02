@@ -451,12 +451,12 @@ impl Away {
         let body = match cx.global::<Shell>().tray.is_there() {
             true => t!("You still get calls and messages. To quit, use its icon near the clock."),
             false => t!(
-                "You still get calls and messages. This desktop shows no icon for it: start Hearth \
+                "You still get calls and messages. This desktop shows no icon for it: start Clos \
                  again to see its window, and press %{key}+Q there to quit.",
                 key = COMMAND_KEY
             ),
         };
-        let title = t!("Hearth is still running");
+        let title = t!("Clos is still running");
         let mut places = 0..self.left.spaces.len();
         if let Some(i) = places.find(|i| self.left.at(*i).is_some())
             && let Some((client, kept)) = self.left.at(i)

@@ -1,4 +1,4 @@
-//! Hearth client core: everything except the UI.
+//! Clos client core: everything except the UI.
 
 // The browser build is single-threaded: shared state holds JS handles, which
 // are neither Send nor Sync, behind the same `Arc`s as on the desktop.
@@ -83,7 +83,10 @@ pub use group::Person;
 pub use hearth_crypto::safety::safety_number;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};
-pub use hearth_proto::{IdentityKey, WakeAddress, WakeKey, now_millis};
+pub use hearth_proto::{
+    Decision, Health, IdentityKey, MAX_ASKER_NAME, MAX_ASKER_NOTE, Maintenance, MemberInfo,
+    Outside, Standing, Trouble, WakeAddress, WakeKey, now_millis, short_code,
+};
 pub use hearth_video::Source;
 pub use photo::{Look, look};
 pub use picture::{Make, make_picture, preview};
@@ -326,7 +329,7 @@ fn assemble(
         st.start_on(s, cfg!(target_arch = "wasm32"))?;
     }
     let net = Arc::new(net::Net::new(st.proxy.clone()));
-    let anon = Arc::new(net::Net::new(st.proxy.clone()));
+    let anon = Arc::new(net::Net::anonymous(st.proxy.clone(), net.clone()));
     if let Some(r) = st.relay.as_ref().filter(|_| !st.removed) {
         net.set_target(r, Some(identity.clone()));
     }

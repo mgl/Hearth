@@ -17,7 +17,7 @@ the key at every message.
 
 - **PQXDH** is X3DH (signed prekey and one-time prekeys) with an ML-KEM-768 key
   next to the signed prekey, under the same signature. Where X3DH proves who
-  starts a session with X25519 identity keys, Hearth signs the handshake: see
+  starts a session with X25519 identity keys, Clos signs the handshake: see
   [what differs from Signal](../post-quantum/#what-differs-from-signal).
 - **The Double Ratchet** uses AES-256-GCM and padding to 64 bytes. A forged or
   corrupted message never changes the state. Skipped keys are capped (against
@@ -178,7 +178,7 @@ most 12 KiB, and refused if they are not JPEG images of that size.
 - **The lock** of a running app asks for the same passphrase, and hides what it
   shows and what notifications say. The app goes on behind it, so its keys stay in
   memory: the lock stops someone at the screen, not someone who can read the memory
-  of the computer. Quit Hearth for that.
+  of the computer. Quit Clos for that.
 - **Desktop**: writes are atomic (fsync then rename). An exclusive lock
   stops two instances from making the ratchets diverge.
 - **Browser**: IndexedDB (state and key in one transaction per save) and a

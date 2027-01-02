@@ -1,8 +1,11 @@
 use anyhow::Context as _;
 use clap::Parser;
-use hearth_server::config::{Config, DEFAULTS, LogFormat, Sources};
+use hearth_server::config::{Config, DEFAULTS, LogFormat, Sources, parse_duration};
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::time::Duration;
+
+mod commands;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -10,7 +13,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// How often the configuration and the certificate files are read again.
 const RELOAD_EVERY: Duration = Duration::from_secs(5);
 
-/// Hearth relay server (untrusted, account-less, E2E-only).
+/// Clos relay server (untrusted, account-less, E2E-only).
 ///
 /// Without options it runs with the defaults, which `hearth-server config
 /// --default` prints and documents.
@@ -42,6 +45,53 @@ enum Command {
         #[arg(long)]
         default: bool,
     },
+    /// Show how the relay that runs here does. Ends with 1 if something is
+    /// wrong, and 2 if it does not run.
+    Status {
+        /// For other programs.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Tell everyone in their app that the relay will stop.
+    Maintenance {
+        /// When, for example "2 hours"; now unless said.
+        #[arg(long, value_parser = parse_duration, conflicts_with = "over")]
+        starts_in: Option<Duration>,
+        /// For how long at most, for example "30 minutes".
+        #[arg(long, value_parser = parse_duration, required_unless_present = "over")]
+        lasts: Option<Duration>,
+        /// A few words for the people who use the relay.
+        #[arg(long, default_value = "", hide_default_value = true)]
+        note: String,
+        /// It is over, or will not be.
+        #[arg(long, conflicts_with_all = ["lasts", "note"])]
+        over: bool,
+    },
+    /// Copy the certificate and the keys of the relay, which the apps know it
+    /// by, to a folder. Messages and files are not in it.
+    Backup { folder: PathBuf },
+    /// Send an alert to `alerts.url`, to see that it comes.
+    TryAlert,
+    /// Show who asks to join a private relay, each with a code.
+    Requests,
+    /// Show the members of a private relay.
+    Members,
+    /// Let in the one who has this code.
+    Accept {
+        code: String,
+        /// They may answer requests too, in their app.
+        #[arg(long)]
+        operator: bool,
+    },
+    /// Do not let in the one who has this code, or no more.
+    #[command(visible_alias = "remove")]
+    Refuse {
+        #[arg(required_unless_present = "all")]
+        code: Option<String>,
+        /// All those who ask to join: after a flood of false requests.
+        #[arg(long, conflicts_with = "code")]
+        all: bool,
+    },
 }
 
 fn key_value(s: &str) -> Result<(String, String), String> {
@@ -67,22 +117,26 @@ fn env(name: &str) -> Option<String> {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
     use tracing_subscriber::Layer as _;
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
 
-    let args = Args::parse();
+    let mut args = Args::parse();
     if let Some(Command::Config { default: true }) = args.command {
         print!("{DEFAULTS}");
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
-    let show = args.command.is_some();
+    let command = args.command.take();
     let sources = args.sources();
     let (settings, config) = sources.read(env)?;
-    if show {
-        print!("{settings}");
-        return Ok(());
+    match command {
+        None => {}
+        Some(Command::Config { .. }) => {
+            print!("{settings}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some(command) => return commands::run(command, &config).await,
     }
     // like the rest of the log: in its format, and counted
     std::panic::set_hook(Box::new(|info| tracing::error!("{info}")));
@@ -129,7 +183,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(o) = otel {
         o.shutdown();
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 /// What clients need, whatever the level of the log. Not among lines of JSON,

@@ -24,6 +24,8 @@ grep -q '"listening on' <<<"$(docker logs "$r" 2>&1)" || fail "relay did not sta
 # the TLS/TCP fallback answers (TLS with the relay's own certificate)
 tls=$(timeout 5 openssl s_client -connect 127.0.0.1:17443 </dev/null 2>/dev/null || true)
 grep -q "Server certificate" <<<"$tls" || fail "relay TCP listener does not answer TLS"
+# the commands of the operator reach it; 1: something is wrong with this machine
+docker exec "$r" hearth-server status || [[ $? == 1 ]] || fail "hearth-server status does not reach the relay"
 echo "OK: relay listens (QUIC and TLS/TCP), non-root, read-only"
 
 for _ in $(seq 50); do

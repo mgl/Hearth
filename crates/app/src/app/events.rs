@@ -76,9 +76,12 @@ impl HearthApp {
             } => {
                 self.display_name = display_name;
                 self.faces.set_me(picture);
+                self.name_known_at_door(window, cx);
             }
             Event::Relay(r) => self.relay = Some(r),
             Event::RelayNames(n) => self.relay_names = n,
+            Event::Door(d) => self.door_changed(d, window, cx),
+            Event::Members(all) => self.members = all,
             Event::Passphrase(on) => {
                 self.passphrase = on;
                 cx.emit(Asked::LockChanged);
@@ -89,7 +92,7 @@ impl HearthApp {
                 tracing::debug!("ui: passphrase {}", if on { "set" } else { "removed" });
                 window.push_notification(
                     Notification::success(if on {
-                        t!("Passphrase set: Hearth asks for it at each start.")
+                        t!("Passphrase set: Clos asks for it at each start.")
                     } else {
                         t!("Passphrase removed.")
                     }),
@@ -235,6 +238,7 @@ impl HearthApp {
             Event::File { conv, id, data } => self.on_file(conv, id, data, window, cx),
             Event::MaxFile(max) => self.max_file = Some(max),
             Event::KeepsMessages(secs) => self.keep_messages = Some(secs),
+            Event::RelayHealth(h) => self.relay_does(h),
             Event::KeepsFiles(secs) => self.keep_files = Some(secs),
             Event::Away { from, to } => self.tell_away(from, to, window, cx),
             Event::FileSaved { id, .. } => {
@@ -372,6 +376,7 @@ impl HearthApp {
         crate::i18n::saved(settings.language.clone());
         self.use_settings(settings, window, cx);
         self.start.ready = true;
+        self.door_changed(s.door, window, cx);
         self.ask_name(window, cx);
         #[cfg(target_arch = "wasm32")]
         if self.is_set_up() {

@@ -1,4 +1,4 @@
-//! Wire protocol shared by the Hearth relay server and clients.
+//! Wire protocol shared by the Clos relay server and clients.
 //!
 //! The server is an *untrusted* relay: everything it routes is end-to-end
 //! encrypted by the clients, then sealed again so that the relay sees
@@ -114,8 +114,22 @@ pub type BlobId = [u8; 16];
 /// Version 23: roles, restricted channels, voice rooms and moderation in
 /// groups. Version 24: bots. Version 25: each recipient of a group message gets
 /// their own [`Tag`], and a group is told what changed in it. Version 26: cards,
-/// buttons, menus and forms of bots, and roles that they give.
-pub const PROTOCOL_VERSION: u16 = 26;
+/// buttons, menus and forms of bots, and roles that they give. Version 27:
+/// relays say how they do ([`Health`]). Version 28: private relays
+/// ([`Outside`]).
+pub const PROTOCOL_VERSION: u16 = 28;
+/// The longest name, and note, of someone who asks to join a private relay, in
+/// characters.
+pub const MAX_ASKER_NAME: usize = 48;
+pub const MAX_ASKER_NOTE: usize = 300;
+/// How long an anonymous connection has to show that it is a member's, in
+/// seconds.
+pub const ENTRY_GRACE_SECS: u64 = 60;
+/// The most members in one [`ServerMsg::Members`]: it fits a frame.
+pub const MEMBERS_PAGE: usize = 100;
+/// The most devices that someone names in [`ClientMsg::MyDevices`]: all of
+/// theirs, and the address of a link code.
+pub const MAX_OWN_DEVICES: usize = 16;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
 /// What every client says it speaks over QUIC, as a browser on a web site
@@ -397,8 +411,10 @@ pub enum ClientMsg {
     /// nothing else but [`ClientMsg::Ping`]: anything on the wrong kind of
     /// connection is refused with [`ErrorCode::BadRequest`]. Answered by a
     /// [`ServerMsg::Welcome`] with nothing in it.
+    /// A private relay wants an `entry` ([`ServerMsg::Entry`]).
     Anonymous {
         version: u16,
+        entry: Option<Token>,
     },
     /// Grant this identity upload tokens, at most [`TOKEN_BATCH`]: blinded
     /// nonces, answered by [`ServerMsg::Tokens`].
@@ -438,6 +454,110 @@ pub enum ClientMsg {
     /// joining it. Without us, their pictures no longer come; the sound of a
     /// screen still does.
     WatchVideos(bool),
+    /// On an anonymous connection: we are a member, one that the relay cannot
+    /// tell from the others. In answer to [`ServerMsg::Entry`].
+    Enter {
+        token: Token,
+    },
+    /// Grant this member entry tokens, at most [`TOKEN_BATCH`], answered by
+    /// [`ServerMsg::Tokens`]: each opens one anonymous connection.
+    GetEntries {
+        req: u32,
+        blinded: Vec<[u8; 32]>,
+    },
+    /// Ask the operators of a private relay to let us in. They read both.
+    AskToJoin {
+        name: String,
+        note: String,
+    },
+    /// A member vouches for us: we have what they told the hash of in
+    /// [`ClientMsg::MyDevices`].
+    Vouched {
+        ticket: [u8; 32],
+    },
+    /// The other devices of this member, in place of any that they named
+    /// before, and the SHA-256 of a ticket for one whose identity they do not
+    /// know yet.
+    MyDevices {
+        devices: Vec<IdentityKey>,
+        ticket: Option<[u8; 32]>,
+    },
+    /// By an operator: who asks to join, or who was let in or not, from the
+    /// one after `after` on. Answered by [`ServerMsg::Members`].
+    GetMembers {
+        req: u32,
+        after: Option<IdentityKey>,
+    },
+    /// By an operator; answered by [`ServerMsg::Decided`].
+    Decide {
+        req: u32,
+        who: IdentityKey,
+        what: Decision,
+    },
+    /// By an operator: no to all those who wait, after a flood of requests.
+    /// Answered by [`ServerMsg::Decided`].
+    RefuseAll {
+        req: u32,
+    },
+}
+
+/// What an operator of a private relay does with someone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Decision {
+    Accept,
+    /// Not let in, or no more.
+    Refuse,
+    /// Let in, and may decide too.
+    Operator,
+}
+
+/// Where someone stands at a private relay that does not let them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outside {
+    /// They may ask.
+    Unknown,
+    /// They asked.
+    Waiting,
+    Refused,
+    /// Too many ask: later.
+    Crowded,
+}
+
+/// Someone, as the operators of a private relay see them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberInfo {
+    /// Of the device they asked with.
+    pub id: IdentityKey,
+    /// What they wrote, empty if they were there before the relay was private.
+    pub name: String,
+    pub note: String,
+    /// When they asked, or came, ms.
+    pub since: u64,
+    pub standing: Standing,
+    /// Their other devices.
+    pub devices: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Standing {
+    Waiting,
+    Refused,
+    Member,
+    Operator,
+}
+
+impl Standing {
+    /// Whether they are let in.
+    pub fn is_in(self) -> bool {
+        matches!(self, Self::Member | Self::Operator)
+    }
+}
+
+/// The start of an identity, short enough to be read aloud: how someone who
+/// asks to join and an operator know that they speak of the same.
+pub fn short_code(id: &IdentityKey) -> String {
+    let code = hex(&id[..4]).to_uppercase();
+    format!("{}-{}", &code[..4], &code[4..])
 }
 
 /// The right to upload [`TOKEN_BYTES`], once. The relay can tell that it
@@ -489,6 +609,43 @@ pub enum ErrorCode {
     NetworkLimit,
     /// The relay wakes no device at such an address.
     NoWaking,
+    /// Only the operators of a private relay may.
+    NotOperator,
+}
+
+/// What is wrong with a relay, for the people who use it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Trouble {
+    /// Everything takes longer.
+    Slow,
+    /// It takes no more messages for those who are away.
+    MessagesFull,
+    /// It takes no more files.
+    FilesFull,
+    /// It can store nothing for now.
+    NotStoring,
+}
+
+/// The operator will stop the relay, or did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Maintenance {
+    /// Unix times, in ms. It may be over before.
+    pub start: u64,
+    pub end: u64,
+    /// What the operator has to say about it, at most [`MAX_NOTE`]
+    /// characters; may be empty.
+    pub note: String,
+}
+
+/// The longest [`Maintenance::note`], in characters.
+pub const MAX_NOTE: usize = 200;
+
+/// How a relay does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Health {
+    /// What matters most, if several things go wrong.
+    pub trouble: Option<Trouble>,
+    pub maintenance: Option<Maintenance>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -516,6 +673,9 @@ pub enum ServerMsg {
         wake_key: Option<WakeKey>,
         /// Where it wakes us.
         wake: Option<Box<WakeAddress>>,
+        /// What we are at a private relay; `None` at one that is not, and on
+        /// an anonymous connection.
+        standing: Option<Standing>,
     },
     Bundle {
         req: u32,
@@ -618,6 +778,37 @@ pub enum ServerMsg {
     Signal {
         payload: Bytes,
     },
+    /// To those signed in: after the [`ServerMsg::Welcome`] unless all is
+    /// well, then at each change.
+    Health(Health),
+    /// In place of a [`ServerMsg::Welcome`], which follows once we are let
+    /// in: this relay is private. Sent again whenever it changes. Until then
+    /// it takes [`ClientMsg::AskToJoin`], [`ClientMsg::Vouched`] and pings.
+    Outside {
+        /// Of the relay.
+        name: String,
+        state: Outside,
+    },
+    /// On an anonymous connection to a private relay: it wants a
+    /// [`ClientMsg::Enter`], with a token made with `key`, within
+    /// [`ENTRY_GRACE_SECS`]. Instead of the welcome, or later, once someone
+    /// was removed.
+    Entry {
+        key: [u8; 32],
+    },
+    Members {
+        req: u32,
+        members: Vec<MemberInfo>,
+        /// There are others after these.
+        more: bool,
+    },
+    Decided {
+        req: u32,
+    },
+    /// To the operators of a private relay: so many wait for an answer.
+    Asking {
+        waiting: u32,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -671,6 +862,39 @@ mod tests {
     #[test]
     fn hex_has_two_lowercase_digits_a_byte() {
         assert_eq!(hex(&[0x00, 0xab, 0x10, 0xff]), "00ab10ff");
+    }
+
+    #[test]
+    fn a_short_code_is_the_start_of_an_identity() {
+        let mut id = [0; 32];
+        id[..5].copy_from_slice(&[0x0a, 0xf1, 0x22, 0x3c, 0xff]);
+        assert_eq!(short_code(&id), "0AF1-223C");
+    }
+
+    #[test]
+    fn members_and_operators_are_in() {
+        use Standing::*;
+        let all = [Waiting, Refused, Member, Operator];
+        assert_eq!(all.map(Standing::is_in), [false, false, true, true]);
+    }
+
+    #[test]
+    fn a_page_of_members_fits_a_frame() {
+        let all = '\u{10ffff}';
+        let m = MemberInfo {
+            id: [255; 32],
+            name: [all; MAX_ASKER_NAME].iter().collect(),
+            note: [all; MAX_ASKER_NOTE].iter().collect(),
+            since: u64::MAX,
+            standing: Standing::Operator,
+            devices: u32::MAX,
+        };
+        let page = ServerMsg::Members {
+            req: u32::MAX,
+            members: vec![m; MEMBERS_PAGE],
+            more: true,
+        };
+        assert!(encode(&page).unwrap().len() < MAX_FRAME);
     }
 
     /// The limits are part of the protocol: both ends must agree on them.

@@ -156,7 +156,7 @@ impl DeviceLink {
     }
 }
 
-/// Any link that Hearth opens.
+/// Any link that Clos opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
     Contact(Invite),

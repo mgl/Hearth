@@ -1,6 +1,6 @@
 # Security policy
 
-Hearth is end-to-end encrypted chat and voice. Vulnerability reports are very
+Clos is end-to-end encrypted chat and voice. Vulnerability reports are very
 welcome.
 
 ## Reporting a vulnerability

@@ -11,8 +11,9 @@ use super::*;
 use crate::boot::{Boot, Opened, Opener};
 use gpui::Focusable;
 use gpui_component::dialog::{Dialog, DialogFooter};
-use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu};
+use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use std::cell::Cell;
+use std::rc::Rc;
 
 mod backups;
 #[cfg(not(target_arch = "wasm32"))]
@@ -73,6 +74,35 @@ impl Seen {
             State::Offline | State::Online => t!("No relay set").into(),
             _ => t!("Opening profile…").into(),
         })
+    }
+
+    fn is_open(&self) -> bool {
+        matches!(self.state, State::Offline | State::Online)
+    }
+
+    /// A call first, then what is wrong.
+    fn mark(&self, p: Pal) -> Option<(I, Hsla)> {
+        match self.state {
+            _ if self.call || self.ringing => Some((I::Phone, p.success)),
+            State::Locked => Some((I::Lock, p.muted_fg)),
+            State::Failed | State::Offline => Some((I::WifiOff, p.danger)),
+            State::Opening | State::Online => None,
+        }
+    }
+
+    /// The initials of its name, or an icon while it has none.
+    fn emblem(&self, size: f32, p: Pal) -> Div {
+        match &self.title {
+            // the first letters of an address say nothing
+            Some(title) if title.parse::<std::net::IpAddr>().is_err() => emblem(title, size),
+            _ => h_flex()
+                .flex_none()
+                .size(px(size))
+                .justify_center()
+                .rounded(px((size * 0.3).round()))
+                .bg(p.muted_fg.opacity(0.18))
+                .child(icon(I::Server, (size * 0.5).round(), p.muted_fg)),
+        }
     }
 }
 
@@ -137,6 +167,17 @@ enum Modal {
 /// The list of the relays in the settings, which are drawn by one of them.
 struct List(gpui::WeakEntity<Relays>);
 
+/// What is above the conversations while the rail is hidden.
+struct Head(gpui::WeakEntity<Relays>);
+
+impl Render for Head {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Pal::of(cx);
+        let drawn = self.0.update(cx, |all, cx| all.render_head(p, cx));
+        div().w_full().children(drawn.ok().flatten())
+    }
+}
+
 impl Render for List {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
@@ -150,6 +191,8 @@ pub(crate) struct Relays {
     opener: Opener,
     spaces: Vec<Space>,
     current: usize,
+    /// The rail shows.
+    rail: bool,
     /// Why there is none.
     failed: Option<SharedString>,
     /// Links to follow once all the profiles are open.
@@ -198,6 +241,11 @@ impl Relays {
             cx.observe(&entity, |_, _, cx| cx.notify()).detach();
             List(this)
         });
+        let this = cx.weak_entity();
+        let head = cx.new(|cx| {
+            cx.observe(&entity, |_, _, cx| cx.notify()).detach();
+            Head(this)
+        });
         let links = launch.links;
         let links = cx.spawn_in(window, async move |this, cx| {
             while let Ok(link) = links.recv().await {
@@ -243,10 +291,12 @@ impl Relays {
                 on_start: launch.on_start,
                 together,
                 relays: list.into(),
+                relay_menu: head.into(),
                 passphrase: launch.passphrase,
             },
             spaces: Vec::new(),
             current: 0,
+            rail: false,
             failed: None,
             links: Vec::new(),
             modal: None,
@@ -286,7 +336,7 @@ impl Relays {
             Err(e) => {
                 tracing::error!("hearth: could not start: {e:#}");
                 let e = format!("{e:#}");
-                self.failed = Some(t!("Hearth could not start: %{error}", error = e).into());
+                self.failed = Some(t!("Clos could not start: %{error}", error = e).into());
             }
         }
         cx.notify();
@@ -399,13 +449,14 @@ impl Relays {
         let unread = self.spaces.iter().map(|s| s.seen.unread).sum();
         if std::mem::replace(&mut self.unread, unread) != unread {
             window.set_window_title(&match unread {
-                0 => "Hearth".into(),
-                n => format!("({n}) Hearth"),
+                0 => "Clos".into(),
+                n => format!("({n}) Clos"),
             });
         }
         if changed {
             cx.notify();
         }
+        self.fit_rail(cx);
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.show_tray(cx);
@@ -437,7 +488,38 @@ impl Relays {
         self.spaces[i]
             .boot
             .update(cx, |b, cx| b.come(listing, window, cx));
+        self.fit_rail(cx);
         cx.notify();
+    }
+
+    /// Show the rail or not, and have the relay on screen know.
+    fn fit_rail(&mut self, cx: &mut Context<Self>) {
+        let Some(space) = self.spaces.get(self.current) else {
+            return;
+        };
+        // the same for all
+        let mut apps = self.spaces.iter().filter_map(|s| s.app(cx));
+        let bar = apps.next().map(|a| a.read(cx).preferences.relay_bar);
+        // what is there then has no name to click
+        let closed = matches!(space.look(cx).state, State::Locked | State::Failed);
+        let several = self.spaces.len() > 1;
+        let rail = shows_rail(bar.unwrap_or_default(), several, closed);
+        let app = space.app(cx).cloned();
+        if std::mem::replace(&mut self.rail, rail) != rail {
+            cx.notify();
+        }
+        if let Some(app) = app {
+            let knows = {
+                let app = app.read(cx);
+                (app.relay_bar, app.several_relays) == (rail, several)
+            };
+            if !knows {
+                app.update(cx, |app, cx| {
+                    (app.relay_bar, app.several_relays) = (rail, several);
+                    cx.notify();
+                });
+            }
+        }
     }
 
     /// The relay chosen in the rail: out of the settings too.
@@ -599,7 +681,7 @@ impl Relays {
 
     fn full(window: &mut Window, cx: &mut Context<Self>) {
         let full = t!(
-            "Hearth stays on %{max} relays at most. Remove one first.",
+            "Clos stays on %{max} relays at most. Remove one first.",
             max = MAX_RELAYS
         );
         window.push_notification(Notification::warning(full), cx);
@@ -909,7 +991,7 @@ impl Relays {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + use<> {
         let view = cx.entity();
         let (profile, seen) = (self.spaces[i].profile.clone(), &self.spaces[i].seen);
-        let open = matches!(seen.state, State::Offline | State::Online);
+        let open = seen.is_open();
         let removable = self.spaces.len() > 1 && (open || seen.state == State::Locked);
         let last = i + 1 == self.spaces.len();
         type Do = fn(&mut Relays, &str, &mut Window, &mut Context<Relays>);
@@ -952,7 +1034,7 @@ impl Relays {
         let Some(app) = space.app(cx) else {
             return vec![match space.seen.state {
                 State::Failed => t!("This profile does not open.").into(),
-                State::Locked => t!("Hearth is locked").into(),
+                State::Locked => t!("Clos is locked").into(),
                 _ => t!("Opening profile…").into(),
             }];
         };
@@ -994,19 +1076,104 @@ impl Relays {
             )
     }
 
-    /// The initials of its name, or an icon while it has none.
-    fn emblem(&self, i: usize, size: f32, p: Pal) -> Div {
-        match &self.spaces[i].seen.title {
-            // the first letters of an address say nothing
-            Some(title) if title.parse::<std::net::IpAddr>().is_err() => emblem(title, size),
-            _ => h_flex()
-                .flex_none()
-                .size(px(size))
-                .justify_center()
-                .rounded(px((size * 0.3).round()))
-                .bg(p.muted_fg.opacity(0.18))
-                .child(icon(I::Server, (size * 0.5).round(), p.muted_fg)),
+    /// The name of the relay on screen, which opens the list of them.
+    fn render_head(&self, p: Pal, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let title = self.spaces.get(self.current)?.seen.title();
+        let others = self.spaces.iter().enumerate();
+        let others = others.filter(|(i, _)| *i != self.current);
+        let unread = others.map(|(_, s)| s.seen.unread).sum();
+        let button = Button::new("relay-head")
+            .ghost()
+            .w_full()
+            .h(scaled(40.))
+            .px_2()
+            .accessibility_label(with_unread(&title, unread))
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .text_color(p.side_fg)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(div().min_w_0().truncate().child(title))
+                    .child(icon(I::ChevronDown, 14., p.muted_fg).flex_none())
+                    .child(div().flex_1())
+                    .when(unread > 0, |d| d.child(count_pill(unread, p))),
+            );
+        Some(button.dropdown_menu_with_anchor(gpui::Anchor::TopLeft, self.list_menu(cx)))
+    }
+
+    /// What the rail has, in a menu.
+    fn list_menu(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + use<> {
+        type Do = Rc<dyn Fn(&mut Relays, &mut Window, &mut Context<Relays>)>;
+        let view = cx.weak_entity();
+        move |menu, _, cx| {
+            let Some(all) = view.upgrade() else {
+                return menu;
+            };
+            let p = Pal::of(cx);
+            let does = |item: PopupMenuItem, act: Do| {
+                let view = view.clone();
+                item.on_click(move |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| act(this, window, cx));
+                })
+            };
+            let this = all.read(cx);
+            let relays = (0..this.spaces.len()).map(|i| {
+                let profile = this.spaces[i].profile.clone();
+                let go = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    if let Some(i) = this.place(&profile) {
+                        this.choose(i, window, cx);
+                    }
+                };
+                does(this.menu_row(i, p), Rc::new(go))
+            });
+            let menu = relays.fold(menu.min_w(px(240.)).max_w(px(300.)), PopupMenu::item);
+            let add = menus::item(I::Plus, t!("Add a relay"));
+            let add = does(add, Rc::new(|this, w, cx| this.open_add(None, w, cx)));
+            let rename = menus::item(I::Pencil, t!("Rename…"));
+            let rename = rename.disabled(!this.spaces[this.current].seen.is_open());
+            let rename = does(
+                rename,
+                Rc::new(|this, window, cx| {
+                    let profile = this.spaces[this.current].profile.clone();
+                    this.open_rename(&profile, window, cx)
+                }),
+            );
+            menu.separator().item(rename).item(add)
         }
+    }
+
+    /// A relay in that menu, as the rail would show it.
+    fn menu_row(&self, i: usize, p: Pal) -> PopupMenuItem {
+        let seen = self.spaces[i].seen.clone();
+        let (title, unread, selected) = (seen.title(), seen.unread, i == self.current);
+        let label = with_unread(&title, unread);
+        let row = PopupMenuItem::element(move |_, _| {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .h(scaled(38.))
+                .gap_2()
+                .child(seen.emblem(24., p))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .child(title.clone()),
+                )
+                .children(seen.mark(p).map(|(what, color)| icon(what, 14., color)))
+                .when(unread > 0, |d| d.child(count_pill(unread, p)))
+        });
+        row.accessibility_label(label).checked(selected)
+    }
+
+    fn emblem(&self, i: usize, size: f32, p: Pal) -> Div {
+        self.spaces[i].seen.emblem(size, p)
     }
 
     fn render_relay(&self, i: usize, p: Pal, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1028,18 +1195,11 @@ impl Relays {
             .rounded_r_full()
             .bg(p.side_fg);
         let face = self.emblem(i, RELAY, p);
-        // a call first, then what is wrong
-        let mark = match seen.state {
-            _ if seen.call || seen.ringing => Some((I::Phone, p.success)),
-            State::Locked => Some((I::Lock, p.muted_fg)),
-            State::Failed | State::Offline => Some((I::WifiOff, p.danger)),
-            State::Opening | State::Online => None,
-        };
         let ring = |d: Div| {
             let ring = div().absolute().p(px(2.)).rounded_full().bg(p.side);
             ring.child(d)
         };
-        let mark = mark.map(|(what, color)| {
+        let mark = seen.mark(p).map(|(what, color)| {
             let mark = h_flex()
                 .size(px(16.))
                 .justify_center()
@@ -1163,6 +1323,15 @@ fn field_of(
     })
 }
 
+/// Whether the rail shows; `closed`: the relay on screen is not open.
+fn shows_rail(bar: RelayBar, several: bool, closed: bool) -> bool {
+    match bar {
+        RelayBar::WhenSeveral => several,
+        RelayBar::Always => true,
+        RelayBar::Never => several && closed,
+    }
+}
+
 /// Where the one at `i` is, after `a` and `b` changed places.
 fn moved(i: usize, a: usize, b: usize) -> usize {
     match i {
@@ -1205,7 +1374,8 @@ impl Render for Relays {
         // conversations
         let lists = app.as_ref().is_none_or(|a| a.read(cx).shows_list());
         let locked = self.locked(cx);
-        let rail = (!locked && (lists || !is_narrow(window))).then(|| self.render_rail(p, cx));
+        let rail = (self.rail && !locked && (lists || !is_narrow(window)))
+            .then(|| self.render_rail(p, cx));
         let content = match space {
             Some(s) => s.boot.clone().into_any_element(),
             None => v_flex()
@@ -1301,6 +1471,17 @@ mod tests {
     #[test]
     fn the_relay_on_screen_stays_there_when_places_change() {
         assert_eq!([0, 1, 2, 3].map(|i| moved(i, 1, 2)), [0, 2, 1, 3]);
+    }
+
+    #[test]
+    fn the_rail_shows_with_several_relays_or_as_asked() {
+        use RelayBar::*;
+        let shown =
+            |bar| [(false, false), (true, false), (true, true)].map(|(s, c)| shows_rail(bar, s, c));
+        assert_eq!(shown(WhenSeveral), [false, true, true]);
+        assert_eq!(shown(Always), [true; 3]);
+        // there is no other way out of a relay that does not open
+        assert_eq!(shown(Never), [false, false, true]);
     }
 
     #[test]

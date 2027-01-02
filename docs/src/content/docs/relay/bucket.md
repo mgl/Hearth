@@ -19,7 +19,7 @@ secret = "/etc/hearth/bucket-secret" # a file with the secret of the key
 - **All the relays of a service** use the same bucket. A file is then in one
   place rather than on two of them.
 - **The key** needs to list the bucket, and to read, write and delete objects
-  in it. Nothing else should have access: give Hearth a bucket of its own,
+  in it. Nothing else should have access: give Clos a bucket of its own,
   closed to the public.
 - **What it holds** is encrypted by the apps. The provider sees the size of
   each file and when it is sent and fetched, but only from the relays: not by

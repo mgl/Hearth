@@ -241,6 +241,32 @@ async fn http(to: std::net::SocketAddr, path: &str, body: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bot_asks_a_private_relay_to_join() {
+    let dir = folder("door");
+    let private = hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        private: true,
+        ..Default::default()
+    };
+    let relay = hearth_server::start(private).await.unwrap();
+    let at = relay.addr.to_string();
+    let ann = Peer::start(&at, &dir, "Ann");
+    let bot = Running::start(&dir, &config(&at, &ann, "")).await;
+    let asks = async {
+        loop {
+            if let [one] = relay.members().as_slice() {
+                break (one.name.clone(), one.note.clone());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let asks = tokio::time::timeout(Duration::from_secs(30), asks).await;
+    assert_eq!(asks.unwrap(), ("Echo Bot".into(), "bot".into()));
+    bot.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_bot_among_people() {
     let dir = folder("people");
     let (_relay, at) = relay().await;

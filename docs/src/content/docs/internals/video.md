@@ -54,7 +54,7 @@ and gets another one.
 - **AV1 on the processor**: libaom encodes, with the settings WebRTC uses for
   calls. [rav1d](https://github.com/memorysafety/rav1d), the Rust port of dav1d,
   decodes: what comes from others is better read by Rust. The last release of
-  rav1d, 1.1.0, stops the program on some malformed frames, so Hearth uses
+  rav1d, 1.1.0, stops the program on some malformed frames, so Clos uses
   `turbo-dom-rav1d`, the same code with that fixed. If the decoder panics on
   a frame, that video ends and nothing else does. In a debug build run with
   `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder otherwise
@@ -215,7 +215,7 @@ own sound out, since the others would hear their own voices come back:
 
 | | How | What is heard |
 |---|---|---|
-| Linux | PipeWire: the output of each other program is linked to a stream of Hearth's | All the other programs, even when a window is shared: the portal does not say whose it is |
+| Linux | PipeWire: the output of each other program is linked to a stream of Clos's | All the other programs, even when a window is shared: the portal does not say whose it is |
 | Windows | The loopback of WASAPI for a process, on Windows 11 and on Windows 10 since version 2004 | All the other programs; for a window, its program alone |
 | macOS | ScreenCaptureKit, without the sound of the app | All the other programs |
 
@@ -254,7 +254,7 @@ cargo test --release -p hearth-client --test weak_network beside_a_camera -- --n
 ## Known limits
 
 - Capture on macOS compiles, and was never run on a real machine. On Windows,
-  screens and their sound were tried on one; cameras too, but before Hearth
+  screens and their sound were tried on one; cameras too, but before Clos
   read them itself.
 - With speakers, the microphone of who shares a screen also picks up the sound
   shared, and the echo canceller, which only knows the voices of the call,

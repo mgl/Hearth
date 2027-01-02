@@ -187,48 +187,56 @@ impl Drop for RecvChain {
 }
 
 impl RecvChain {
-    fn decrypt(
-        &mut self,
-        me: &IdentityKey,
-        Tagged { message: m, tag }: &Tagged,
-    ) -> Result<Vec<u8>> {
-        let ours = Tagger {
-            key: self.reader_key,
-            message: m.digest(),
-        };
-        if ours.tag(me) != *tag {
-            return Err(CryptoError::BadSignature);
-        }
-        let ad = m.aad();
-        let mut mk = if m.iteration < self.iteration {
-            let pos = self
-                .skipped
-                .iter()
-                .position(|(i, _)| *i == m.iteration)
-                .ok_or(CryptoError::Duplicate)?;
-            self.skipped.remove(pos).unwrap().1
-        } else {
-            if m.iteration - self.iteration > MAX_FORWARD {
-                return Err(CryptoError::TooManySkipped);
-            }
-            for i in self.iteration..m.iteration {
-                let (next, mk) = kdf_ck(&self.chain_key);
-                self.skipped.push_back((i, mk));
-                if self.skipped.len() > MAX_SKIPPED {
-                    self.skipped.pop_front();
-                }
-                self.chain_key = next;
-            }
-            self.iteration = m.iteration;
-            let (next, mk) = kdf_ck(&self.chain_key);
-            self.chain_key = next;
-            self.iteration += 1;
-            mk
-        };
-        let r = open_with_message_key(&mk, &ad, &m.ciphertext);
-        mk.zeroize();
-        unpad(r?)
+    fn decrypt(&mut self, me: &IdentityKey, tagged: &Tagged) -> Result<Vec<u8>> {
+        step(self, me, tagged)
     }
+}
+
+/// The key kept for `iteration`, which is not kept any more. The proofs of
+/// [`step`] take this for what it does.
+fn kept(skipped: &mut VecDeque<(u32, [u8; 32])>, iteration: u32) -> Option<[u8; 32]> {
+    let pos = skipped.iter().position(|(i, _)| *i == iteration)?;
+    Some(skipped.remove(pos).unwrap().1)
+}
+
+/// [`RecvChain::decrypt`]. Proved in Lean, from this code: see
+/// `formal/README.md`.
+fn step(
+    chain: &mut RecvChain,
+    me: &IdentityKey,
+    Tagged { message: m, tag }: &Tagged,
+) -> Result<Vec<u8>> {
+    let ours = Tagger {
+        key: chain.reader_key,
+        message: m.digest(),
+    };
+    if ours.tag(me) != *tag {
+        return Err(CryptoError::BadSignature);
+    }
+    let ad = m.aad();
+    let mut mk = if m.iteration < chain.iteration {
+        kept(&mut chain.skipped, m.iteration).ok_or(CryptoError::Duplicate)?
+    } else {
+        if m.iteration - chain.iteration > MAX_FORWARD {
+            return Err(CryptoError::TooManySkipped);
+        }
+        for i in chain.iteration..m.iteration {
+            let (next, mk) = kdf_ck(&chain.chain_key);
+            chain.skipped.push_back((i, mk));
+            if chain.skipped.len() > MAX_SKIPPED {
+                chain.skipped.pop_front();
+            }
+            chain.chain_key = next;
+        }
+        chain.iteration = m.iteration;
+        let (next, mk) = kdf_ck(&chain.chain_key);
+        chain.chain_key = next;
+        chain.iteration += 1;
+        mk
+    };
+    let r = open_with_message_key(&mk, &ad, &m.ciphertext);
+    mk.zeroize();
+    unpad(r?)
 }
 
 /// Receiving sender keys of all groups / members.

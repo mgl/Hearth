@@ -19,6 +19,12 @@ impl TokenBucket {
         }
     }
 
+    /// Another rate and burst from now on, with no more tokens than before.
+    pub fn change(&mut self, rate: f64, burst: f64) {
+        self.tokens = self.left().min(burst);
+        (self.rate, self.burst) = (rate, burst);
+    }
+
     /// The tokens there are now.
     pub fn left(&mut self) -> f64 {
         self.take(0.0);
@@ -61,6 +67,9 @@ impl TokenBucket {
 /// from a group of 1,000 gives its new secret to each of the others, and whoever
 /// writes there first asks for the devices of each, then for their keys.
 pub const CONTROL_RATE: (f64, f64) = (200.0, 3000.0);
+/// The longest frame of someone whom the relay does not serve yet: a signed
+/// greeting, or a request to join. It decodes nothing longer from them.
+pub const STRANGER_FRAME: usize = 8 * 1024;
 /// Payload bytes per second (burst) per connection for `Send`.
 pub const BYTES_RATE: (f64, f64) = (2.0 * 1024.0 * 1024.0, 8.0 * 1024.0 * 1024.0);
 /// Blob chunks buffered for a connection's writer: a slow reader holds back

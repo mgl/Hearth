@@ -6,7 +6,7 @@ use bytes::Bytes;
 use common::Peer;
 use common::metrics::Exported;
 use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::media::{MAX_MEDIA_PACKET, STAMP_LEN};
+use hearth_proto::media::{MAX_MEDIA_PACKET, MediaKind, STAMP_LEN};
 use hearth_proto::{ClientMsg, Recipient, ServerMsg, WakeAddress, WakeKey};
 use std::time::Duration;
 
@@ -113,16 +113,14 @@ async fn messages_calls_and_connections_are_counted() {
         .await;
         p.sync().await;
     }
+    let packet = |len| vec![MediaKind::Voice as u8; len];
     for len in [MAX_MEDIA_PACKET + 1, MAX_MEDIA_PACKET, 50] {
-        assert!(
-            anon.session
-                .send_datagram(Bytes::from(vec![len as u8; len]))
-        );
+        assert!(anon.session.send_datagram(Bytes::from(packet(len))));
     }
     for len in [MAX_MEDIA_PACKET, 50] {
         let got = tokio::time::timeout(Duration::from_secs(5), c.session.recv_datagram());
         let got = got.await.expect("not forwarded").unwrap();
-        assert_eq!(got[STAMP_LEN..], vec![len as u8; len]);
+        assert_eq!(got[STAMP_LEN..], packet(len));
     }
     assert_eq!(
         count("datagrams.dropped"),

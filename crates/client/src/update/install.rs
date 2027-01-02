@@ -174,7 +174,7 @@ fn place() -> Result<PathBuf> {
 
 /// Why this app cannot install an update itself, in words for the user.
 pub fn obstacle() -> Option<Text> {
-    let package = || text!("Install it as you installed Hearth.");
+    let package = || text!("Install it as you installed Clos.");
     let Ok(place) = place() else {
         return Some(package());
     };
@@ -186,7 +186,7 @@ pub fn obstacle() -> Option<Text> {
     if cfg!(target_os = "macos") {
         // from the archive or the disk image, macOS runs a copy elsewhere
         return (!writable(&place))
-            .then(|| text!("Move Hearth to the Applications folder: it can then update itself."));
+            .then(|| text!("Move Clos to the Applications folder: it can then update itself."));
     }
     (!ours(&place)).then(package)
 }

@@ -70,7 +70,7 @@ pub fn screen(wanted: Option<&str>, f: Format, to: Arc<Slot>) -> Result<Option<C
         .video_recorder_with_options(options)
         .map_err(|e| e.to_string())?;
     recorder.start().map_err(|e| {
-        format!("{e} (allow Hearth in System Settings, Privacy & Security, Screen Recording)")
+        format!("{e} (allow Clos in System Settings, Privacy & Security, Screen Recording)")
     })?;
     thread::Builder::new()
         .name("hearth-screen".into())

@@ -6,6 +6,7 @@
 //! tables later, in the background. What a write costs does not depend on how
 //! much is stored, and what is read often stays in memory, up to a limit.
 
+use crate::health::Pace;
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use parking_lot::RwLock;
@@ -31,11 +32,13 @@ pub enum Table {
     Records,
     /// When each record was last used.
     Used,
+    /// Those who may use a private relay, and those who ask to.
+    Members,
 }
 
 /// Each with its name on disk, and the bytes that gather in memory before
 /// they are sorted into a file.
-const TABLES: [(Table, &str, u64); 8] = [
+const TABLES: [(Table, &str, u64); 9] = [
     (Table::Waiting, "waiting", 8 << 20),
     (Table::Payloads, "payloads", 32 << 20),
     (Table::Bundles, "bundles", 8 << 20),
@@ -44,6 +47,7 @@ const TABLES: [(Table, &str, u64); 8] = [
     (Table::Seen, "seen", 2 << 20),
     (Table::Records, "records", 8 << 20),
     (Table::Used, "used", 2 << 20),
+    (Table::Members, "members", 2 << 20),
 ];
 /// What was read lately, kept in memory.
 const CACHE: u64 = 64 << 20;
@@ -76,6 +80,8 @@ pub struct Kv {
     broken: AtomicBool,
     /// Something was written since the last [`Self::sync`].
     unsynced: AtomicBool,
+    /// How long the disk takes.
+    pub writes: Pace,
 }
 
 fn open(dir: &Path) -> fjall::Result<Disk> {
@@ -113,6 +119,7 @@ impl Kv {
             tables: RwLock::new(Tables::Memory(Default::default())),
             broken: false.into(),
             unsynced: false.into(),
+            writes: Pace::default(),
         }
     }
 
@@ -145,6 +152,7 @@ impl Kv {
             tables: RwLock::new(Tables::Disk(disk)),
             broken: false.into(),
             unsynced: false.into(),
+            writes: Pace::default(),
         })
     }
 
@@ -259,6 +267,7 @@ impl Kv {
                 let started = std::time::Instant::now();
                 let synced = d.db.persist(fjall::PersistMode::SyncData);
                 crate::telemetry::stored("sync", started, synced.is_ok());
+                self.writes.disk(started.elapsed());
                 synced.map_err(|e| self.fail(&e))
             }
             Tables::Closed => Err(Broken),

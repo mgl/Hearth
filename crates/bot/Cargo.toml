@@ -4,7 +4,7 @@ version.workspace = true
 publish = false
 edition.workspace = true
 license.workspace = true
-description = "Runs a Hearth bot: a script in any language, webhooks, or both."
+description = "Runs a Clos bot: a script in any language, webhooks, or both."
 
 [lib]
 path = "src/lib.rs"

@@ -1,4 +1,4 @@
-"""Plays Hearth to a bot written for Discord, and checks what it does there.
+"""Plays Clos to a bot written for Discord, and checks what it does there.
 
 trial.py <hearth-bot> <program>...
 """
@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from typing import Any
 
 GROUP = "group:" + "ab" * 16
@@ -20,7 +21,7 @@ BOT = {"id": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN", "name": "Dice"}
 Json = dict[str, Any]
 
 
-class Hearth:
+class Clos:
     def __init__(self, hearth_bot: str, program: list[str]) -> None:
         self.folder = tempfile.TemporaryDirectory()
         self.run = subprocess.Popen(
@@ -61,6 +62,10 @@ class Hearth:
             self.tell(event="failed", tag=tag, why=why)
         elif tag is not None:
             self.tell(event="done", tag=tag, **sent)
+        if what["do"] == "form":
+            # discord.py expects its answer only once Discord took the form, and
+            # nobody fills one in at once
+            time.sleep(0.5)
         got = {k: what.get(k) for k in has}
         assert (what["do"], got) == (do, has), f"expected {do} {has}, got {what}"
         return what
@@ -89,7 +94,7 @@ class Hearth:
         return act
 
 
-def play(h: Hearth) -> None:
+def play(h: Clos) -> None:
     people = [ANN | {"admin": True}, BOB | {"admin": False}, BOT | {"admin": False}]
     channels = [{"in": GENERAL, "name": "general"}]
     h.tell(event="ready", bot=BOT, groups=[{
@@ -192,7 +197,7 @@ def play(h: Hearth) -> None:
     assert h.asked.empty()
 
 
-hearth = Hearth(sys.argv[1], sys.argv[2:])
+hearth = Clos(sys.argv[1], sys.argv[2:])
 try:
     play(hearth)
 finally:

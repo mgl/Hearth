@@ -1,6 +1,6 @@
 # Kits for bots
 
-What bots for Hearth are written with, in [Python](python), [TypeScript](typescript),
+What bots for Clos are written with, in [Python](python), [TypeScript](typescript),
 [Go](go) and [Rust](rust). To write a bot, start from
 [Create a bot](https://mgl.github.io/Hearth/bots/create/).
 

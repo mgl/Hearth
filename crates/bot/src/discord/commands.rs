@@ -1,4 +1,4 @@
-//! Slash commands. Hearth has no subcommands: `/role give` is `/role-give`.
+//! Slash commands. Clos has no subcommands: `/role give` is `/role-give`.
 
 use super::words::{items, number, str_of};
 use super::world::{ADMIN, ALL, World};
@@ -183,7 +183,7 @@ fn flatten(whole: &Value, at: &Value, path: Vec<(String, u64)>, all: &mut Vec<Co
     });
 }
 
-/// What Hearth takes as the name of a command, an option or a choice.
+/// What Clos takes as the name of a command, an option or a choice.
 fn word(s: &str) -> String {
     let mut out = String::new();
     for c in s.to_lowercase().chars() {
@@ -277,7 +277,7 @@ impl Opt {
                 bounds(n, "value")?;
                 n.into()
             }
-            Some(11) => return Err("Hearth has no command that takes a file.".into()),
+            Some(11) => return Err("Clos has no command that takes a file.".into()),
             _ => {
                 bounds(text.chars().count() as f64, "length")?;
                 text.into()

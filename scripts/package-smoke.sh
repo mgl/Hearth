@@ -3,7 +3,7 @@
 # they put in place, then remove them:
 #   scripts/package-smoke.sh <version> <platform> <dir>
 # Linux: in Debian, Ubuntu and Fedora containers (Docker). Windows: installs
-# for the current user, so only on a machine without Hearth.
+# for the current user, so only on a machine without Clos.
 set -euo pipefail
 version=${1:?usage: package-smoke.sh <version> <platform> <dir>}
 platform=${2:?usage: package-smoke.sh <version> <platform> <dir>}

@@ -1,4 +1,4 @@
-//! Whether this browser is woken when Hearth is closed ([`crate::wake`]): the
+//! Whether this browser is woken when Clos is closed ([`crate::wake`]): the
 //! user turns it on for each relay, and the browser remembers it.
 
 use super::*;
@@ -17,10 +17,10 @@ pub(super) struct Waking {
     busy: bool,
 }
 
-/// What a notification says when Hearth is closed, and nobody can read what
+/// What a notification says when Clos is closed, and nobody can read what
 /// came.
 fn says() -> String {
-    t!("Something new came. Open Hearth to see it.").into()
+    t!("Something new came. Open Clos to see it.").into()
 }
 
 impl HearthApp {
@@ -102,7 +102,7 @@ impl HearthApp {
             ),
             None => t!("This relay wakes no devices."),
         };
-        let text = (t!("Notify me when Hearth is closed"), help);
+        let text = (t!("Notify me when Clos is closed"), help);
         let set = |this: &mut Self, on: bool, window: &mut Window, cx: &mut Context<Self>| {
             if this.waking.key.is_some() && !this.waking.busy {
                 this.wake(on, window, cx)

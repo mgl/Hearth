@@ -11,12 +11,27 @@
    ratchet.pv): an envelope only hides what it holds, above all who wrote.
    Anyone may seal to Bob, and he opens what comes.
 
-   Phases: 1, the identity keys leak; 2, a quantum computer breaks every
-   X25519 key ever used.
+   The signed prekey serves twice: its two keys are also those of the key
+   agreement (x3dh.rs: respond) and its X25519 key Bob's first ratchet key.
+   So Bob also answers here any handshake that the attacker starts with
+   him, under that prekey: what he computes and sends then must tell
+   nothing of an envelope.
 
-   Variants: quantum (from the start), kem-broken (ML-KEM is broken instead,
-   X25519 holds); mutants m-no-kem, m-no-dh (one of the two exchanges is left
-   out of the key).
+   The key of a session's envelopes stays in the state of both for as long
+   as the session (session.rs: Session::seal), while the session key it
+   comes from is gone after the first message. It leaks in phase 1: the
+   message inside a later envelope, under a key of the ratchet, must stay
+   secret, though the attacker then knows every X25519 exchange.
+
+   Phases: 1, the identity keys leak, and the key of the session's
+   envelopes; 2, a quantum computer breaks every X25519 key ever used.
+
+   Variants: quantum (from the start: what an X25519 exchange gives is
+   known to all, as in pqxdh.pv), kem-broken (ML-KEM is broken instead,
+   from the start, X25519 holds); mutants m-no-kem, m-no-dh (one of the two
+   exchanges is left out of the key), m-seal-root (the envelopes of a
+   session are sealed under the session key itself: once the state leaks,
+   so do the messages).
    (*@ m-no-dh: kem-broken *) *)
 
 free ikB: sigkey [private].
@@ -25,12 +40,24 @@ free first, later: bitstring [private].
 
 event Opened(bitstring).
 
+event OpenedLater(bitstring).
+
+(* What a first envelope holds, and the message in a later one, stay
+   secret; both kinds can be opened (expected false). *)
 query m: bitstring;
   attacker(first);
   attacker(later);
-  event(Opened(m)).
+  event(Opened(first));
+  event(OpenedLater(m)).
 
 const ctx_spk, info_first, info_session, seal_key, seal_hint: bitstring.
+const f32, info_pqxdh, info_root, one, dh_known, ad: bitstring.
+
+(* An X25519 exchange. *)
+letfun dh(P: G, x: exponent) = exp(P, x).  (*-quantum*)
+(*+quantum
+letfun dh(P: G, x: exponent) = g.
+*)
 
 letfun first_key(dh: G, ss: bitstring, head: bitstring, SPK: G) =  (*-m-no-kem*) (*-m-no-dh*)
   hkdf(hash((head, SPK)), (dh, ss), info_first).                   (*-m-no-kem*) (*-m-no-dh*)
@@ -43,26 +70,45 @@ letfun first_key(dh: G, ss: bitstring, head: bitstring, SPK: G) =
   hkdf(hash((head, SPK)), ss, info_first).
 *)
 
+(* session_seal: what the envelopes of a session are sealed under *)
+letfun session_seal(s: key) = hmac(s, info_session).  (*-m-seal-root*)
+(*+m-seal-root
+letfun session_seal(s: key) = s.
+*)
 (* SharedSeal: a key and a hint key; a random nonce, its keyed hint. *)
 letfun seal_shared(s: key, nonce: bitstring, inner: bitstring) =
   let hint = k2b(hmac(hmac(s, seal_hint), nonce)) in
   (nonce, hint, aead(hmac(s, seal_key), (nonce, hint), inner)).
+(* the first chain of the ratchet (ratchet.rs: kdf_rk, kdf_ck), with an
+   X25519 exchange that the attacker knows *)
+letfun first_message_key(s: key) = hmac(hkdf2(k2b(s), dh_known, info_root), one).
 
 let Alice =
   ! new eph: exponent; new coins: bitstring; new nonce: bitstring;
-    in(c, (SPK: G, KEMP: kempk, sig: bitstring));
-    if checksig(vk(ikB), (ctx_spk, SPK, KEMP), sig) = true then
+    in(c, (id: bitstring, SPK: G, KEMP: kempk, sig: bitstring));
+    if checksig(vk(ikB), (ctx_spk, id, SPK, KEMP), sig) = true then
     let head = (exp(g, eph), kemct(KEMP, coins)) in
-    out(c, (head, aead(first_key(exp(SPK, eph), kemss(coins), head, SPK), head, first)));
-    out(c, seal_shared(hmac(sk, info_session), nonce, later)).
+    out(c, (head, aead(first_key(dh(SPK, eph), kemss(coins), head, SPK), head, first)));
+    out(c, seal_shared(session_seal(sk), nonce, aead(first_message_key(sk), ad, later))).
 
 let Bob =
-  ! new spk: exponent; new kem: kemsk;
-    out(c, (exp(g, spk), kempub(kem), sign(ikB, (ctx_spk, exp(g, spk), kempub(kem)))));
+  ! new spk: exponent; new kem: kemsk; new id: bitstring;
+    out(c, (id, exp(g, spk), kempub(kem), sign(ikB, (ctx_spk, id, exp(g, spk), kempub(kem)))));
     (  (! in(c, (EPH: G, ct: bitstring, body: bitstring));
           let head = (EPH, ct) in
-          let inner = open(first_key(exp(EPH, spk), kemdec(kem, ct), head, exp(g, spk)), head, body) in
+          let inner = open(first_key(dh(EPH, spk), kemdecaps(kem, ct), head, exp(g, spk)), head, body) in
           event Opened(inner))
+       (* x3dh.rs: respond, then Ratchet::init_responder and the answer, for
+          a handshake of the attacker's, whose hash t is what it likes *)
+     | (! new rb: exponent; new answer: bitstring;
+          in(c, (t: bitstring, EK: G, ct: bitstring, RA: G, x: bitstring));
+          let k = hkdf(t, (f32, dh(EK, spk), kemdecaps(kem, ct)), info_pqxdh) in
+          let rk1 = hkdf(k2b(k), g2b(dh(RA, spk)), info_root) in
+          let ckr = hkdf2(k2b(k), g2b(dh(RA, spk)), info_root) in
+          let y = open(hmac(ckr, one), (ad, RA), x) in
+          let cks = hkdf2(k2b(rk1), g2b(dh(RA, rb)), info_root) in
+          out(c, seal_shared(session_seal(k), answer,
+                 (exp(g, rb), aead(hmac(cks, one), (ad, exp(g, rb)), y)))))
 (*+kem-broken
      | out(c, kem)
 *)
@@ -71,12 +117,17 @@ let Bob =
 *)
     ).
 
+(* Bob opens the later envelopes of the session: the hint tells him whose. *)
+let BobLater =
+  ! in(c, (nonce: bitstring, hint: bitstring, body: bitstring));
+    if hint = k2b(hmac(hmac(session_seal(sk), seal_hint), nonce)) then
+    let inner = open(hmac(session_seal(sk), seal_key), (nonce, hint), body) in
+    let m = open(first_message_key(sk), ad, inner) in
+    event OpenedLater(m).
+
 process
   out(c, vk(ikB));
-  (  Alice | Bob
-   | (phase 1; out(c, ikB))
-   | (phase 2; QuantumComputer)  (*-kem-broken*) (*-m-no-dh*)
-(*+quantum
-   | QuantumComputer
-*)
+  (  Alice | Bob | BobLater
+   | (phase 1; out(c, (ikB, session_seal(sk))))
+   | (phase 2; QuantumComputer)  (*-kem-broken*) (*-m-no-dh*) (*-quantum*)
   )

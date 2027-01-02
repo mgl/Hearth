@@ -34,3 +34,9 @@ instance : Inhabited prims.Aead where
     sealed_length := by simp
     sealed_inj := by simp
   }
+
+/-- An X25519 key pair, and the secret of an ML-KEM exchange: nothing is said
+of them. -/
+opaque prims.XKeyPair : Type
+
+opaque prims.KemSecret : Type

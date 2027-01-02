@@ -60,7 +60,7 @@ pub fn run_script(script: Option<&str>, url: &str) -> Result<Vec<String>> {
                 WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A;
         }
     }
-    let agent = wide("Hearth");
+    let agent = wide("Clos");
     // SAFETY: the strings end with a zero and outlive the calls, as do the
     // structures; the session is checked, then closed once after its use.
     let (ok, error, info) = unsafe {

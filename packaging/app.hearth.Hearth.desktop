@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Hearth
+Name=Clos
 GenericName=Encrypted chat and voice
 Comment=End-to-end encrypted chat and voice calls, no account needed
 Exec=hearth %u

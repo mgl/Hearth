@@ -55,7 +55,7 @@ fun HomeScreen(session: Session, waking: Waking, home: Home) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(16.dp, 4.dp, 4.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Hearth",
+                "Clos",
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,

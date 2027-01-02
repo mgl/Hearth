@@ -17,6 +17,22 @@ description: What the relay stores, what survives a crash, and how several relay
 - Metrics and traces go out over OTLP (`otel` feature), as totals only. See
   [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md).
 
+## A private relay
+
+With `private`, a signed-in client gets `Outside` in place of `Welcome` until an
+operator lets it in (`crates/server/src/members.rs`, `conn/door.rs`).
+
+- Outside, the relay reads `AskToJoin`, `Vouched` and `Ping`, in small frames and
+  at a slow pace, and closes the connection on anything else. Such connections
+  have a share of the places of their own.
+- An operator answers with `Decide`, in the app or through a command. Any change
+  of standing closes the sessions of the person, which connect again.
+- Members tell the relay their devices (`MyDevices`), which stand as their owner
+  does. A new device shows a ticket derived from the link code (`Vouched`), and is
+  a guest for an hour, until the main device adds it to the list.
+- An anonymous connection starts with an entry, a blind token that members get with
+  `GetEntries` ([why](../../security/metadata/#private-relays)).
+
 ## What the relay stores
 
 - Queues, prekeys and device lists are tables in an embedded store

@@ -118,6 +118,7 @@ impl Engine {
             typing: self.st.typing,
             relay: self.st.relay.clone(),
             relay_names: self.st.relay_names.clone(),
+            door: self.door(),
             voice: self.st.voice,
             loudness: self.st.loudness,
             push_to_talk: self.st.push_to_talk.clone(),

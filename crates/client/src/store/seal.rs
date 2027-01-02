@@ -33,7 +33,7 @@ impl Locked {
 /// The profile is whole, but it has the format of a newer version, or of one
 /// too old to be read.
 #[derive(Debug, thiserror::Error)]
-#[error("this profile was made by another version of Hearth")]
+#[error("this profile was made by another version of Clos")]
 pub struct OtherVersion;
 
 impl OtherVersion {

@@ -9,7 +9,6 @@ pub(crate) enum About {
     Conv(ConvId, Option<String>),
     Call(CallId),
     /// The app itself.
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     App,
 }
 
@@ -49,7 +48,7 @@ impl Notices {
         let body = t!("Incoming call").into();
         let Some(from) = from else {
             let about = About::Call(call);
-            return self.show_with(about, "Hearth".into(), body, Vec::new(), cx);
+            return self.show_with(about, "Clos".into(), body, Vec::new(), cx);
         };
         let actions = [("answer", t!("Answer")), ("decline", t!("Decline"))]
             .map(|(id, label)| SystemNotificationAction {

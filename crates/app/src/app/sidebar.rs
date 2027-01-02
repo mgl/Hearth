@@ -159,6 +159,11 @@ impl HearthApp {
             .border_r_1()
             .border_color(p.side_border)
             .child(match (self.titled, &self.relay) {
+                _ if !self.relay_bar && (self.relay.is_some() || self.several_relays) => h_flex()
+                    .h(scaled(if self.titled { 48. } else { 56. }))
+                    .flex_none()
+                    .px_2()
+                    .child(self.start.relay_menu.clone()),
                 (_, Some(_)) => h_flex()
                     .h(scaled(if self.titled { 48. } else { 56. }))
                     .flex_none()
@@ -181,7 +186,7 @@ impl HearthApp {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.side_fg)
-                            .child("Hearth"),
+                            .child("Clos"),
                     ),
             })
             .child(self.render_search(cx))
@@ -921,6 +926,9 @@ impl HearthApp {
     pub(super) fn status(&self, p: Pal) -> (Hsla, String) {
         match &self.conn {
             _ if self.removed => (p.danger, t!("Offline · removed").into()),
+            ConnState::Connecting { .. } if let Some(door) = self.outside_status() => {
+                (p.warning, door.into())
+            }
             ConnState::Connected { rtt_ms, tcp: false } => {
                 (p.success, t!("Online · %{ms} ms", ms = rtt_ms).into())
             }
@@ -1010,13 +1018,21 @@ impl HearthApp {
                 ))
             })
             .child(
-                Button::new("settings")
-                    .icon(I::Settings)
-                    .quiet(p)
-                    .tooltip_with_action(t!("Settings"), &OpenSettings, Some("HearthApp"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_settings(window, cx)
-                    })),
+                div()
+                    .relative()
+                    .child(
+                        Button::new("settings")
+                            .icon(I::Settings)
+                            .quiet(p)
+                            .tooltip_with_action(t!("Settings"), &OpenSettings, Some("HearthApp"))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_settings(window, cx)
+                            })),
+                    )
+                    // people wait for our answer
+                    .when(self.door.waiting > 0, |d| {
+                        d.child(div().absolute().top_0().right_0().child(dot(p.primary, 8.)))
+                    }),
             )
     }
 }

@@ -1,4 +1,4 @@
-"""A bot for Discord, as anyone writes one: nothing here knows of Hearth."""
+"""A bot for Discord, as anyone writes one: nothing here knows of Clos."""
 
 import io
 import os

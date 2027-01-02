@@ -14,7 +14,7 @@ use gpui_component::{
 /// The browser decides for itself what the graphics card does, and does not
 /// share the sound of a screen.
 const DESKTOP: bool = cfg!(not(target_arch = "wasm32"));
-/// Where Hearth uses the graphics card for video.
+/// Where Clos uses the graphics card for video.
 const VIDEO_CARD: bool = cfg!(any(windows, target_os = "macos"));
 
 /// Lines longer than that are hard to read.
@@ -31,12 +31,14 @@ pub(super) enum Part {
     Calls,
     Notifications,
     Connection,
+    /// Of the private relay that we run.
+    Members,
     Shortcuts,
     About,
 }
 
 impl Part {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Profile,
         Self::Devices,
         Self::Security,
@@ -46,6 +48,7 @@ impl Part {
         Self::Calls,
         Self::Notifications,
         Self::Connection,
+        Self::Members,
         Self::Shortcuts,
         Self::About,
     ];
@@ -61,6 +64,7 @@ impl Part {
             Self::Calls => t!("Voice and video"),
             Self::Notifications => t!("Notifications"),
             Self::Connection => t!("Connection"),
+            Self::Members => t!("Who uses the relay"),
             Self::Shortcuts => t!("Keyboard shortcuts"),
             Self::About => t!("About"),
         }
@@ -77,6 +81,7 @@ impl Part {
             Self::Calls => I::Mic,
             Self::Notifications => I::Bell,
             Self::Connection => I::Globe,
+            Self::Members => I::Users,
             Self::Shortcuts => I::Keyboard,
             Self::About => I::Info,
         }
@@ -271,7 +276,12 @@ pub(super) fn set_autostart(on: bool, window: &mut Window, cx: &mut App) {
 
 impl HearthApp {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let part = (!self.narrow).then_some(Part::Profile);
+        // where people wait for an answer
+        let part = match self.door.waiting {
+            0 => Part::Profile,
+            _ => Part::Members,
+        };
+        let part = (!self.narrow).then_some(part);
         self.open_settings_at(part, window, cx);
     }
 
@@ -642,7 +652,11 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let part = s.part;
+        let part = match s.part {
+            // not any more
+            Some(Part::Members) if !self.runs_relay() => Some(Part::Connection),
+            part => part,
+        };
         h_flex()
             .id("settings")
             .key_context("HearthSettings")
@@ -682,7 +696,10 @@ impl HearthApp {
     }
 
     fn render_parts(&self, shown: Option<Part>, p: Pal, cx: &mut Context<Self>) -> Div {
-        let rows = Part::ALL.map(|part| {
+        let all = Part::ALL.into_iter();
+        let all = all.filter(|part| *part != Part::Members || self.runs_relay());
+        let waiting = self.door.waiting;
+        let rows = all.map(|part| {
             nav_row(
                 ("part", part as usize),
                 part.title(),
@@ -694,6 +711,9 @@ impl HearthApp {
             .gap_3()
             .child(icon(part.icon(), 16., p.muted_fg))
             .child(div().flex_1().min_w_0().truncate().child(part.title()))
+            .when(part == Part::Members && waiting > 0, |d| {
+                d.child(count_pill(waiting, p))
+            })
             .when(self.narrow, |d| {
                 d.h(scaled(44.))
                     .child(icon(I::ChevronRight, 14., p.muted_fg))
@@ -702,6 +722,7 @@ impl HearthApp {
                 this.show_part(Some(part), window, cx)
             }))
         });
+        let rows: Vec<_> = rows.collect();
         v_flex()
             .h_full()
             .flex_none()
@@ -740,6 +761,7 @@ impl HearthApp {
             Part::Calls => self.calls_part(s, p, cx),
             Part::Notifications => self.notifications_part(p, cx),
             Part::Connection => self.connection_part(s, p, cx),
+            Part::Members => self.members_part(p, cx),
             Part::Shortcuts => self.shortcuts_part(p),
             Part::About => self.about_part(p, cx),
         };
@@ -999,7 +1021,7 @@ impl HearthApp {
                 [
                     list(t!("Speakers"), &s.speakers),
                     loud(
-                        t!("Volume of Hearth"),
+                        t!("Volume of Clos"),
                         t!("Of all that it plays. Click someone in a call for theirs alone."),
                         self.loudness.speakers,
                         speakers,
@@ -1109,7 +1131,7 @@ impl HearthApp {
             d.child(small(
                 t!(
                     "This desktop shows no such icon. On GNOME, the extension “AppIndicator and \
-                     KStatusNotifierItem Support” adds it. Without it, open Hearth again to see its \
+                     KStatusNotifierItem Support” adds it. Without it, open Clos again to see its \
                      window."
                 ),
                 p,
@@ -1121,7 +1143,7 @@ impl HearthApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn login_option(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let text = (
-            t!("Start Hearth when I log in"),
+            t!("Start Clos when I log in"),
             match self.background {
                 Some(false) => t!("Its window opens."),
                 _ => t!(
@@ -1146,7 +1168,10 @@ impl HearthApp {
             .child(div().flex_1().min_w_0().child(status))
             .children(self.reconnect_button(p, cx));
         let trouble = self.trouble.clone().map(|t| small(t, p));
-        let status = v_flex().gap_1().child(status).children(trouble);
+        let health = self.conditions(now_millis()).into_iter();
+        let health = health.map(|c| small(c.text, p));
+        let status = v_flex().gap_1().child(status);
+        let status = status.children(trouble).children(health);
         let mut rows = vec![status];
         if crate::asks_relay() {
             let typed = s.relay.read(cx).value().trim().to_string();
@@ -1173,7 +1198,8 @@ impl HearthApp {
             .gap_4()
             .child(card(rows, p))
             .child(section_title(t!("My relays"), p))
-            .child(self.start.relays.clone());
+            .child(self.start.relays.clone())
+            .child(card([self.relay_bar_row(p, cx)], p));
         // the browser has its own proxy
         if cfg!(target_arch = "wasm32") {
             return connection;

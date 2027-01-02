@@ -388,7 +388,7 @@ impl HearthApp {
             .when(!to.kept.is_empty(), |d| {
                 d.child(note(
                     t!(
-                        "Hearth cannot remove the hidden information of %{names}, such as the \
+                        "Clos cannot remove the hidden information of %{names}, such as the \
                          place where it was taken: it is sent as it is.",
                         names = to.kept.join(", ")
                     ),
