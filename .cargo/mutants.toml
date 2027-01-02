@@ -211,9 +211,12 @@ exclude_re = [
     # updates: the addresses of the real releases, looked up only by a build
     # that has the key, and what replaces the app that runs and starts it
     # again (on macOS, the replacement is tested there)
-    "client/src/update(/install|/fetch)?\\.rs:.* replace (look|page|key|start|forget|works|now|finish|install|again|run|place|obstacle|replace|replace_app|swap|tunnel|<impl Connector<\\(\\)> for Proxied>::connect) (-> |with )",
+    "client/src/update(/install|/fetch)?\\.rs:.* replace (look|leave|elsewhere|page|key|start|forget|works|now|finish|install|again|run|place|obstacle|replace|replace_app|swap|tunnel|<impl Connector<\\(\\)> for Proxied>::connect) (-> |with )",
     # the same functions, and what Windows and macOS ask there
-    "client/src/update(/install)?\\.rs:.* in (finish|obstacle|start)$",
+    "client/src/update(/install)?\\.rs:.* in (finish|obstacle|start|look)$",
+    # starts the app itself, on another profile (what it is started with is
+    # tested: Desks::command)
+    "replace Desks::open ",
     # voice messages through sound devices, which CI has none of (the
     # recorder and the player are tested in clos_voice::note)
     "Engine::(release_note_audio|stop_recording|recorded|end_notes|notes_progress)",
@@ -323,4 +326,6 @@ exclude_re = [
     "delete ! in Members::everyone",
     # equivalent: nobody is refused, and nobody is told
     "replace > with >= in refuse_all",
+    # equivalent: no two members of a room have the same place
+    "replace < with <= in Room::turn",
 ]

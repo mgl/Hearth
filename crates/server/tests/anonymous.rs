@@ -452,6 +452,7 @@ async fn a_signed_in_connection_cannot_send_fetch_transfer_files_or_call() {
         },
         ClientMsg::DownlinkBudget { bps: 1000 },
         ClientMsg::WatchVideos(false),
+        ClientMsg::VideoSizes(vec![([2; 32], 96)]),
         ClientMsg::Signal {
             to: vec![b.into()],
             payload: b"signed".to_vec(),

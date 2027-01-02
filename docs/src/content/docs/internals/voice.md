@@ -20,13 +20,14 @@ The crate `clos-dsp` works on 10 ms slices at 48 kHz.
   by itself.
 - **Noise**: DeepFilterNet3, a neural noise suppressor, in the variant without
   lookahead: 10 ms of delay. The networks run on tract, with AVX2 or NEON.
-  They take about 40 MB, held only while the microphone is in use; for the
-  third of a second they take to load, the voice goes through as it is.
+  They take about 40 MB, loaded when the microphone opens and released with
+  it; until they are loaded, the voice passes through unprocessed.
 - **Level**: WebRTC's AGC2, after noise suppression, so that it never amplifies
   noise.
 
-The whole chain takes 0.79 ms per slice, 7.9 % of one x86-64 core. Each stage
-can be turned off in the settings, during a call too.
+The whole chain runs in real time on a fraction of one core; its cost per
+slice is [measured in CI](../../contribute/benchmarks/#cpu). Each stage can be
+turned off in the settings, during a call too.
 
 The build downloads the model of DeepFilterNet3 (36 MB) once, checks its
 SHA-256 and keeps it in `$CARGO_HOME/clos-models`. Offline, point
@@ -114,6 +115,25 @@ twice, and the relay forwards to each listener the version of their group:
 Both versions number their packets by the place of their first frame in time, so a
 listener who changes version hears no gap. They have a key each.
 
+### Large rooms
+
+In a room of more than 8 members, the relay does not forward every voice
+packet (`Room::turn` in `crates/server/src/rooms.rs`). It reads none of them:
+it goes by when they come.
+
+- An open microphone in a silent room sends two packets every 400 ms. In a
+  room of 32 that is 155 packets a second to each member, for nothing to hear.
+  The relay keeps the first two packets of a voice, and forwards them with the
+  third if that one follows within 200 ms, as when someone talks. Nothing of
+  what they say is lost, and silence is not forwarded.
+- Three voices are forwarded at once: that of who began first, who has the
+  floor, and those of the last two who began. Someone who keeps a microphone
+  busy, with music for example, then shuts nobody out. The place of one who
+  stops is free 200 ms later.
+- A member whose voice is not forwarded is told so (`Unheard`), once in three
+  seconds while it lasts, and the app shows it.
+- The budget of a slow downlink is divided by three voices at most.
+
 ### No UDP
 
 If QUIC has no answer after 1.5 s, the desktop app also tries TLS 1.3 over TCP
@@ -162,10 +182,11 @@ The format is `clos_voice::note`.
   those in between get the light one, or hold back the faster ones.
 - What a downlink can take is what its app says. A modified app that claims to
   have a poor one gets the light version, and costs the others a second encoding.
-- On a 64 kb/s uplink, the bitrate swings and uses about 44 kb/s.
+- Rate control is conservative on narrow uplinks: on a 64 kb/s link, the
+  bitrate oscillates around 44 kb/s.
 - The first queue of a slow downlink lasts up to 0.6 s, until the cap reaches
   the sender.
 - The browser gives no statistics on its path: it reacts to a slow uplink from
   one ping per second.
-- Voice over TCP is not measured by the benchmarks.
-- The automated tests use virtual microphones and speakers, not real sound cards.
+- The benchmarks do not cover voice over TCP.
+- Automated tests use virtual audio devices, not sound cards.

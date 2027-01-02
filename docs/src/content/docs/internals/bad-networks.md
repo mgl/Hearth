@@ -1,15 +1,15 @@
 ---
 title: Bad networks
-description: What calls survive, measured, how they do it, and where they stop.
+description: What a call withstands, how, and where it stops.
 ---
 
-What a call survives, and what it does not. [Voice](../voice/#resilience)
-explains how.
+The mechanisms are described in [Voice](../voice/#resilience). This page gives
+their effect on degraded links, and their limits.
 
-## What a call survives
+## What a call withstands
 
-Each test is 12 s of synthetic speech through a real relay and an emulated
-link. "Concealed" is the share of the audio that nothing could rebuild, and
+Reference results of the `weak_network` test suite: 12 s of synthetic speech
+through a real relay and an emulated link. "Concealed" is the share of the audio that nothing could rebuild, and
 that the decoder had to invent: speech sounds broken above 10 %, and is hard to
 follow above 30 %.
 

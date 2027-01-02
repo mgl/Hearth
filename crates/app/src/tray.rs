@@ -35,7 +35,7 @@ struct Said {
 
 impl Said {
     fn new(shown: Shown) -> Self {
-        let mut tip = "Clos".to_string();
+        let mut tip = crate::title();
         if shown.unread > 0 {
             let n = u64::from(shown.unread);
             tip += " · ";

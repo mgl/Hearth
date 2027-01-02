@@ -139,6 +139,10 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
         ("client.leave_room", ClientMsg::LeaveRoom),
         ("client.watch_videos", ClientMsg::WatchVideos(false)),
         (
+            "client.video_sizes",
+            ClientMsg::VideoSizes(vec![(key(0xC3), 96), (key(0xC4), 0)]),
+        ),
+        (
             "client.ping",
             ClientMsg::Ping {
                 t: 1_766_000_000_000,
@@ -401,15 +405,17 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 }),
                 video_bps: 1_250_000,
                 light_video_bps: Some(150_000),
+                one_video_bps: 900_000,
             },
         ),
         (
             "server.video_version",
             ServerMsg::VideoVersion {
                 room: [0xEF; 16],
-                light: true,
+                light: vec![key(0xC5)],
             },
         ),
+        ("server.unheard", ServerMsg::Unheard { room: [0xEE; 16] }),
         (
             "server.blob_created",
             ServerMsg::BlobCreated {
@@ -569,9 +575,9 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 31);
+    assert_eq!(c.len(), 32);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
-    assert_eq!(s.len(), 28);
+    assert_eq!(s.len(), 29);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
 }
 

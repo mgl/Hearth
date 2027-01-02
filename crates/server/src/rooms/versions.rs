@@ -51,9 +51,42 @@ pub(super) fn split(members: impl Iterator<Item = Takes>, most: u32) -> Option<u
         .map(|(k, _)| rates[k])
 }
 
+/// What each video gets of `total`, b/s, when none takes more than it is
+/// worth (`wishes`): what the small ones leave goes to the others, in equal
+/// parts.
+pub(super) fn share(total: u64, wishes: &[u32]) -> Vec<u32> {
+    let mut order: Vec<usize> = (0..wishes.len()).collect();
+    order.sort_unstable_by_key(|&i| wishes[i]);
+    let mut gets = vec![0; wishes.len()];
+    let mut left = total;
+    for (done, i) in order.into_iter().enumerate() {
+        let part = left / (wishes.len() - done) as u64;
+        gets[i] = u64::from(wishes[i]).min(part) as u32;
+        left -= u64::from(gets[i]);
+    }
+    gets
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_small_videos_leave_goes_to_the_large_ones() {
+        assert_eq!(share(900, &[]), [0u32; 0]);
+        assert_eq!(share(900, &[5_000]), [900]);
+        assert_eq!(share(900, &[5_000, 5_000, 5_000]), [300, 300, 300]);
+        // in the order they came
+        assert_eq!(share(900, &[5_000, 100, 200]), [600, 100, 200]);
+        assert_eq!(share(900, &[100, 5_000, 5_000]), [100, 400, 400]);
+        // none has more than it is worth
+        assert_eq!(share(900, &[100, 200]), [100, 200]);
+        assert_eq!(
+            share(u64::from(u32::MAX) * 3, &[u32::MAX, 7]),
+            [u32::MAX, 7]
+        );
+        assert_eq!(share(0, &[100, 200]), [0, 0]);
+    }
 
     fn full(rates: &[u32]) -> Option<u32> {
         let bps = |&bps| Takes { bps, light: false };

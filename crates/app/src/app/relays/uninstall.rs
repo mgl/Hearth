@@ -152,7 +152,12 @@ impl Relays {
         let erase = d.erase;
         let apps = self.spaces.iter().filter_map(|s| s.app(cx));
         let clients: Vec<_> = apps.map(|a| a.read(cx).client.clone()).collect();
-        let data = self.profiles.path("");
+        // all the profiles of the user go together: the others are run by
+        // other apps, which quit first
+        let (all, here) = crate::desk::here().unwrap_or_else(|| {
+            let alone = clos_client::desks::Desks::new(self.profiles.path(""));
+            (alone, String::new())
+        });
         cx.spawn_in(window, async move |this, cx| {
             let done = cx
                 .background_executor()
@@ -166,7 +171,9 @@ impl Relays {
                         let closed = c.stop(end.saturating_duration_since(Instant::now()));
                         anyhow::ensure!(closed, "a profile is busy");
                     }
-                    uninstall::run(&data, erase)
+                    let quit = uninstall::quit(&all, Some(&here));
+                    anyhow::ensure!(quit, "another profile is busy");
+                    uninstall::run(&all, erase)
                 })
                 .await;
             let Err(e) = done else {

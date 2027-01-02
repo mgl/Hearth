@@ -14,7 +14,9 @@ use crate::networks::Network;
 use crate::outbox::Outbox;
 use bytes::Bytes;
 use clos_proto::media::{MediaKind, Version};
-use clos_proto::rate::{MAX_DOWNLINK, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE, SOUND_ONLY};
+use clos_proto::rate::{
+    CROWD, MAX_DOWNLINK, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE, SOUND_ONLY, VOICES, worth,
+};
 use clos_proto::{ErrorCode, LightVoice, MemberId, RoomId, ServerMsg};
 use downlink::{Caps, DownlinkRate, Pace};
 use parking_lot::{Mutex, RwLock};
@@ -24,7 +26,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
-use versions::{Takes, split};
+use versions::{Takes, share, split};
 
 pub struct Member {
     pub conn_id: u64,
@@ -38,6 +40,9 @@ pub struct Member {
     pub rate: Mutex<DownlinkRate>,
     /// When it joined, ms: the last to take a seat has it.
     pub joined: u64,
+    /// Its place in the room, that nobody else there has: [`Rooms::join`]
+    /// gives it.
+    pub slot: u8,
 }
 
 /// A member connected to another relay, as that relay describes it.
@@ -56,17 +61,70 @@ pub struct Elsewhere {
     /// What its downlink can take of each video, b/s, [`SOUND_ONLY`] if it
     /// does not look; `None`: it gets none.
     pub video: Option<u32>,
-    /// Which version it gets of the voices, and of the videos, when there are
-    /// two.
+    /// It makes two versions of its video.
+    pub two: bool,
+    /// Which version it gets of the voices when there are two.
     pub light_voice: bool,
-    pub light_video: bool,
+    /// Those whose light video it gets when there are two.
+    pub light_from: Vec<MemberId>,
+    /// How high it shows the videos of some members, as it said; 0: not at
+    /// all.
+    pub sizes: Vec<(MemberId, u16)>,
+}
+
+impl Elsewhere {
+    /// What the video of `of` is worth to it, b/s
+    /// ([`worth`](clos_proto::rate::worth)).
+    fn worth(&self, of: &MemberId) -> u32 {
+        let size = self.sizes.iter().find(|(id, _)| id == of);
+        worth(size.map_or(u16::MAX, |(_, height)| *height))
+    }
+}
+
+/// A member connected to another relay.
+struct Theirs {
+    of: Elsewhere,
+    /// Its place in the room, as [`Member::slot`].
+    slot: u8,
+    /// Since when it talks, on our clock, ms.
+    since: u64,
 }
 
 /// The members of a room connected to relay `node`.
 struct Remote {
     node: usize,
-    members: Vec<Elsewhere>,
+    members: Vec<Theirs>,
 }
+
+/// More places than a room has members: someone who comes back may be there
+/// twice for a moment.
+const SLOTS: u8 = 64;
+
+/// The places `slots`, a bit for each.
+fn places(slots: impl Iterator<Item = u8>) -> u64 {
+    slots.fold(0, |all, s| all | 1 << s)
+}
+
+/// A place that nobody has in the room, nor is among those `kept`; the last
+/// one if all are taken.
+fn free_slot(members: &[Member], remote: &[Remote], kept: u64) -> u8 {
+    let theirs = remote.iter().flat_map(|r| &r.members).map(|m| m.slot);
+    let taken = kept | places(members.iter().map(|m| m.slot).chain(theirs));
+    (taken.trailing_ones() as u8).min(SLOTS - 1)
+}
+
+/// What becomes of a voice packet.
+enum Turn {
+    /// It is forwarded, after these that waited for it.
+    Heard(Vec<Bytes>),
+    /// It waits to know whether its sender talks.
+    Held,
+    /// Enough others talk.
+    Unheard,
+}
+
+/// How often someone is told that their voice is not forwarded, ms.
+const TELL_UNHEARD_MS: u64 = 3000;
 
 /// A member whose videos stopped gets them again once there is room for this
 /// much of each, more than what stops them: they do not come and go.
@@ -97,7 +155,7 @@ impl Member {
 
 /// Everyone in a room, sorted.
 fn ids(members: &[Member], remote: &[Remote]) -> Vec<MemberId> {
-    let theirs = remote.iter().flat_map(|r| &r.members).map(|m| m.id);
+    let theirs = remote.iter().flat_map(|r| &r.members).map(|m| m.of.id);
     let mut ids: Vec<_> = members.iter().map(|m| m.id).chain(theirs).collect();
     ids.sort_unstable();
     ids
@@ -107,8 +165,8 @@ fn ids(members: &[Member], remote: &[Remote]) -> Vec<MemberId> {
 /// whoever calls it may hold one, and taking it twice can block for ever.
 fn ours_at(members: &[Member], theirs: &[Remote], now: Instant, now_ms: u64) -> Vec<Elsewhere> {
     let theirs = theirs.iter().flat_map(|r| &r.members);
-    let show =
-        theirs.filter(|m| m.showing).count() + members.iter().filter(|m| m.showing(now_ms)).count();
+    let show = theirs.filter(|m| m.of.showing).count()
+        + members.iter().filter(|m| m.showing(now_ms)).count();
     let ours = members.iter().map(|m| {
         let r = m.rate.lock();
         let videos = show > usize::from(m.showing(now_ms)) && r.video.is_some();
@@ -121,11 +179,65 @@ fn ours_at(members: &[Member], theirs: &[Remote], now: Instant, now_ms: u64) -> 
             talking: m.talking(now_ms),
             showing: m.showing(now_ms),
             video: r.video,
+            two: m.pace.two.load(Ordering::Relaxed),
             light_voice: m.pace.light_voice.load(Ordering::Relaxed),
-            light_video: m.pace.light_video.load(Ordering::Relaxed),
+            light_from: r.light_from.clone(),
+            sizes: r.sizes.clone(),
         }
     });
     ours.collect()
+}
+
+/// What the video of each of `all` is worth at most to those who look at it:
+/// the size of the largest one that someone shows, which a single version has
+/// to be good for.
+fn worth_most(all: &[Elsewhere]) -> Vec<u32> {
+    let looks = |m: &&Elsewhere| m.video > Some(SOUND_ONLY);
+    let most = |k: usize| {
+        let others = all.iter().enumerate().filter(|(j, _)| *j != k);
+        let worth = others
+            .map(|(_, m)| m)
+            .filter(looks)
+            .map(|m| m.worth(&all[k].id));
+        worth.max().unwrap_or(MAX_VIDEO)
+    };
+    (0..all.len()).map(most).collect()
+}
+
+/// What member `j` of `all` takes of the video of each of them, b/s: its
+/// share of what its downlink has for videos, and no more than comes of a
+/// video, which leaves more for the others. Of one that it shows small, that
+/// is what it is worth at that size once its sender makes two versions, and
+/// until then what it is worth to who shows it the largest (`most`).
+/// [`SOUND_ONLY`] of one that it does not look at, 0 if it gets none.
+fn takes(all: &[Elsewhere], j: usize, most: &[u32]) -> Vec<u32> {
+    let me = &all[j];
+    let Some(each) = me.video else {
+        return vec![0; all.len()];
+    };
+    if each <= SOUND_ONLY {
+        let mut takes = vec![each; all.len()];
+        takes[j] = 0;
+        return takes;
+    }
+    // one that is not shown has its sound only
+    let wish = |k: usize| match me.worth(&all[k].id) {
+        0 => SOUND_ONLY,
+        bps if all[k].two => bps,
+        _ => most[k].max(SOUND_ONLY),
+    };
+    let shown: Vec<usize> = (0..all.len())
+        .filter(|&k| k != j && all[k].showing)
+        .collect();
+    let wishes: Vec<u32> = shown.iter().map(|&k| wish(k)).collect();
+    let shared = share(u64::from(each) * shown.len().max(1) as u64, &wishes);
+    // who shows nothing yet would have what the others have
+    let mut takes: Vec<u32> = (0..all.len()).map(|k| each.min(wish(k))).collect();
+    for (k, bps) in shown.into_iter().zip(shared) {
+        takes[k] = bps;
+    }
+    takes[j] = 0;
+    takes
 }
 
 pub struct Room {
@@ -183,11 +295,13 @@ impl Room {
     /// Take what relay `node` says about its members; `me` is our number.
     /// Returns whether one of ours lost its seat to one of them.
     fn set_remote(&self, me: usize, node: usize, mut theirs: Vec<Elsewhere>) -> bool {
+        let now = now_ms();
         let (changed, lost) = {
             let mut members = self.members.write();
             let mut remote = self.remote.write();
             let before = ids(&members, &remote);
-            remote.retain(|r| r.node != node);
+            let known = remote.extract_if(.., |r| r.node == node);
+            let known: Vec<Theirs> = known.flat_map(|r| r.members).collect();
             let mut lost = false;
             // someone whose connection moved to another relay is in both
             // until the first one notices
@@ -199,9 +313,9 @@ impl Room {
                 for r in remote.iter_mut() {
                     let at = r.node;
                     r.members
-                        .retain(|m| m.seat != t.seat || !later(m.joined, at));
+                        .retain(|m| m.of.seat != t.seat || !later(m.of.joined, at));
                 }
-                let others = remote.iter().flat_map(|r| &r.members).map(|m| m.seat);
+                let others = remote.iter().flat_map(|r| &r.members).map(|m| m.of.seat);
                 !members
                     .iter()
                     .map(|m| m.seat)
@@ -210,8 +324,21 @@ impl Room {
             });
             remote.push(Remote {
                 node,
-                members: theirs,
+                members: Vec::new(),
             });
+            let stays = |k: &&Theirs| theirs.iter().any(|t| t.id == k.of.id);
+            let kept = places(known.iter().filter(stays).map(|k| k.slot));
+            for of in theirs {
+                // who was there keeps its place, and who talked still does
+                let was = known.iter().find(|k| k.of.id == of.id);
+                let slot = was.map_or_else(|| free_slot(&members, &remote, kept), |k| k.slot);
+                let since = match was {
+                    Some(k) if k.of.talking => k.since,
+                    _ => now,
+                };
+                let there = remote.last_mut().expect("just pushed");
+                there.members.push(Theirs { of, slot, since });
+            }
             remote.retain(|r| !r.members.is_empty());
             (before != ids(&members, &remote), lost)
         };
@@ -225,50 +352,161 @@ impl Room {
         self.members.read().is_empty() && self.remote.read().is_empty()
     }
 
-    /// Forward what a member connected to another relay sent, to ours.
-    pub fn forward_remote(&self, data: Bytes) -> (u64, u64) {
-        self.forward(NOT_OURS, data)
+    /// Forward what `from`, a member connected to another relay, sent, to
+    /// ours.
+    pub fn forward_remote(&self, from: &MemberId, data: Bytes) -> (u64, u64) {
+        let members = self.members.read();
+        let slot = {
+            let theirs = self.remote.read();
+            let mut theirs = theirs.iter().flat_map(|r| &r.members);
+            // someone we were not told of yet is as nobody chose anything for
+            theirs.find(|m| m.of.id == *from).map(|m| m.slot)
+        };
+        self.deliver(&members, (NOT_OURS, slot), data, now_ms())
     }
 
-    /// Hot path: one read lock, refcounted `Bytes` clones, no allocation.
-    /// Returns how many members it was sent to, and how many it was dropped
-    /// for (their queue was full).
+    /// Forward what one of ours sent to our other members. Returns how many
+    /// it was sent to, and how many it was dropped for (their queue was full).
+    #[cfg(test)]
     pub fn forward(&self, from_conn: u64, data: Bytes) -> (u64, u64) {
-        let now = now_ms();
-        // the sound of a screen is part of its video, and of its rate
+        self.forward_at(now_ms(), from_conn, data, |_, _| ())
+    }
+
+    /// The same; `relays` gets what is to go to the relays with others in the
+    /// room, and the name of its sender.
+    pub fn forward_all(
+        &self,
+        from_conn: u64,
+        data: Bytes,
+        relays: impl FnMut(&MemberId, &Bytes),
+    ) -> (u64, u64) {
+        self.forward_at(now_ms(), from_conn, data, relays)
+    }
+
+    fn forward_at(
+        &self,
+        now: u64,
+        from_conn: u64,
+        data: Bytes,
+        mut relays: impl FnMut(&MemberId, &Bytes),
+    ) -> (u64, u64) {
+        let kind = MediaKind::of(&data);
+        let members = self.members.read();
+        // one who lost its place
+        let Some(sender) = members.iter().find(|m| m.conn_id == from_conn) else {
+            return (0, 0);
+        };
+        let from = (from_conn, Some(sender.slot));
+        let mut before = Vec::new();
+        match kind {
+            // the sound of a screen is part of its video, and of its rate
+            Some(MediaKind::Video | MediaKind::Sound) => {
+                sender.pace.showed_ms.store(now, Ordering::Relaxed);
+                let two = Version::of(&data).is_some_and(|v| v != Version::Only);
+                sender.pace.two.store(two, Ordering::Relaxed);
+            }
+            Some(MediaKind::Voice) => {
+                if !Version::of(&data).is_some_and(Version::is_light) {
+                    sender.pace.voice(now);
+                }
+                match self.turn(&members, sender, now) {
+                    Turn::Heard(held) => before = held,
+                    Turn::Held => {
+                        sender.pace.hold(data, now);
+                        return (0, 0);
+                    }
+                    Turn::Unheard => {
+                        let told = sender.pace.unheard_ms.load(Ordering::Relaxed);
+                        if told == 0 || now.saturating_sub(told) >= TELL_UNHEARD_MS {
+                            sender.pace.unheard_ms.store(now, Ordering::Relaxed);
+                            let _ = sender.tx.try_send(ServerMsg::Unheard { room: self.id });
+                        }
+                        let reason = opentelemetry::KeyValue::new("reason", "voices");
+                        crate::telemetry::METRICS
+                            .datagrams_dropped
+                            .add(1, &[reason]);
+                        return (0, 0);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let (mut sent, mut paced) = (0, 0);
+        for data in before.into_iter().chain([data]) {
+            relays(&sender.id, &data);
+            let (s, p) = self.deliver(&members, from, data, now);
+            (sent, paced) = (sent + s, paced + p);
+        }
+        (sent, paced)
+    }
+
+    /// Whether a voice packet of `sender` is forwarded. In a crowd, a voice
+    /// goes on only once it shows that someone talks, and [`VOICES`] do at
+    /// once: who began first, who has the floor, and the last ones who began,
+    /// so that nobody who keeps a microphone busy shuts the others out.
+    fn turn(&self, members: &[Member], sender: &Member, now: u64) -> Turn {
+        let theirs = self.remote.read();
+        let theirs = || theirs.iter().flat_map(|r| &r.members);
+        if members.len() + theirs().count() <= CROWD {
+            return Turn::Heard(Vec::new());
+        }
+        let Some(since) = sender.pace.talks_since(now) else {
+            return Turn::Held;
+        };
+        let (mine, mut first, mut after) = ((since, sender.slot), true, 0);
+        let ours = members.iter().filter(|m| m.conn_id != sender.conn_id);
+        let ours = ours.filter_map(|m| Some((m.pace.talks_since(now)?, m.slot)));
+        let talk = theirs().filter(|m| m.of.talking).map(|m| (m.since, m.slot));
+        for other in ours.chain(talk) {
+            if other < mine {
+                first = false;
+            } else {
+                after += 1;
+            }
+        }
+        if first || after < VOICES - 1 {
+            Turn::Heard(sender.pace.take_held(now))
+        } else {
+            sender.pace.take_held(now);
+            Turn::Unheard
+        }
+    }
+
+    /// Hot path: one read lock, refcounted `Bytes` clones, no allocation but
+    /// the copy that every member shares. `from`: the connection of the
+    /// sender if it is ours, and its place in the room.
+    fn deliver(
+        &self,
+        members: &[Member],
+        (from_conn, slot): (u64, Option<u8>),
+        data: Bytes,
+        now: u64,
+    ) -> (u64, u64) {
         let kind = MediaKind::of(&data);
         let pictures = kind == Some(MediaKind::Video);
         let video = pictures || kind == Some(MediaKind::Sound);
         let version = Version::of(&data).unwrap_or_default();
+        let from = slot.map_or(0, |s| 1u64 << s);
         // one timestamped copy, shared by every member
         let data = Bytes::from(clos_proto::media::stamp(now as u32, &data));
         let (mut sent, mut paced) = (0, 0);
-        let members = self.members.read();
-        // one who lost its place
-        if from_conn != NOT_OURS && !members.iter().any(|m| m.conn_id == from_conn) {
-            return (0, 0);
-        }
         for m in members.iter() {
             if m.conn_id == from_conn {
-                if video {
-                    m.pace.showed_ms.store(now, Ordering::Relaxed);
-                } else if kind == Some(MediaKind::Voice) && !version.is_light() {
-                    m.pace.voice(now);
-                }
                 continue;
             }
+            let unseen = || m.pace.unseen.load(Ordering::Relaxed) & from != 0;
             if video && m.pace.no_video.load(Ordering::Relaxed)
-                || pictures && m.pace.looks_away.load(Ordering::Relaxed)
+                || pictures && (m.pace.looks_away.load(Ordering::Relaxed) || unseen())
             {
                 continue;
             }
             if version != Version::Only {
                 let light = if video {
-                    &m.pace.light_video
+                    m.pace.light_from.load(Ordering::Relaxed) & from != 0
                 } else {
-                    &m.pace.light_voice
+                    m.pace.light_voice.load(Ordering::Relaxed)
                 };
-                if light.load(Ordering::Relaxed) != version.is_light() {
+                if light != version.is_light() {
                     continue;
                 }
             }
@@ -305,10 +543,20 @@ impl Room {
         self.adapt_rates();
     }
 
+    /// How high a member shows the videos of the others.
+    pub fn set_sizes(&self, conn_id: u64, mut sizes: Vec<(MemberId, u16)>) {
+        sizes.truncate(clos_proto::MAX_ROOM_SIZE);
+        if let Some(m) = self.members.read().iter().find(|m| m.conn_id == conn_id) {
+            m.rate.lock().sizes = sizes;
+        }
+        self.adapt_rates();
+    }
+
     /// Tell each sender the most every other member can take from it: that
     /// member's downlink budget, shared among the members talking to it,
-    /// voice first and then video; and the worst loss on their downlinks. When
-    /// some can take much less than the others, apart for each group.
+    /// voice first and then video, of which a small one takes no more than it
+    /// is worth; and the worst loss on their downlinks. When some can take
+    /// much less than the others, apart for each group.
     fn adapt_rates(&self) {
         for m in self.members.read().iter() {
             if let Some(c) = m.conn.packet_counters() {
@@ -324,18 +572,26 @@ impl Room {
         // themselves what they can take
         let remote = self.remote.read();
         let mut all = ours_at(&members, &remote, now, now_ms);
-        for r in remote.iter() {
-            all.extend_from_slice(&r.members);
-        }
-        // what each of ours can take of each video, if it gets any
+        let theirs = || remote.iter().flat_map(|r| &r.members);
+        all.extend(theirs().map(|m| m.of.clone()));
+        let ours = members.iter().map(|m| m.slot);
+        let slots: Vec<u8> = ours.chain(theirs().map(|m| m.slot)).collect();
+        let n = all.len();
+        let others = |j: usize| (0..n).filter(move |&k| k != j);
+        // in a crowd, no more voices come at once
+        let heard = |talkers: u32| match n > CROWD {
+            true => talkers.min(VOICES as u32),
+            false => talkers,
+        };
+        // what each of ours can take of each video, if it gets any, and
+        // whether the sound of a screen that it does not look at is the light
+        // one: where a video would not fit
+        let mut light_sound = vec![false; members.len()];
         for (j, m) in members.iter().enumerate() {
-            let senders = (0..all.len())
-                .filter(|&k| k != j && all[k].showing)
-                .count()
-                .max(1) as u32;
+            let senders = others(j).filter(|&k| all[k].showing).count().max(1) as u32;
             let mut r = m.rate.lock();
-            let voices = (0..all.len()).filter(|&k| k != j && all[k].talking);
-            let each = r.video_budget(now, voices.count() as u32) / senders;
+            let voices = heard(others(j).filter(|&k| all[k].talking).count() as u32);
+            let each = r.video_budget(now, voices) / senders;
             r.video = if m.pace.looks_away.load(Ordering::Relaxed) {
                 (each >= SOUND_ONLY).then_some(SOUND_ONLY)
             } else {
@@ -347,37 +603,53 @@ impl Room {
             };
             m.pace.no_video.store(r.video.is_none(), Ordering::Relaxed);
             all[j].video = r.video;
-            if r.video == Some(SOUND_ONLY) {
-                // that sound is the light one where a video would not fit
-                all[j].light_video = each < MIN_VIDEO;
-            }
+            light_sound[j] = r.video == Some(SOUND_ONLY) && each < MIN_VIDEO;
         }
+        // what each takes of the video of each other: `takes[j][k]`, of k
+        let most = worth_most(&all);
+        let takes: Vec<Vec<u32>> = (0..n).map(|j| takes(&all, j, &most)).collect();
+        // and what it would of each in a light version: no more than it is
+        // worth at the size it is shown
+        let wants = |j: usize, k: usize| takes[j][k].min(all[j].worth(&all[k].id));
+        let wants: Vec<Vec<u32>> = (0..n)
+            .map(|j| (0..n).map(|k| wants(j, k)).collect())
+            .collect();
         let talking = all.iter().filter(|m| m.talking).count() as u32;
         let most_video = self.most_video();
-        self.share_versions(&members, &mut all, talking);
+        let light = self.share_versions(&members, &mut all, (&wants, &light_sound), &slots);
         for (i, sender) in members.iter().enumerate() {
-            let others = || (0..all.len()).filter(|&j| j != i).map(|j| &all[j]);
             // what the slowest of those who get a version take of it, and
             // the worst loss among them
             let voice = |light: bool| {
-                let those = || others().filter(|m| m.light_voice == light);
+                let those = || {
+                    others(i)
+                        .map(|j| &all[j])
+                        .filter(|m| m.light_voice == light)
+                };
                 let bps = those().map(|m| {
                     // those who talk to them, and this sender if it is silent
                     // now: never nobody
                     let talkers = talking - u32::from(m.talking) + u32::from(!all[i].talking);
-                    m.budget / talkers
+                    m.budget / heard(talkers)
                 });
                 Some(LightVoice {
                     bps: bps.min()?.clamp(MIN_WIRE, MAX_WIRE),
                     loss_pct: those().map(|m| m.loss_pct).max()?,
                 })
             };
-            let video = |light: bool| {
-                let takes = others().filter(|m| m.light_video == light);
-                takes
-                    .filter_map(|m| m.video)
-                    .filter(|v| *v > SOUND_ONLY)
-                    .min()
+            let video = |of: bool| {
+                let takes = if of { &wants } else { &takes };
+                let takes = others(i)
+                    .filter(|&j| light[j][i] == of)
+                    .map(|j| takes[j][i]);
+                takes.filter(|v| *v > SOUND_ONLY).min()
+            };
+            // in a single version, each has its share of a downlink at least,
+            // however small it is shown
+            let one = || {
+                let look = others(i).filter(|&j| takes[j][i] > SOUND_ONLY);
+                let room = look.filter_map(|j| all[j].video).min();
+                room.map(|bps| bps.min(most[i]).min(most_video))
             };
             // for a single group of them, a single version
             let (voice, light) = match (voice(false), voice(true)) {
@@ -388,18 +660,22 @@ impl Room {
             let (video, light_video) = match (video(false), video(true)) {
                 (Some(full), light) => (full, light),
                 (None, Some(light)) => (light, None),
-                // who does not look holds nobody back
-                (None, None) => match others().filter_map(|m| m.video).max() {
-                    Some(sound) => (sound, None),
-                    // none can take any, or there is nobody
-                    None => (if all.len() > 1 { 0 } else { MAX_VIDEO }, None),
-                },
+                // who does not look holds nobody back; when there is nobody,
+                // nothing does
+                (None, None) => {
+                    let sound = others(i).map(|j| takes[j][i]).max();
+                    (sound.unwrap_or(MAX_VIDEO), None)
+                }
             };
             let caps = Caps {
                 voice,
                 light,
                 video: video.min(most_video - light_video.unwrap_or(0).min(most_video)),
                 light_video,
+                one_video: match light_video {
+                    Some(_) => one().unwrap_or(video),
+                    None => video.min(most_video),
+                },
             };
             let mut st = sender.rate.lock();
             if caps.worth_telling(&st.sent) {
@@ -411,41 +687,78 @@ impl Room {
                     light,
                     video_bps: caps.video,
                     light_video_bps: light_video,
+                    one_video_bps: caps.one_video,
                 });
             }
         }
     }
 
-    /// Which version each of ours gets when there are two. The other relays
-    /// say it of their members.
-    fn share_versions(&self, members: &[Member], all: &mut [Elsewhere], talking: u32) {
+    /// Which version each gets of the voices, and of the video of each other
+    /// (`[j][k]`: j gets the light one of k), when there are two. We choose
+    /// for ours; the other relays say it of their members.
+    fn share_versions(
+        &self,
+        members: &[Member],
+        all: &mut [Elsewhere],
+        (takes, light_sound): (&[Vec<u32>], &[bool]),
+        slots: &[u8],
+    ) -> Vec<Vec<bool>> {
+        let talking = all.iter().filter(|m| m.talking).count() as u32;
+        // in a crowd, no more voices come at once
+        let most = if all.len() > CROWD {
+            VOICES as u32
+        } else {
+            u32::MAX
+        };
         let voice = |m: &Elsewhere| Takes {
-            bps: m.budget / (talking - u32::from(m.talking)).max(1),
+            bps: m.budget / (talking - u32::from(m.talking)).clamp(1, most),
             light: m.light_voice,
         };
-        let video = |m: &Elsewhere| Takes {
-            bps: m.video.unwrap_or(0),
-            light: m.light_video,
-        };
         let full_voice = split(all.iter().map(voice), 2 * MAX_WIRE);
-        let looks = |m: &Elsewhere| m.video > Some(SOUND_ONLY);
-        let looking = all.iter().filter(|m| looks(m));
-        let full_video = split(looking.map(video), self.most_video());
-        for (m, of) in members.iter().zip(all) {
-            of.light_voice = voice(of).gets_light(full_voice);
-            if looks(of) {
-                of.light_video = video(of).gets_light(full_video);
+        let n = all.len();
+        let was = |j: usize, k: usize| all[j].light_from.contains(&all[k].id);
+        let mut light: Vec<Vec<bool>> = (0..n)
+            .map(|j| (0..n).map(|k| was(j, k)).collect())
+            .collect();
+        for k in 0..n {
+            // those who look at it
+            let video = |j: usize| Takes {
+                bps: takes[j][k],
+                light: was(j, k),
+            };
+            let look = |j: &usize| *j != k && takes[*j][k] > SOUND_ONLY;
+            let full = split((0..n).filter(look).map(video), self.most_video());
+            for j in 0..members.len() {
+                light[j][k] = match look(&j) {
+                    true => video(j).gets_light(full),
+                    false => j != k && light_sound[j],
+                };
             }
+        }
+        for (j, m) in members.iter().enumerate() {
+            all[j].light_voice = voice(&all[j]).gets_light(full_voice);
             let p = &m.pace;
-            p.light_voice.store(of.light_voice, Ordering::Relaxed);
-            if p.light_video.swap(of.light_video, Ordering::Relaxed) != of.light_video {
+            p.light_voice.store(all[j].light_voice, Ordering::Relaxed);
+            let those = |of_them: &dyn Fn(usize) -> bool| {
+                places((0..n).filter(|&k| of_them(k)).map(|k| slots[k]))
+            };
+            p.light_from
+                .store(those(&|k| light[j][k]), Ordering::Relaxed);
+            let hidden = those(&|k| k != j && all[j].worth(&all[k].id) == 0);
+            p.unseen.store(hidden, Ordering::Relaxed);
+            let from: Vec<MemberId> = (0..n).filter(|&k| light[j][k]).map(|k| all[k].id).collect();
+            let mut r = m.rate.lock();
+            if r.light_from != from {
                 // a screen that is still sends it nothing that would show it
                 let _ = m.tx.try_send(ServerMsg::VideoVersion {
                     room: self.id,
-                    light: of.light_video,
+                    light: from.clone(),
                 });
+                r.light_from.clone_from(&from);
             }
+            all[j].light_from = from;
         }
+        light
     }
 
     fn broadcast_peers(&self) {
@@ -585,16 +898,17 @@ impl Rooms {
                 members.retain(|m| m.seat != member.seat);
                 for r in remote.iter_mut() {
                     // whatever the clock of the other relay says
-                    let old = r.members.iter().filter(|m| m.seat == member.seat);
-                    let after = old.map(|m| m.joined + 1).max();
+                    let old = r.members.iter().filter(|m| m.of.seat == member.seat);
+                    let after = old.map(|m| m.of.joined + 1).max();
                     member.joined = member.joined.max(after.unwrap_or(0));
-                    r.members.retain(|m| m.seat != member.seat);
+                    r.members.retain(|m| m.of.seat != member.seat);
                 }
                 remote.retain(|r| !r.members.is_empty());
                 let theirs: usize = remote.iter().map(|r| r.members.len()).sum();
                 if members.len() + theirs >= most && !make_place(&mut members, &member, most) {
                     return None;
                 }
+                member.slot = free_slot(&members, &remote, 0);
                 members.push(member);
             }
             room
@@ -652,12 +966,16 @@ mod tests {
             pace: Pace::default(),
             rate: Mutex::new(DownlinkRate::default()),
             joined: 0,
+            slot: 0,
         };
         (m, peer_end, rx)
     }
 
-    fn room(members: Vec<Member>) -> Room {
+    fn room(mut members: Vec<Member>) -> Room {
         let r = Room::new([9; 16]);
+        for (slot, m) in members.iter_mut().enumerate() {
+            m.slot = slot as u8;
+        }
         *r.members.write() = members;
         r
     }
@@ -1133,9 +1451,10 @@ mod tests {
             (of(&mut rb), of(&mut rc))
         };
         assert_eq!(told(MAX_WIRE), (vec![], vec![]));
-        assert_eq!(told(MAX_WIRE + 200_000), (vec![true], vec![]));
+        let others = vec![[1; 32], [3; 32]];
+        assert_eq!(told(MAX_WIRE + 200_000), (vec![others], vec![]));
         assert_eq!(told(MAX_WIRE + 200_000), (vec![], vec![]));
-        assert_eq!(told(MAX_WIRE), (vec![false], vec![]));
+        assert_eq!(told(MAX_WIRE), (vec![vec![]], vec![]));
     }
 
     #[tokio::test]
@@ -1233,7 +1552,7 @@ mod tests {
         r.set_watching(2, false);
         let light = |bps| {
             r.set_downlink(2, bps);
-            r.ours()[1].light_video
+            r.ours()[1].light_from == [[1; 32], [3; 32]]
         };
         assert!(light(MAX_WIRE + MIN_VIDEO - 1));
         assert!(!light(MAX_WIRE + MIN_VIDEO));
@@ -1469,8 +1788,10 @@ mod tests {
             talking: false,
             showing: false,
             video: Some(MAX_VIDEOS),
+            two: false,
             light_voice: false,
-            light_video: false,
+            light_from: Vec::new(),
+            sizes: Vec::new(),
         }
     }
 
@@ -1506,7 +1827,10 @@ mod tests {
         rooms.set_remote(0, 2, ROOM, vec![elsewhere(8, 8, 5)]);
         assert!(peers(&mut ra).is_empty());
         // what they say reaches our member, timed by our clock
-        assert_eq!(r.forward_remote(Bytes::from_static(b"opus")), (1, 0));
+        assert_eq!(
+            r.forward_remote(&[7; 32], Bytes::from_static(b"opus")),
+            (1, 0)
+        );
         let d = tokio::time::timeout(Duration::from_secs(5), pa.recv_datagram());
         let d = d.await.unwrap().unwrap();
         assert_eq!(clos_proto::media::unstamp(&d).unwrap().1, b"opus");
@@ -1615,16 +1939,524 @@ mod tests {
         theirs(true, [None, None]);
         assert_eq!(r.ours()[0].video, Some(200_000));
         let video = Bytes::from_static(&[MediaKind::Video as u8; 40]);
-        assert_eq!(r.forward_remote(video.clone()), (1, 0));
+        assert_eq!(r.forward_remote(&[7; 32], video.clone()), (1, 0));
         let d = tokio::time::timeout(Duration::from_secs(5), pa.recv_datagram());
         assert_eq!(d.await.unwrap().unwrap().len(), 44);
         // no room for both
         r.set_downlink(1, MAX_WIRE + 2 * MIN_VIDEO - 2);
         assert_eq!(r.ours()[0].video, None);
-        assert_eq!(r.forward_remote(video.clone()), (0, 0));
+        assert_eq!(r.forward_remote(&[7; 32], video.clone()), (0, 0));
         // ours is seen to send one
         assert!(!ours_at(&r.members.read(), &[], Instant::now(), now_ms() + 2000)[0].showing);
         r.forward(1, video);
         assert!(r.ours()[0].showing);
+    }
+
+    /// A room of `n` members, what the relay tells each, and their ends.
+    fn crowd(n: u64) -> (Room, Vec<Waiting>, Vec<clos_proto::tcp::TcpSession>) {
+        let (mut members, mut told, mut ends) = (vec![], vec![], vec![]);
+        for (m, end, rx) in (1..=n).map(member) {
+            members.push(m);
+            told.push(rx);
+            ends.push(end);
+        }
+        (room(members), told, ends)
+    }
+
+    fn voice(version: Version) -> Bytes {
+        let mut packet = vec![0; 40];
+        packet[0] = kind_byte(MediaKind::Voice, version);
+        packet.into()
+    }
+
+    fn unheard(rx: &mut Waiting) -> usize {
+        let all = std::iter::from_fn(|| rx.try_recv().ok());
+        all.filter(|m| matches!(m, ServerMsg::Unheard { .. }))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn a_small_video_takes_no_more_than_it_is_worth() {
+        let (r, mut told, ends) = crowd(3);
+        let (a, b, c) = ([1; 32], [2; 32], [3; 32]);
+        r.members.read()[0]
+            .pace
+            .showed_ms
+            .store(now_ms(), Ordering::Relaxed);
+        let gets = |version| {
+            let mut packet = vec![0; 40];
+            packet[0] = kind_byte(MediaKind::Video, version);
+            r.forward(1, packet.into()).0
+        };
+        let versions = |rx: &mut Waiting| {
+            let all = std::iter::from_fn(|| rx.try_recv().ok());
+            let all = all.filter_map(|m| match m {
+                ServerMsg::VideoVersion { light, .. } => Some(light),
+                _ => None,
+            });
+            all.collect::<Vec<_>>()
+        };
+        // B shows A in a strip, C as large as can be: a version for each
+        r.set_sizes(2, vec![(a, 96), (c, 96)]);
+        let small = worth(96);
+        assert_eq!(
+            video_versions(&mut told[0]),
+            [(MAX_VIDEO - small, Some(small))]
+        );
+        assert_eq!(versions(&mut told[1]), [vec![a, c]]);
+        assert!(versions(&mut told[2]).is_empty());
+        assert_eq!(
+            r.ours()[1].sizes,
+            [(a, 96), (c, 96)],
+            "for the other relays"
+        );
+        assert_eq!(gets(Version::Full), 1);
+        assert_eq!(gets(Version::Light), 1);
+        assert_eq!(gets(Version::Only), 2);
+        let first = async |p: &clos_proto::tcp::TcpSession| {
+            let d = p.recv_datagram().await.unwrap();
+            clos_proto::media::unstamp(&d).unwrap().1[0]
+        };
+        assert_eq!((first(&ends[1]).await, first(&ends[2]).await), (0x22, 0x12));
+        // what A shows in a strip says nothing of what it sends
+        r.set_sizes(1, vec![(b, 96)]);
+        assert!(video_caps(&mut told[0]).is_empty());
+        // everyone shows it small: one version, as small
+        r.set_sizes(3, vec![(a, 200)]);
+        assert_eq!(video_versions(&mut told[0]), [(small, None)]);
+        assert_eq!(versions(&mut told[1]), [vec![c]]);
+        // B no longer shows it: its pictures stay away, and hold nobody back
+        r.set_sizes(2, vec![(a, 0)]);
+        r.set_sizes(3, vec![(a, 500)]);
+        assert_eq!(video_versions(&mut told[0]), [(worth(500), None)]);
+        assert_eq!(gets(Version::Only), 1);
+        let sound = Bytes::from(vec![MediaKind::Sound as u8; 40]);
+        assert_eq!(
+            r.forward(1, sound).0,
+            2,
+            "the sound of a screen still comes"
+        );
+        // nobody does: the sound alone
+        r.set_sizes(3, vec![(a, 0)]);
+        assert_eq!(video_caps(&mut told[0]), [SOUND_ONLY]);
+        // a list replaces the one before
+        r.set_sizes(2, vec![]);
+        r.set_sizes(3, vec![]);
+        assert_eq!(video_caps(&mut told[0]), [MAX_VIDEO]);
+        assert_eq!(gets(Version::Only), 2);
+        r.set_sizes(9, vec![(a, 0)]);
+        assert!(
+            video_caps(&mut told[0]).is_empty(),
+            "nobody has this number"
+        );
+        // no more names than a room has members
+        let many = (0..=MAX_ROOM_SIZE).map(|i| ([i as u8; 32], 0));
+        r.set_sizes(2, many.collect());
+        assert_eq!(r.ours()[1].sizes.len(), MAX_ROOM_SIZE);
+    }
+
+    #[tokio::test]
+    async fn what_small_videos_leave_of_a_downlink_goes_to_the_large_one() {
+        let (r, mut told, _ends) = crowd(3);
+        let (a, c) = ([1; 32], [3; 32]);
+        let t = Instant::now();
+        for who in [0, 2] {
+            r.members.read()[who]
+                .pace
+                .showed_ms
+                .store(10_000, Ordering::Relaxed);
+        }
+        // B has 600 kb/s for the videos of A and C
+        r.members.read()[1].rate.lock().reported = Some((MAX_WIRE + 600_000, t));
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(
+            video_versions(&mut told[0]).last().unwrap().1,
+            Some(300_000)
+        );
+        assert_eq!(
+            video_versions(&mut told[2]).last().unwrap().1,
+            Some(300_000)
+        );
+        // and shows A small: a light version is enough for it
+        r.members.read()[1].rate.lock().sizes = vec![(a, 96)];
+        r.adapt_rates_at(t, 10_000);
+        let small = worth(96);
+        let offer = |rx: &mut Waiting| {
+            let all = std::iter::from_fn(|| rx.try_recv().ok());
+            let caps = all.filter_map(|m| match m {
+                ServerMsg::RateCap {
+                    light_video_bps,
+                    one_video_bps,
+                    ..
+                } => Some((light_video_bps, one_video_bps)),
+                _ => None,
+            });
+            caps.last()
+        };
+        // if A has no room for two versions, B takes its share of the only one
+        assert_eq!(offer(&mut told[0]), Some((Some(small), 300_000)));
+        assert!(
+            video_versions(&mut told[2]).is_empty(),
+            "nothing is saved yet"
+        );
+        // A makes two
+        let mut light = vec![0; 40];
+        light[0] = kind_byte(MediaKind::Video, Version::Light);
+        r.forward_at(10_000, 1, light.into(), |_, _| ());
+        assert!(r.ours()[0].two, "for the other relays");
+        r.adapt_rates_at(t, 10_000);
+        assert!(offer(&mut told[0]).is_none());
+        assert_eq!(
+            video_versions(&mut told[2]).last().unwrap().1,
+            Some(600_000 - small)
+        );
+        // hidden, it takes its sound at most
+        r.members.read()[1].rate.lock().sizes = vec![(a, 0), (c, 2_000)];
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(
+            video_versions(&mut told[2]).last().unwrap().1,
+            Some(600_000 - SOUND_ONLY)
+        );
+    }
+
+    #[tokio::test]
+    async fn in_a_crowd_only_who_talks_is_forwarded() {
+        let talk = Pace::default();
+        assert_eq!(talk.talks_since(1000), None);
+        for (ms, since) in [(1000, None), (1020, None), (1040, Some(1000))] {
+            talk.voice(ms);
+            assert_eq!(talk.talks_since(ms), since);
+        }
+        assert_eq!(talk.talks_since(1240), Some(1000));
+        assert_eq!(talk.talks_since(1241), None, "it stopped");
+
+        let small = CROWD as u64;
+        let (r, ..) = crowd(small);
+        let sent = |r: &Room, ms, version| r.forward_at(ms, 1, voice(version), |_, _| ()).0;
+        assert_eq!(sent(&r, 1000, Version::Only), small - 1, "no crowd");
+
+        let (r, _told, ends) = crowd(small + 1);
+        let sent = |ms, version| sent(&r, ms, version);
+        // an open microphone in a silent room: two packets now and then
+        for ms in [1000, 1020, 1420, 1440, 1840, 1860] {
+            assert_eq!(sent(ms, Version::Only), 0);
+        }
+        // someone who talks: nothing of what they began with is lost
+        assert_eq!(sent(1880, Version::Only), 3 * small);
+        assert_eq!(sent(1900, Version::Only), small);
+        let first = ends[1].recv_datagram().await.unwrap();
+        assert_eq!(clos_proto::media::unstamp(&first).unwrap().0, 1880);
+        // both versions of a voice wait, and each goes to those who get it
+        r.members.read()[1]
+            .pace
+            .light_voice
+            .store(true, Ordering::Relaxed);
+        for ms in [3000, 3020] {
+            assert_eq!(sent(ms, Version::Light), 0);
+            assert_eq!(sent(ms, Version::Full), 0);
+        }
+        assert_eq!(sent(3040, Version::Light), 0);
+        assert_eq!(sent(3040, Version::Full), 3 * small);
+        assert_eq!(sent(3060, Version::Light), 1);
+        // what waited since another time is of no use
+        assert_eq!(sent(5000, Version::Only), 0);
+        for ms in [6000, 6020] {
+            r.members.read()[0].pace.voice(ms);
+        }
+        assert_eq!(sent(6040, Version::Only), small);
+        // the relays with others in the room get what ours do
+        let mut to_relays = vec![];
+        for ms in [8000, 8020, 8040] {
+            r.forward_at(ms, 1, voice(Version::Only), |from, d| {
+                to_relays.push((*from, d.clone()));
+            });
+        }
+        assert_eq!(to_relays, vec![([1; 32], voice(Version::Only)); 3]);
+    }
+
+    #[tokio::test]
+    async fn a_crowd_hears_three_voices_at_once() {
+        let (r, mut told, _ends) = crowd(CROWD as u64 + 1);
+        let others = CROWD as u64;
+        // each talks from when they began on, a packet every 20 ms: to how
+        // many the last one goes, whether their queue has room for it or not
+        let talks = |who: u64, began: u64, until: u64| {
+            let mut to = 0;
+            for ms in (began..=until).step_by(20) {
+                let (sent, full) = r.forward_at(ms, who, voice(Version::Only), |_, _| ());
+                to = sent + full;
+            }
+            to
+        };
+        assert_eq!(talks(1, 1000, 1100), others);
+        assert_eq!(talks(2, 1010, 1110), others);
+        assert_eq!(talks(3, 1020, 1120), others);
+        // a fourth: who began first goes on, and so do the last two
+        assert_eq!(talks(4, 1030, 1130), others);
+        assert_eq!(talks(1, 1120, 1140), others, "has the floor");
+        assert_eq!(talks(3, 1140, 1140), others);
+        assert_eq!(talks(2, 1130, 1150), 0);
+        assert_eq!(unheard(&mut told[1]), 1, "told once");
+        assert_eq!(talks(2, 1170, 1290), 0, "alone by now, but for 200 ms");
+        assert_eq!(unheard(&mut told[1]), 0, "not at each packet");
+        // the others stopped: it is heard again
+        assert_eq!(talks(2, 1310, 1350), others);
+        assert!(told.iter_mut().all(|rx| unheard(rx) == 0));
+        // told again after a while
+        assert_eq!(talks(5, 4000, 4100), others);
+        assert_eq!(talks(6, 4010, 4110), others);
+        assert_eq!(talks(7, 4020, 4120), others);
+        for ms in (4030..=4130).step_by(20) {
+            r.members.read()[1].pace.voice(ms);
+        }
+        assert_eq!(talks(6, 4130, 4130), 0, "the second of four");
+        assert_eq!(unheard(&mut told[5]), 1);
+        // no voice has more of a downlink than three at once leave it
+        let t = Instant::now();
+        let now = 10_000;
+        for m in r.members.read().iter() {
+            m.pace.talked_ms.store(now, Ordering::Relaxed);
+        }
+        r.members.read()[0].rate.lock().reported = Some((90_000, t));
+        r.adapt_rates_at(t, now);
+        assert_eq!(voices(&mut told[1]).last(), Some(&(MAX_WIRE, Some(30_000))));
+    }
+
+    #[tokio::test]
+    async fn who_talks_on_another_relay_counts_among_the_voices() {
+        let rooms = rooms();
+        let mut told = vec![];
+        for (m, _end, rx) in (1..=4).map(member) {
+            rooms.join(ROOM, m).unwrap();
+            told.push(rx);
+        }
+        let r = rooms.get(&ROOM).unwrap();
+        let theirs = |talking: bool| {
+            let there = (10..16).map(|i| {
+                let mut m = elsewhere(i, i, 0);
+                m.talking = talking && i < 13;
+                m
+            });
+            rooms.set_remote(0, 1, ROOM, there.collect());
+        };
+        theirs(true);
+        let talks = |ms: u64| r.forward_at(ms, 1, voice(Version::Only), |_, _| ()).0;
+        // three talk there since before: ours is the last one of four
+        let now = now_ms() + 10_000;
+        assert_eq!([talks(now), talks(now + 20), talks(now + 40)], [0, 0, 9]);
+        // one of ours began before it
+        for ms in [now + 10, now + 30, now + 50] {
+            r.members.read()[1].pace.voice(ms);
+        }
+        assert_eq!(talks(now + 60), 3, "still among the last two");
+        assert_eq!(unheard(&mut told[0]), 0);
+        for ms in [now + 15, now + 35, now + 55] {
+            r.members.read()[2].pace.voice(ms);
+        }
+        assert_eq!(talks(now + 60), 0, "no more");
+        assert_eq!(unheard(&mut told[0]), 1);
+        // they stop there
+        theirs(false);
+        assert_eq!(talks(now + 80), 3);
+    }
+
+    #[tokio::test]
+    async fn what_comes_from_another_relay_goes_to_who_gets_that_version() {
+        let rooms = rooms();
+        let (a, _pa, _ra) = member(1);
+        let (b, _pb, mut rb) = member(2);
+        let r = rooms.join(ROOM, a).unwrap();
+        rooms.join(ROOM, b).unwrap();
+        let mut shows = elsewhere(7, 7, 0);
+        shows.showing = true;
+        rooms.set_remote(0, 1, ROOM, vec![shows.clone(), elsewhere(8, 8, 0)]);
+        let gets = |from: u8, version| {
+            let mut packet = vec![0; 40];
+            packet[0] = kind_byte(MediaKind::Video, version);
+            r.forward_remote(&[from; 32], packet.into()).0
+        };
+        r.set_sizes(2, vec![([7; 32], 96)]);
+        let light = std::iter::from_fn(|| rb.try_recv().ok()).find_map(|m| match m {
+            ServerMsg::VideoVersion { light, .. } => Some(light),
+            _ => None,
+        });
+        assert_eq!(light, Some(vec![[7; 32]]));
+        assert_eq!((gets(7, Version::Full), gets(7, Version::Light)), (1, 1));
+        assert_eq!((gets(8, Version::Full), gets(8, Version::Light)), (2, 0));
+        assert_eq!(gets(9, Version::Full), 2, "someone we were not told of");
+        // who was there keeps its place when the others change
+        let (c, _pc, _rc) = member(3);
+        rooms.set_remote(0, 1, ROOM, vec![elsewhere(6, 6, 0), shows]);
+        rooms.join(ROOM, c).unwrap();
+        assert_eq!((gets(7, Version::Full), gets(7, Version::Light)), (2, 1));
+        assert_eq!(gets(6, Version::Light), 0);
+        let slots = |r: &Room| {
+            let theirs = r.remote.read();
+            let theirs = theirs.iter().flat_map(|r| &r.members).map(|m| m.slot);
+            let mut all: Vec<u8> = r
+                .members
+                .read()
+                .iter()
+                .map(|m| m.slot)
+                .chain(theirs)
+                .collect();
+            all.sort_unstable();
+            all
+        };
+        assert_eq!(slots(&r), [0, 1, 2, 3, 4], "a place each");
+        r.set_sizes(2, vec![([7; 32], 0)]);
+        assert_eq!(gets(7, Version::Only), 2);
+        assert_eq!(gets(6, Version::Only), 3);
+    }
+    #[tokio::test]
+    async fn a_place_is_free_when_nobody_has_it_nor_keeps_it() {
+        assert_eq!(places([1, 1, 3].into_iter()), 0b1010);
+        let (mut a, ..) = member(1);
+        a.slot = 0;
+        let ours = std::slice::from_ref(&a);
+        assert_eq!(free_slot(ours, &[], 0), 1);
+        assert_eq!(free_slot(ours, &[], 0b111), 3);
+        assert_eq!(free_slot(&[], &[], 0b101), 1);
+        assert_eq!(free_slot(&[], &[], u64::MAX), SLOTS - 1, "all are taken");
+    }
+
+    #[test]
+    fn who_does_not_look_at_a_video_says_nothing_of_its_worth() {
+        let (a, mut b) = (elsewhere(1, 1, 0), elsewhere(2, 2, 0));
+        b.sizes = vec![(a.id, 96)];
+        assert_eq!(worth_most(&[a.clone(), b.clone()]), [worth(96), MAX_VIDEO]);
+        b.video = Some(SOUND_ONLY);
+        assert_eq!(worth_most(&[a, b]), [MAX_VIDEO; 2]);
+    }
+
+    #[test]
+    fn a_downlink_is_shared_among_the_videos_that_come() {
+        let (mut a, mut b, c) = (elsewhere(1, 1, 0), elsewhere(2, 2, 0), elsewhere(3, 3, 0));
+        // C shows nothing, and would be small
+        a.showing = true;
+        a.sizes = vec![(c.id, 96)];
+        b.sizes = vec![(c.id, 96)];
+        b.video = Some(400_000);
+        let all = [a, b, c];
+        let most = worth_most(&all);
+        assert_eq!(takes(&all, 1, &most), [400_000, 0, worth(96)]);
+    }
+
+    #[tokio::test]
+    async fn who_is_on_another_relay_keeps_its_place_and_when_it_began() {
+        let (r, ..) = crowd(2);
+        let theirs = |id: u8| {
+            let remote = r.remote.read();
+            let mut all = remote.iter().flat_map(|n| &n.members);
+            let m = all.find(|m| m.of.id == [id; 32])?;
+            Some((m.slot, m.since))
+        };
+        let later = || std::thread::sleep(Duration::from_millis(5));
+        let mut x = elsewhere(7, 7, 5);
+        r.set_remote(0, 1, vec![x.clone()]);
+        let (place, silent) = theirs(7).unwrap();
+        assert_eq!(place, 2);
+        // it talks from when the relay hears of it
+        later();
+        x.talking = true;
+        r.set_remote(0, 1, vec![x.clone()]);
+        let (_, began) = theirs(7).unwrap();
+        assert!(began > silent);
+        later();
+        r.set_remote(0, 1, vec![elsewhere(8, 8, 5), x]);
+        assert_eq!(theirs(7), Some((2, began)), "it goes on");
+        assert_eq!(theirs(8).unwrap().0, 3);
+        // the place of who left is free again
+        r.set_remote(0, 1, vec![elsewhere(6, 6, 5)]);
+        assert_eq!(theirs(6).unwrap().0, 2);
+    }
+
+    #[test]
+    fn what_waits_of_a_voice_is_bounded_and_ends_with_a_silence() {
+        let p = Pace::default();
+        let packet = || voice(Version::Only);
+        for ms in (1000..1160).step_by(20) {
+            p.hold(packet(), ms);
+        }
+        assert_eq!(p.take_held(1340).len(), 6, "of 8, 200 ms after the last");
+        p.hold(packet(), 2000);
+        p.hold(packet(), 2200);
+        assert_eq!(p.take_held(2200).len(), 2);
+        p.hold(packet(), 3000);
+        p.hold(packet(), 3201);
+        assert_eq!(p.take_held(3201).len(), 1, "the first is from another time");
+        p.hold(packet(), 4000);
+        assert!(p.take_held(4201).is_empty());
+    }
+
+    #[test]
+    fn a_change_of_any_cap_of_a_video_is_told() {
+        let sent = Caps::default();
+        assert!(!Caps::default().worth_telling(&sent));
+        let video = Caps {
+            video: 500_000,
+            ..Caps::default()
+        };
+        let one = Caps {
+            one_video: 500_000,
+            ..Caps::default()
+        };
+        assert!(video.worth_telling(&sent));
+        assert!(one.worth_telling(&sent));
+    }
+
+    #[tokio::test]
+    async fn who_does_not_look_does_not_hold_the_only_version_back() {
+        let (r, mut told, _ends) = crowd(4);
+        let t = Instant::now();
+        {
+            let members = r.members.read();
+            members[0].pace.showed_ms.store(10_000, Ordering::Relaxed);
+            // B shows A small and D large: two versions
+            members[1].rate.lock().sizes = vec![([1; 32], 96)];
+            members[3].rate.lock().reported = Some((MAX_WIRE + 500_000, t));
+            // C has little, and hears A without looking
+            members[2].rate.lock().reported = Some((MAX_WIRE + 150_000, t));
+            members[2].pace.looks_away.store(true, Ordering::Relaxed);
+        }
+        r.adapt_rates_at(t, 10_000);
+        let all = std::iter::from_fn(|| told[0].try_recv().ok());
+        let caps = all.filter_map(|m| match m {
+            ServerMsg::RateCap {
+                video_bps,
+                light_video_bps,
+                one_video_bps,
+                ..
+            } => Some((video_bps, light_video_bps, one_video_bps)),
+            _ => None,
+        });
+        // if A makes one version only, it is the one that D has room for
+        assert_eq!(caps.last(), Some((500_000, Some(worth(96)), 500_000)));
+    }
+
+    #[tokio::test]
+    async fn only_a_crowd_counts_three_voices_at_most() {
+        // four talk, and the last one, who listens, has less room than the
+        // others: what the first is told to send
+        let most = 2 * MAX_WIRE;
+        let less = most / 5 * 4;
+        let caps = |n: usize| {
+            let (r, mut told, _ends) = crowd(n as u64);
+            let t = Instant::now();
+            for (i, m) in r.members.read().iter().enumerate() {
+                if i < 4 {
+                    m.pace.talked_ms.store(10_000, Ordering::Relaxed);
+                }
+                let bps = if i == n - 1 { less } else { most };
+                m.rate.lock().reported = Some((bps, t));
+            }
+            r.adapt_rates_at(t, 10_000);
+            *voices(&mut told[0]).last().unwrap()
+        };
+        // each voice has a fourth of who listens, and a third of those who
+        // talk, who hear three: two versions
+        assert_eq!(caps(CROWD), (most / 3, Some(less / 4)));
+        // in a crowd, a third of each: a single one
+        assert_eq!(caps(CROWD + 1), (less / 3, None));
     }
 }

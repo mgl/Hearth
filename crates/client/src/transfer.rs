@@ -117,14 +117,44 @@ pub fn sniff(name: &str, data: &[u8]) -> (String, Option<(u32, u32)>) {
     (mime.into(), None)
 }
 
-/// A file name without directories, nor characters that nobody sees.
+/// A file name without directories, nor characters that nobody sees, and
+/// that names a file of its folder on every system: on Windows `C:a` is
+/// elsewhere, `a:b` is inside another file and `NUL` is no file at all.
 pub fn clean_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let n = clean(base, 120, false);
+    let n: String = n
+        .chars()
+        .map(|c| if "<>:\"|?*".contains(c) { '_' } else { c })
+        .collect();
+    // Windows leaves out the dots and spaces at the end
     let n = n
         .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
-        .trim_end();
-    if blank(n) { "file" } else { n }.into()
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    match n {
+        n if blank(n) => "file".into(),
+        n if is_device(n) => format!("_{n}"),
+        n => n.into(),
+    }
+}
+
+/// Whether Windows takes this name for a device, whatever comes after its
+/// first dot: `NUL`, `con.txt`, `COM1`.
+fn is_device(name: &str) -> bool {
+    let first = name.split('.').next().unwrap_or_default().trim_end();
+    let first = first.to_ascii_uppercase();
+    let numbered = |port: &str| {
+        let n = first.strip_prefix(port).unwrap_or_default();
+        matches!(
+            n,
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+    };
+    matches!(
+        first.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered("COM")
+        || numbered("LPT")
 }
 
 /// The attachment of a received message, or `None` when it is unusable.
@@ -748,6 +778,31 @@ mod tests {
         assert_eq!(clean_name("///"), "file");
         assert_eq!(clean_name(".\u{200c}"), "file", "nobody would see it");
         assert_eq!(clean_name(&"x".repeat(500)).len(), 120);
+    }
+
+    #[test]
+    fn a_name_is_a_file_of_its_folder_on_every_system() {
+        for (name, kept) in [
+            ("C:evil.dll", "C_evil.dll"),
+            ("photo.jpg:more.exe", "photo.jpg_more.exe"),
+            ("a<b>c\"d|e?f*.txt", "a_b_c_d_e_f_.txt"),
+            ("report.pdf. . ", "report.pdf"),
+            ("... ", "file"),
+            ("NUL", "_NUL"),
+            ("con.txt", "_con.txt"),
+            ("Aux .tar.gz", "_Aux .tar.gz"),
+            ("COM1", "_COM1"),
+            ("lpt9.log", "_lpt9.log"),
+            ("COM²", "_COM²"),
+            // these are files like any other
+            ("COM0", "COM0"),
+            ("COM10.txt", "COM10.txt"),
+            ("console.log", "console.log"),
+            ("nul-terminated.c", "nul-terminated.c"),
+        ] {
+            assert_eq!(clean_name(name), kept, "{name}");
+            assert_eq!(clean_name(kept), kept, "cleaned once, {name}");
+        }
     }
 
     #[test]

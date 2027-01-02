@@ -38,6 +38,8 @@ and about 20 minutes for the first build. There is no release to download yet.
   quantum computers too. The protocols are [formally proved](formal/README.md).
 - **No identity check.** Your identity is a key made on your device. No email, no
   phone number, no scan of your face.
+- **No telemetry.** The app sends no usage data and no crash reports, and
+  [nothing watches which apps or games you run](https://mgl.github.io/clos/security/metadata/#telemetry).
 - **Fast.** Written in Rust and drawn by the graphics card, without Electron.
 - **Calls that hold.** Noise suppression, camera and screen sharing, and a voice
   that gets through [bad networks](https://mgl.github.io/clos/internals/bad-networks/).
@@ -52,7 +54,7 @@ and about 20 minutes for the first build. There is no release to download yet.
 | **Desktop** | Windows 11, macOS 27 on Apple silicon, Linux on Wayland |
 | **Browser** | [Chrome, Edge and other recent Chromium, Firefox, Safari 26.4](https://mgl.github.io/clos/app/), with a relay that has a [certificate for browsers](https://mgl.github.io/clos/relay/browser/) |
 | **Android** | [A prototype](https://mgl.github.io/clos/contribute/build/#android-app), for messages and voice calls |
-| **Relay** | [Set up in five minutes](https://mgl.github.io/clos/start/relay/), or with [Docker, Kubernetes or a binary](https://mgl.github.io/clos/relay/deploy/), alone or several as one |
+| **Relay** | [Set up your own](https://mgl.github.io/clos/start/relay/), or with [Docker, Kubernetes or a binary](https://mgl.github.io/clos/relay/deploy/), alone or several as one |
 
 ## Before you rely on it
 

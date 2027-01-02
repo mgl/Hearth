@@ -123,7 +123,7 @@ pub type BlobId = [u8; 16];
 /// ratchet is tied to its exchange, the two devices of a link make keys for
 /// the copy of a profile, and the code of a request to join
 /// ([`short_code`]) has sixteen characters.
-pub const PROTOCOL_VERSION: u16 = 30;
+pub const PROTOCOL_VERSION: u16 = 31;
 /// The longest name, and note, of someone who asks to join a private relay, in
 /// characters.
 pub const MAX_ASKER_NAME: usize = 48;
@@ -538,6 +538,14 @@ pub enum ClientMsg {
         #[serde(with = "serde_bytes")]
         payload: Vec<u8>,
     },
+    /// How high we show the videos of members of the room we are in, in
+    /// pixels of the screen: the tallest, for who shows a camera and a screen.
+    /// 0: not at all, and its pictures no longer come; the sound of a screen
+    /// still does. A member that is not named is shown as large as can be. Each
+    /// list replaces the one before, and names [`MAX_ROOM_SIZE`] members at
+    /// most. The relay gives a small one no more than it is worth
+    /// ([`rate::worth`]): the light version, when there are two.
+    VideoSizes(Vec<(MemberId, u16)>),
 }
 
 /// What an operator of a private relay does with someone.
@@ -816,10 +824,13 @@ pub enum ServerMsg {
     /// `video_bps` is the same for our video, which comes after voice: 0
     /// when nobody can take any, [`rate::MAX_VIDEO`] for no cap.
     ///
-    /// When some can take much less than the others, `light` and
+    /// When some can take much less than the others, or show our video too
+    /// small for more ([`ClientMsg::VideoSizes`]), `light` and
     /// `light_video_bps` are for them, and the rest only counts the others:
     /// the sender makes two versions ([`media::Version`]) if its own uplink
-    /// has room for both.
+    /// has room for both. If it has not, `one_video_bps` is the most for a
+    /// video in a single version: what the slowest of all can take, however
+    /// small they show it.
     RateCap {
         room: RoomId,
         bps: u32,
@@ -827,12 +838,13 @@ pub enum ServerMsg {
         light: Option<LightVoice>,
         video_bps: u32,
         light_video_bps: Option<u32>,
+        one_video_bps: u32,
     },
-    /// Which version of the videos we get from now on, when a member makes
-    /// two.
+    /// Which version of each video we get from now on, when a member makes
+    /// two: the light one of those of `light`, the full one of all the others.
     VideoVersion {
         room: RoomId,
-        light: bool,
+        light: Vec<MemberId>,
     },
     BlobCreated {
         req: u32,
@@ -900,6 +912,12 @@ pub enum ServerMsg {
     /// To the operators of a private relay: so many wait for an answer.
     Asking {
         waiting: u32,
+    },
+    /// Our voice is not forwarded at present: the room is large
+    /// ([`rate::CROWD`]) and [`rate::VOICES`] others talk. Said once in a few
+    /// seconds while it lasts.
+    Unheard {
+        room: RoomId,
     },
 }
 

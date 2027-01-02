@@ -23,6 +23,7 @@ mod none;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 use none as platform;
 
+pub use crate::picture::Small;
 pub use raw::{Layout, Raw};
 pub use slot::{Slot, Taken};
 
@@ -40,8 +41,15 @@ pub struct Device {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
     pub id: String,
+    /// The title of a window, the model of a screen; empty where the system
+    /// does not say.
     pub name: String,
     pub window: bool,
+    /// What tells it from the others: the program of a window, the size of a
+    /// screen. Empty where the system does not say.
+    pub about: String,
+    /// A window put away: it has no picture until it is brought back.
+    pub minimized: bool,
 }
 
 /// The system asks what to show itself, in a dialog of its own: there is no
@@ -59,6 +67,13 @@ pub fn cameras() -> Result<Vec<Device>, String> {
 /// What can be shown; empty where the [system asks](SYSTEM_PICKS).
 pub fn screens() -> Result<Vec<Screen>, String> {
     platform::screens()
+}
+
+/// What a [screen or a window](Screen::id) shows now, made to fit in `max`;
+/// `None` if it has nothing to show, or is gone. Takes up to half a second;
+/// not for the UI's thread.
+pub fn preview(id: &str, max: (u32, u32)) -> Option<Small> {
+    platform::preview(id, max)
 }
 
 /// Who gets a sound as it plays: one channel, 48,000 samples per second.

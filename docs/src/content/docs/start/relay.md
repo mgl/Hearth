@@ -1,5 +1,5 @@
 ---
-title: A relay in five minutes
+title: Set up a relay
 description: Set up the small server that your friends share, then invite them.
 sidebar:
   label: Set up a relay
@@ -49,7 +49,7 @@ docker build --target relay -t ghcr.io/mgl/clos-relay https://github.com/mgl/clo
 5. **Invite your friends**: click the button beside your name, at the bottom
    left, and send them the link. It brings them to your relay and adds you.
 
-That is all. The relay starts again by itself with the server, and keeps what it
+The relay starts again by itself with the server, and keeps what it
 needs in the volume `clos-relay`: do not delete it, or the apps refuse the relay
 until each person accepts it again.
 

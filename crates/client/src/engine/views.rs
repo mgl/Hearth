@@ -200,6 +200,7 @@ impl Engine {
                 })
                 .collect(),
             absence: self.absence.state,
+            unheard: c.unheard.is_some(),
         });
         self.emit(Event::Call(v));
     }

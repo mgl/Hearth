@@ -121,8 +121,7 @@ def test_hello():
 
 `Trial(bot, refuses=["edit"])` has the edits of the bot fail, to test that too.
 
-## How fast
+## Rate limits
 
 A bot may write 120 messages a minute in each group, after a burst of 1000; a
-person, 30. Measured in 500 groups of 200 members, with 100,000 messages kept, a
-command takes 40 µs of the processor once it is decrypted.
+person, 30.

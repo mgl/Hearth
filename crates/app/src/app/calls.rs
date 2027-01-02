@@ -83,6 +83,9 @@ fn cut_off(call: &CallView) -> Option<Cow<'static, str>> {
         (true, true) => Some(t!("You hear nobody, and nobody hears you")),
         (true, false) => Some(t!("You hear nobody, but they hear you")),
         (false, true) => Some(t!("Microphone off: nobody hears you")),
+        (false, false) if call.unheard => {
+            Some(t!("Too many people talk at once: nobody hears you"))
+        }
         (false, false) => None,
     }
 }

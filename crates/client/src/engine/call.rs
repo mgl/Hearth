@@ -58,7 +58,20 @@ pub(super) struct Call {
     pub(super) started: Instant,
     /// Since the other one came.
     pub(super) talking: Option<Instant>,
+    /// The names that the relay has for those in the room.
+    pub(super) names: BTreeMap<MemberId, IdentityKey>,
+    /// How high the relay was last told that we show whose videos, and when.
+    pub(super) sizes_said: (Vec<(MemberId, u16)>, Option<Instant>),
+    /// When the relay last said that it does not forward our voice.
+    pub(super) unheard: Option<Instant>,
 }
+
+/// The relay is not told more often how large the videos are shown.
+const SIZES_EVERY: Duration = Duration::from_millis(500);
+
+/// How long the relay's word that our voice is not forwarded holds: it says
+/// so again within less while it lasts.
+const UNHEARD_FOR: Duration = Duration::from_secs(4);
 
 impl Call {
     /// Whether it is in a voice room of this group.
@@ -161,6 +174,9 @@ impl Engine {
             audio_error,
             started: Instant::now(),
             talking: None,
+            names: BTreeMap::new(),
+            sizes_said: Default::default(),
+            unheard: None,
         });
         self.set_mic();
         self.absence = Absent::new();
@@ -192,14 +208,77 @@ impl Engine {
 
     /// Enter the room of the call in progress, or enter it again on a new
     /// connection.
-    pub(super) fn join_room(&self) {
-        if let Some(c) = &self.call {
+    pub(super) fn join_room(&mut self) {
+        if let Some(c) = &mut self.call {
             self.anon.send(ClientMsg::JoinRoom {
                 room: c.room,
                 member: calls::member(&c.id, &self.st.me),
                 seat: c.seat,
             });
+            // the relay knows nothing of who just entered
+            c.sizes_said = Default::default();
             self.say_if_looking();
+        }
+    }
+
+    /// How high the app shows the videos of each one, in pixels: the relay
+    /// then gives a small one no more than it is worth.
+    pub(super) fn set_sizes(&mut self, sizes: Vec<(IdentityKey, u16)>) {
+        self.sizes = sizes.into_iter().collect();
+        self.say_sizes(Instant::now());
+    }
+
+    /// Tell the relay once what it says changes what a video is worth, and
+    /// not all the time while a window is resized.
+    pub(super) fn say_sizes(&mut self, now: Instant) {
+        let Some(c) = self.call.as_mut() else { return };
+        let worth = |list: &[(MemberId, u16)]| -> Vec<(MemberId, u32)> {
+            list.iter().map(|(m, h)| (*m, rate::worth(*h))).collect()
+        };
+        // as large as can be is what the relay takes one for unless told
+        let shown = c
+            .names
+            .iter()
+            .filter_map(|(m, id)| Some((*m, *self.sizes.get(id)?)));
+        let shown = shown.filter(|(_, h)| rate::worth(*h) < rate::MAX_VIDEO);
+        // the relay takes no more names than a room has members
+        let shown: Vec<_> = shown.take(MAX_ROOM_SIZE).collect();
+        let (said, at) = &c.sizes_said;
+        if worth(&shown) == worth(said) || at.is_some_and(|at| now < at + SIZES_EVERY) {
+            return;
+        }
+        c.sizes_said = (shown.clone(), Some(now));
+        self.anon.send(ClientMsg::VideoSizes(shown));
+    }
+
+    /// The relay does not forward our voice: enough others talk in a room
+    /// this large.
+    pub(super) fn unheard(&mut self, room: RoomId) {
+        if let Some(c) = self.call.as_mut().filter(|c| c.room == room)
+            && c.unheard.replace(Instant::now()).is_none()
+        {
+            self.emit_call();
+        }
+    }
+
+    pub(super) fn heard_again(&mut self, now: Instant) {
+        if let Some(c) = self.call.as_mut()
+            && c.unheard.is_some_and(|at| now >= at + UNHEARD_FOR)
+        {
+            c.unheard = None;
+            self.emit_call();
+        }
+    }
+
+    /// Whose light video the relay gives us from now on.
+    pub(super) fn video_version(&self, room: RoomId, light: &[MemberId]) {
+        if let Some(c) = self.call.as_ref().filter(|c| c.room == room) {
+            let light: Vec<IdentityKey> = light
+                .iter()
+                .filter_map(|m| c.names.get(m))
+                .copied()
+                .collect();
+            self.media.video.set_version(&light);
         }
     }
 
@@ -251,6 +330,7 @@ impl Engine {
 
     pub(super) fn leave_call(&mut self) {
         let Some(c) = self.call.take() else { return };
+        self.choosing_screen = None;
         for s in Source::ALL {
             self.video.stop(s);
         }
@@ -294,11 +374,19 @@ impl Engine {
         let Some(c) = self.call.as_mut().filter(|c| c.room == room) else {
             return;
         };
-        let here = |id: &IdentityKey| peers.iter().any(|m| calls::is_member(&c.id, m, id));
-        let now_in: BTreeSet<IdentityKey> = (c.allowed.iter().copied().filter(here))
+        let names_of = |id: &IdentityKey| {
+            let theirs = peers.iter().filter(|m| calls::is_member(&c.id, m, id));
+            theirs.map(|m| (*m, *id)).collect::<Vec<_>>()
+        };
+        let names: BTreeMap<MemberId, IdentityKey> = (c.allowed.iter().map(names_of))
+            .filter(|names| !names.is_empty())
             // the relay may say anything, a call holds no more
             .take(MAX_PROOFS)
+            .flatten()
             .collect();
+        let now_in: BTreeSet<IdentityKey> = names.values().copied().collect();
+        // who comes back has another name
+        c.names = names;
         let back = std::mem::take(&mut c.back);
         if now_in == c.in_room && !back {
             return;

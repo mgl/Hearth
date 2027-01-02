@@ -36,7 +36,9 @@ The call bar at the bottom left shows:
 
 Click the camera or the screen button of the call bar, or press
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> for the camera. For a screen,
-choose the whole screen or one window. Click again to stop.
+choose the whole screen or one window. The apps for Windows and macOS show a
+small picture of each, kept up to date: click one, then **Share**, or double
+click it. Click the button again to stop.
 
 Everyone's videos appear above the conversation, yours too. Click one to see it
 large, and click it again to go back. The button in the corner hides the

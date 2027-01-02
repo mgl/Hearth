@@ -833,6 +833,7 @@ enum Command
   127 SetParts { conv: ConvId, id: [u8; 16], body: str, parts: option Parts }
   128 Act { conv: ConvId, on: ActOn, act: Act }
   129 Answer { to: [u8; 32], on: ActOn, answer: Answer }
+  130 ShowSizes [([u8; 32], u16)]
 
 enum ConvId
   0 Direct [u8; 32]

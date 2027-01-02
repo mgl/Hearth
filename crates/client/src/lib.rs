@@ -19,6 +19,8 @@ mod content;
 pub mod decoded;
 mod delta;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod desks;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;
 mod engine;
 #[cfg(not(target_arch = "wasm32"))]

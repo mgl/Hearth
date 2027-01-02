@@ -6,6 +6,7 @@
 //! put them.
 
 use anyhow::{Context, Result, ensure};
+use clos_client::desks::Desks;
 use clos_client::update::{self, Origin};
 use clos_client::{instance, logs};
 use std::path::{Path, PathBuf};
@@ -57,14 +58,20 @@ fn package_command(dpkg: &Path) -> &'static str {
     }
 }
 
-/// Have the app that runs on `data` quit, if there is one. Returns whether
-/// none runs any more.
-pub fn quit(data: &Path) -> bool {
-    if instance::runs(data) {
+/// Have the apps that run quit, one for each open profile, but for the one
+/// of the profile `but`, which asks. Returns whether no other runs any more.
+pub fn quit(all: &Desks, but: Option<&str>) -> bool {
+    let others = all
+        .list()
+        .into_iter()
+        .filter(|d| Some(d.id.as_str()) != but);
+    let running: Vec<_> = others.map(|d| all.path(&d.id)).collect();
+    // all at once, then wait for each
+    for data in running.iter().filter(|d| instance::runs(d)) {
         instance::forward(data, QUIT);
     }
     let end = Instant::now() + QUITS_WITHIN;
-    while instance::runs(data) {
+    while running.iter().any(|d| instance::runs(d)) {
         if Instant::now() > end {
             return false;
         }
@@ -73,13 +80,16 @@ pub fn quit(data: &Path) -> bool {
     true
 }
 
-/// Uninstall Clos, whose profiles are in `data` and closed. The process must
-/// then end: the program may be gone. After an error, what could not be
-/// removed is still there, and the program too if the profile is.
-pub fn run(data: &Path, erase: bool) -> Result<()> {
+/// Uninstall Clos, whose profiles are all closed. The process must then end:
+/// the program may be gone. After an error, what could not be removed is
+/// still there, and the program too if the profiles are.
+pub fn run(all: &Desks, erase: bool) -> Result<()> {
     logs::stop();
     let system = System::here();
-    remove_data(data, erase)?;
+    // the first last: its folder holds the others
+    for desk in all.list().iter().rev() {
+        remove_data(&all.path(&desk.id), erase)?;
+    }
     if let Err(e) = crate::autostart::set(false) {
         tracing::warn!("could not stop starting at login: {e:#}");
     }
@@ -98,7 +108,7 @@ fn remove_data(data: &Path, erase: bool) -> Result<()> {
     if erase {
         return remove(data).with_context(told);
     }
-    for name in ["updates", "logs", "unpacked", "instance"] {
+    for name in ["updates", "logs", "unpacked", "instance", "updater"] {
         remove(&data.join(name)).with_context(told)?;
     }
     Ok(())
@@ -496,6 +506,11 @@ mod tests {
 
     #[test]
     fn nothing_runs_on_a_profile_that_is_not_there() {
-        assert!(quit(&folder("nobody")));
+        let all = Desks::new(folder("nobody"));
+        assert!(quit(&all, None));
+        // a profile that is closed keeps nobody waiting either
+        all.add("Work").unwrap();
+        assert!(quit(&all, Some("")));
+        std::fs::remove_dir_all(all.root()).unwrap();
     }
 }

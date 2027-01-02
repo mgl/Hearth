@@ -68,9 +68,10 @@ and proved against an attacker who holds the network, the relay included
   released, for its system, as a version above its own. That it is the last
   release is not proved: a signed list has no date.
 - **Profiles and backups on disk**: what they hold stays secret without the
-  passphrase, and only a file saved under it opens. Not proved, because not
-  so: that an older copy put back is noticed, and that a backup file of
-  several profiles is whole.
+  passphrase, and only a file saved under it opens. Two properties do
+  not hold, and are [known limits](../limits/#your-devices): that an older
+  copy put back is noticed, and that a backup file of several profiles is
+  whole.
 
 Each model also comes with mutants of the code, which drop one check each:
 every one of them must break a property, so the models see what the checks

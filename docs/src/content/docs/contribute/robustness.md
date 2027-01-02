@@ -120,7 +120,7 @@ runs them on changes to the models or to the code that they name, and every
 week: a model that names another file adds it to the paths of that workflow.
 
 ```bash
-scripts/formal.sh            # all of them, a few minutes on four cores
+scripts/formal.sh            # all of them, a few minutes
 scripts/formal.sh ratchet    # one model, its scenarios and mutants
 ```
 

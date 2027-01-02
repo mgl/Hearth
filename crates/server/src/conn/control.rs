@@ -344,6 +344,16 @@ impl<'a> Control<'a> {
                 }
                 Ok(())
             }
+            ClientMsg::VideoSizes(sizes) => {
+                // no app names more members than a room holds
+                if sizes.len() > MAX_ROOM_SIZE {
+                    self.faults.add();
+                }
+                if let Some(r) = self.room.lock().clone() {
+                    r.set_sizes(self.client.conn_id, sizes);
+                }
+                Ok(())
+            }
             _ => self.fault(ErrorCode::BadRequest),
         }
     }
@@ -420,6 +430,7 @@ impl<'a> Control<'a> {
             pace: Default::default(),
             rate: Default::default(),
             joined: now_millis(),
+            slot: 0,
         };
         let Some(joined) = front::join(self.shared, room, member) else {
             return self.refuse(0, ErrorCode::RoomFull);
@@ -500,6 +511,7 @@ fn timed(msg: &ClientMsg) -> Option<&'static str> {
         | ClientMsg::LeaveRoom
         | ClientMsg::DownlinkBudget { .. }
         | ClientMsg::WatchVideos(_)
+        | ClientMsg::VideoSizes(_)
         | ClientMsg::Enter { .. }
         | ClientMsg::GetEntries { .. }
         | ClientMsg::AskToJoin { .. }

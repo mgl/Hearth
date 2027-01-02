@@ -242,6 +242,8 @@ pub struct Engine {
     pub internal_tx: mpsc::UnboundedSender<Internal>,
     pub audio_enabled: bool,
     video: video::platform::Devices,
+    /// While the user chooses a screen to show.
+    choosing_screen: Option<video::Watch>,
     dirty: bool,
     /// What to send once the present state is saved.
     held: Held,
@@ -270,6 +272,8 @@ pub struct Engine {
     conn: ConnState,
     /// Whether a window shows what we tell.
     watched: bool,
+    /// How high it shows the videos of each one in a call.
+    sizes: BTreeMap<IdentityKey, u16>,
     /// Where the app wants this device to be woken, once it said so.
     wake_at: Option<Option<Box<clos_proto::WakeAddress>>>,
     /// Where the relay wakes it.
@@ -424,6 +428,7 @@ impl Engine {
             internal_tx,
             audio_enabled,
             video,
+            choosing_screen: None,
             dirty: false,
             held: Held::default(),
             saving: None,
@@ -442,6 +447,7 @@ impl Engine {
             connected: false,
             conn: ConnState::Connecting { attempt: 0 },
             watched: true,
+            sizes: BTreeMap::new(),
             wake_at: None,
             woken_at: None,
             relay_keeps: None,
@@ -1044,6 +1050,7 @@ impl Engine {
             Command::SetPushToTalk(p) => self.set_push_to_talk(p),
             Command::Talk(down) => self.talk(down),
             Command::Watch(on) => self.watch(on),
+            Command::ShowSizes(sizes) => self.set_sizes(sizes),
             Command::SetBackground(on) => {
                 self.st.background = on;
                 self.dirty = true;
@@ -1084,6 +1091,7 @@ impl Engine {
                 self.show(Source::Camera, on.then_some(camera));
             }
             Command::ShowScreen(choice) => {
+                self.choosing_screen = None;
                 let screen = choice.map(|c| match c {
                     ScreenChoice::Ask => What::Screen(None),
                     ScreenChoice::This(id) => What::Screen(Some(id)),
@@ -1091,7 +1099,9 @@ impl Engine {
                 self.show(Source::Screen, screen);
             }
             Command::ListCameras => video::platform::list_cameras(self.events.clone()),
-            Command::ListScreens => video::platform::list_screens(self.events.clone()),
+            Command::ListScreens => {
+                self.choosing_screen = video::platform::watch_screens(self.events.clone());
+            }
             Command::Shutdown | Command::Restore { .. } => {} // seen to by `run`
         }
     }

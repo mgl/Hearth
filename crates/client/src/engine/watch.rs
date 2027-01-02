@@ -84,6 +84,8 @@ impl Engine {
         self.sounds_progress();
         self.alert_more();
         self.talk_ends();
+        self.say_sizes(Instant::now());
+        self.heard_again(Instant::now());
         self.follow_absence(Instant::now());
         self.forget_old_keys();
         self.tell_some();

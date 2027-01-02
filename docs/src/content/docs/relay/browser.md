@@ -44,9 +44,9 @@ click does on a computer.
 
 On an iPhone or iPad, it needs iOS 26.4. Add it to the home screen before
 anything else, as the page proposes: what is on the home screen has a profile of
-its own, apart from that of Safari, and only there can Clos notify you. Expect a call to
-stop when you leave the app. Clos was tried in
-Safari's engine on a computer, not yet on a real iPhone.
+its own, apart from that of Safari, and only there can Clos notify you. A call stops
+when you leave the app. Support for iOS is experimental: it is tested on
+WebKit on a computer, not on devices.
 
 ## Hosting
 
@@ -70,8 +70,7 @@ that asks for the relay, like the page above; `scripts/web-pages.sh <folder>
 relay.example.org:7443` makes one for a single relay. The policy of the page
 (CSP) is in the page itself.
 
-The whole client is 9 MB compressed. At 20 Mb/s with 40 ms of latency, the first
-draw comes after 3.1 s.
+The whole client is about 9 MB compressed.
 
 `clos-web serve --relay host:port` (or `CLOS_WEB_RELAY`) writes the
 default relay into the page, so users do not have to type it.

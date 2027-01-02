@@ -20,7 +20,8 @@ node scripts/perf-report.cjs target/perf
 
 `client/tests/weak_network.rs` runs a call through a real relay and an emulated
 link, with 12 s of synthetic speech. "Concealed" is the audio that nothing could
-rebuild.
+rebuild. The table shows reference results; CI enforces the limits of
+`perf/baseline.json`, not these exact values.
 
 | Link | Delivered | Latency (p95) | Concealed |
 |---|---|---|---|

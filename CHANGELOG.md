@@ -15,7 +15,7 @@ The first release. Clos has:
 - **Invite links** that open in any messenger, also as a QR code: they lead to a
   page that opens the app or the browser version, with the invitation filled in.
   On first launch it leaves only a name to type. Without one, Clos takes the
-  address of a relay, or shows how to set one up in five minutes.
+  address of a relay, or shows how to set one up.
 - **Roles and moderation** in groups: roles with a color, channels that only some
   read or write in, moderators who delete messages, remove and ban members. Who
   joins gets the last 200 messages and the pinned ones, if the group wants it.
@@ -52,6 +52,9 @@ The first release. Clos has:
 - **Several relays** in one app, side by side: a bar at the left goes from one
   to another, or a menu when you hide it, and messages and calls arrive from all
   of them. Each relay knows you under another identity, and can announce its name.
+- **Several profiles** on one computer, home and work say: each has its own
+  relays, contacts, settings and passphrase, and opens in its own window, so
+  that two can be open at once. Nothing links one to another.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
   Videos and sounds play in the conversation, once clicked, on the graphics card
@@ -64,14 +67,18 @@ The first release. Clos has:
   suppression. A trial of the microphone plays what the others would hear, and
   the microphone and the speakers each have a volume. In the apps, a video can
   have its own window. A shared screen is sharp, for text, or smooth, for a film
-  or a game.
+  or a game, and the apps for Windows and macOS show a small picture of each
+  one to choose from.
   Video takes the best codec that everyone in the call reads (AV1, HEVC or
   H.264), on the graphics card when it can. They hold on slow and lossy
   networks, without UDP, and through an HTTP proxy, that of the system or
   another. Everyone gets the sound and the video that their own connection can
-  take: a poor one does not lower what the others get. Everyone who can hear a
-  call is shown in it. Someone who enters an empty voice room is told to the
-  others, without a sound.
+  take: a poor one does not lower what the others get. A video shown small
+  comes in no more detail than can be seen, which leaves more of a connection
+  to those shown large. In a call of more than 8, the relay forwards the voices
+  of those who talk only, three at once, and who is not heard for that is told.
+  Everyone who can hear a call is shown in it. Someone who enters an empty
+  voice room is told to the others, without a sound.
 - **Discreet connections**: to the network, the app talks to its relay as a
   browser does to a web site. Nothing in clear names Clos.
 - **Little traffic**: an app that waits sends and receives about 1 kB a minute,

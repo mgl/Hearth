@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use clos_app::{autostart, uninstall};
+use clos_client::desks::{self, Desks};
 use clos_client::{
     Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, desktop, instance,
     logs, memory, update,
@@ -41,7 +42,11 @@ struct Launch {
 impl Launch {
     /// The argument: an invite link (`clos://add/...`, `https://.../#join/...`),
     /// or a relay, which replaces the one saved in the first profile. Without either, the app asks for one.
-    fn new(arg: Option<String>, passphrase: Option<String>) -> Result<Self, &'static str> {
+    fn new(
+        arg: Option<String>,
+        data_dir: PathBuf,
+        passphrase: Option<String>,
+    ) -> Result<Self, &'static str> {
         // asked of the app, in its window
         let asks = arg.clone().filter(|a| a == uninstall::ARGUMENT);
         let arg = arg.filter(|_| asks.is_none());
@@ -69,7 +74,7 @@ impl Launch {
             .or_else(|| std::env::var("CLOS_SERVER").ok());
         let cfg = ClientConfig {
             server,
-            data_dir: data_dir(),
+            data_dir,
             passphrase: None,
             audio: std::env::var_os("CLOS_NO_AUDIO").is_none(),
         };
@@ -109,27 +114,37 @@ fn main() {
         return;
     }
     logs::start();
-    let arg = std::env::args().nth(1);
+    let refuse = |why: &str| -> ! {
+        desktop::use_terminal();
+        eprintln!("Clos: {why}");
+        std::process::exit(2);
+    };
+    let all = Desks::new(data_dir());
+    // the profile to open comes first, then what is asked of it
+    let mut args = std::env::args().skip(1).peekable();
+    let desk = args.next_if(|a| a.starts_with(desks::ARGUMENT));
+    let desk = desk.map_or_else(String::new, |a| a[desks::ARGUMENT.len()..].to_string());
+    if !all.has(&desk) {
+        refuse("there is no such profile");
+    }
+    let arg = args.next();
     match arg.as_deref() {
-        // the app that runs saves and quits: an uninstaller waits for it
+        // the apps that run save and quit: an uninstaller waits for them
         Some(uninstall::QUIT) => {
-            let quit = uninstall::quit(&data_dir());
+            let quit = uninstall::quit(&all, None);
             std::process::exit(i32::from(!quit));
         }
         Some(a) => {
             if let Some(Some(erase)) = uninstall::asked(a) {
-                return uninstall_here(erase);
+                return uninstall_here(&all, erase);
             }
         }
         None => {}
     }
     // as the computer starts
     let hidden = arg.as_deref() == Some(autostart::ARGUMENT);
-    let launch = Launch::new(arg.filter(|_| !hidden), passphrase).unwrap_or_else(|e| {
-        desktop::use_terminal();
-        eprintln!("Clos: {e}");
-        std::process::exit(2);
-    });
+    let launch = Launch::new(arg.filter(|_| !hidden), all.path(&desk), passphrase);
+    let launch = launch.unwrap_or_else(|e| refuse(e));
     if hidden && instance::runs(&launch.cfg.data_dir) {
         return; // the user was faster
     }
@@ -138,9 +153,19 @@ fn main() {
         return;
     }
     logs::keep(&launch.cfg.data_dir);
-    // Not when an invite link was opened: it would be lost.
-    if update::start(&launch.cfg.data_dir, launch.message.is_empty()) {
-        return;
+    // One app looks after the updates, for all the profiles. It installs
+    // none when an invite link was opened, which would be lost, nor under
+    // an app that runs another profile.
+    match all.updater() {
+        Some(updater) => {
+            let install = launch.message.is_empty() && !all.others_open(&desk);
+            if update::start(all.root(), install) {
+                return;
+            }
+            // until the app ends
+            std::mem::forget(updater);
+        }
+        None => update::leave(all.root()),
     }
     let (sender, opened) = async_channel::unbounded::<String>();
     let app = platform().with_assets(clos_app::Assets);
@@ -153,28 +178,29 @@ fn main() {
             let _ = tx.try_send(u);
         }
     });
+    clos_app::set_desk(all, desk);
     app.run(move |cx| open(launch, Links { sender, opened }, hidden, cx));
 }
 
-/// Where the profiles are.
+/// Where the first profile is, and the others in it.
 fn data_dir() -> PathBuf {
     std::env::var_os("CLOS_DATA").map_or_else(ClientConfig::default_data_dir, Into::into)
 }
 
 /// Uninstall without a window, for an app that no longer opens one or a
 /// script: the answer about the profile is in the argument.
-fn uninstall_here(erase: bool) {
+fn uninstall_here(all: &Desks, erase: bool) {
     desktop::use_terminal();
-    let data = data_dir();
+    let data = all.root();
     let fail = |why: &str| {
         eprintln!("Clos: {why}");
         std::process::exit(1);
     };
-    if !uninstall::quit(&data) {
+    if !uninstall::quit(all, None) {
         fail("Clos is running and does not quit: quit it, then try again");
     }
     let left = uninstall::left();
-    if let Err(e) = uninstall::run(&data, erase) {
+    if let Err(e) = uninstall::run(all, erase) {
         fail(&format!("{e:#}"));
     }
     match erase {
@@ -238,7 +264,7 @@ fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("Clos".into()),
+            title: Some(clos_app::title().into()),
             ..TitleBar::title_bar_options()
         }),
         window_decorations: Some(WindowDecorations::Client),

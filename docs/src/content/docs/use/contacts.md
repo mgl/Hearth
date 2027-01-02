@@ -14,7 +14,7 @@ The **relay** is the server that carries your encrypted messages and calls:
 `host:port`, for example `relay.example.org:7443`. You and your contacts must
 use the same one. If a friend sent you an invite link, open it, or paste it:
 Clos takes their relay and adds them as a contact. Otherwise
-[set one up in five minutes](../../start/relay/). Change it in the settings; the browser version
+[set one up](../../start/relay/). Change it in the settings; the browser version
 uses the relay of the page it was opened from.
 
 Your **ID** is how people reach you: a base58 string derived from your public
@@ -30,6 +30,15 @@ key in your profile folder. If you lose it, only a
 | macOS | `~/Library/Application Support/clos` |
 | Windows | `%LOCALAPPDATA%\clos` |
 | Browser | the site's storage (IndexedDB) |
+
+**Several profiles**: to keep separate identities on one computer, for home
+and work for example, open the menu on the name of the relay, then **Profiles…**, and create
+another. Each profile has its own relays, contacts, settings and passphrase,
+and opens in its own window: both can be open at once. Nothing links one to
+another, and their names stay on your computer. The others are in `profiles`
+inside the folder above; `clos --profile=<folder name>` opens one directly.
+Clos starts on the main profile, and so do invite links. Deleting a profile
+there removes it from this computer for good.
 
 **Passphrase**: without one, anyone who can read the folder can open your
 profile. Set it in **Settings › Security**: Clos then asks for it

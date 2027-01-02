@@ -298,7 +298,7 @@ class Message(Sent):
         return self.place.send(text, card=card, rows=rows)
 
     def save_file(self, path: Path) -> Asked[None]:
-        """Done once the file is there."""
+        """Done once the file is there. It fails if a file is already at `path`."""
         return self.bot._saved(self.address, os.fspath(path))
 
 

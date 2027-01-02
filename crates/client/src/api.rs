@@ -564,8 +564,11 @@ pub enum Command {
     ShowScreen(Option<ScreenChoice>),
     /// Answered by [`Event::Cameras`].
     ListCameras,
-    /// What can be shown, answered by [`Event::Screens`]. Nothing where
-    /// [`SYSTEM_PICKS_SCREEN`].
+    /// The user is choosing what to show. From now on, [`Event::Screens`]
+    /// says what can be shown, again whenever that changes, and
+    /// [`Event::ScreenPreview`] what each looks like, until the next
+    /// [`Command::ShowScreen`], which is `None` when they changed their mind,
+    /// or the end of the call. Nothing where [`SYSTEM_PICKS_SCREEN`].
     ListScreens,
     Shutdown,
     /// Saved with the profile, for all those of the app.
@@ -728,6 +731,11 @@ pub enum Command {
         on: ActOn,
         answer: Answer,
     },
+    /// How high the videos of those in the call are shown, in pixels of the
+    /// screen: the tallest of each one's, 0 for someone whose videos are not
+    /// shown. Those not named are shown as large as can be. The relay then
+    /// sends a small one in no more detail than can be seen.
+    ShowSizes(Vec<(IdentityKey, u16)>),
 }
 
 /// Which messages to find ([`Command::Find`]).
@@ -779,8 +787,14 @@ pub enum ScreenChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenView {
     pub id: String,
+    /// The title of a window, the model of a screen; may be empty.
     pub name: String,
     pub window: bool,
+    /// What tells it from the others: the program of a window, the size of a
+    /// screen. May be empty.
+    pub about: String,
+    /// A window put away: it has no picture until it is brought back.
+    pub minimized: bool,
 }
 
 /// A video that someone shows in the call.
@@ -1238,6 +1252,9 @@ pub struct CallView {
     /// [`crate::ClientHandle::pictures`].
     pub videos: Vec<VideoView>,
     pub absence: Absence,
+    /// The relay does not forward our voice at present: the call is large,
+    /// and enough others talk.
+    pub unheard: bool,
 }
 
 /// Whether the user seems to have left their computer in a call: the videos of
@@ -2022,7 +2039,13 @@ pub enum Event {
     DeviceChoice(DeviceChoice),
     /// Cameras present now.
     Cameras(Vec<AudioDevice>),
+    /// What can be shown, screens first, then windows from the one in front.
     Screens(Vec<ScreenView>),
+    /// What a [screen or a window](ScreenView::id) looks like now, small.
+    ScreenPreview {
+        id: String,
+        picture: crate::video::Picture,
+    },
     /// Bytes of a file transferred so far (upload or download).
     Transfer {
         conv: ConvId,

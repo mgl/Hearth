@@ -397,8 +397,9 @@ async fn forward_media(shared: Arc<Shared>, conn: Wire, conn_id: u64, room: Curr
             continue;
         }
         if let Some(r) = r {
-            r.each_relay(|n| shared.cluster.send_media(n, &r.id, &d));
-            r.forward(conn_id, d);
+            r.forward_all(conn_id, d, |from, d| {
+                r.each_relay(|n| shared.cluster.send_media(n, &r.id, from, d));
+            });
         }
     }
 }

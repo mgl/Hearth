@@ -326,7 +326,8 @@ func (m *Message) Send(text string, parts ...Part) (*Sent, error) {
 	return m.Place.Send(text, parts...)
 }
 
-// SaveFile returns once the file of the message is at path.
+// SaveFile returns once the file of the message is at path. It fails if a
+// file is already there.
 func (m *Message) SaveFile(path string) error { return m.bot.save(m.Address, path) }
 
 // Press tells that someone used a button, a menu or a form of the bot. Only

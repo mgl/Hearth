@@ -4,6 +4,7 @@
 mod common;
 
 use clos_crypto::identity::Identity;
+use clos_proto::MAX_ROOM_SIZE;
 use clos_proto::{
     BLOB_CHUNK, ClientMsg, ErrorCode, OneTimePrekey, Recipient, ServerMsg, TOKEN_BATCH,
     TOKEN_BYTES, blob_tokens,
@@ -388,6 +389,24 @@ async fn who_keeps_asking_for_what_no_app_asks_for_is_cut_off() {
             alice.send(&ClientMsg::WatchVideos(i % 2 == 0)).await;
         }
         assert_eq!(alice.sync().await, []);
+        // nor does who says how large they show everyone of a full call; no
+        // app names more
+        let sizes = |n: usize| {
+            let all = (0..n).map(|i| ([i as u8; 32], 96));
+            ClientMsg::VideoSizes(all.collect())
+        };
+        let mut bob = Peer::anonymous(server.addr).await;
+        let mut eve = Peer::anonymous(server.addr).await;
+        for _ in 0..11 {
+            bob.send(&sizes(MAX_ROOM_SIZE)).await;
+            eve.send(&sizes(MAX_ROOM_SIZE + 1)).await;
+        }
+        assert_eq!(bob.sync().await, []);
+        if check {
+            assert!(eve.closed().await);
+        } else {
+            assert_eq!(eve.sync().await, []);
+        }
         server.shutdown().await;
     }
 }

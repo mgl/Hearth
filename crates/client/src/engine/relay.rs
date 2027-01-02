@@ -453,17 +453,16 @@ impl Engine {
                 light,
                 video_bps,
                 light_video_bps,
+                one_video_bps,
             } => {
                 if self.call.as_ref().is_some_and(|c| c.room == room) {
                     self.media.set_rate_cap(bps, loss_pct.into(), light);
-                    self.media.video.set_caps(video_bps, light_video_bps);
+                    let light = light_video_bps.map(|light| (light, one_video_bps));
+                    self.media.video.set_caps(video_bps, light);
                 }
             }
-            ServerMsg::VideoVersion { room, light } => {
-                if self.call.as_ref().is_some_and(|c| c.room == room) {
-                    self.media.video.set_version(light);
-                }
-            }
+            ServerMsg::VideoVersion { room, light } => self.video_version(room, &light),
+            ServerMsg::Unheard { room } => self.unheard(room),
             ServerMsg::Asking { waiting } => self.asking(waiting),
             ServerMsg::Welcome { .. }
             | ServerMsg::Outside { .. }

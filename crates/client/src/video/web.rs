@@ -394,4 +394,6 @@ impl Drop for Decoding {
 
 /// The page answers these before they get here.
 pub fn list_cameras(_events: async_channel::Sender<Event>) {}
-pub fn list_screens(_events: async_channel::Sender<Event>) {}
+pub fn watch_screens(_events: async_channel::Sender<Event>) -> Option<super::Watch> {
+    None
+}

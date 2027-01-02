@@ -17,6 +17,8 @@ use std::rc::Rc;
 
 mod backups;
 #[cfg(not(target_arch = "wasm32"))]
+mod desks;
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) mod left;
 mod lock;
 #[cfg(not(target_arch = "wasm32"))]
@@ -166,6 +168,8 @@ enum Modal {
     Remove(String),
     #[cfg(not(target_arch = "wasm32"))]
     Uninstall(uninstall::Uninstall),
+    #[cfg(not(target_arch = "wasm32"))]
+    Desks(desks::DesksDialog),
 }
 
 /// The list of the relays in the settings, which are drawn by one of them.
@@ -478,10 +482,7 @@ impl Relays {
         }
         let unread = self.spaces.iter().map(|s| s.seen.unread).sum();
         if std::mem::replace(&mut self.unread, unread) != unread {
-            window.set_window_title(&match unread {
-                0 => "Clos".into(),
-                n => format!("({n}) Clos"),
-            });
+            self.set_title(window);
         }
         if changed {
             cx.notify();
@@ -492,6 +493,15 @@ impl Relays {
             self.show_tray(cx);
             self.close_when_done(window, cx);
         }
+    }
+
+    /// The title of the window: what is unread, then the app and its profile.
+    fn set_title(&self, window: &mut Window) {
+        let title = crate::title();
+        window.set_window_title(&match self.unread {
+            0 => title,
+            n => format!("({n}) {title}"),
+        });
     }
 
     /// Put a relay on screen, with its conversations first where there is
@@ -854,6 +864,8 @@ impl Relays {
             Modal::Remove(_) => None,
             #[cfg(not(target_arch = "wasm32"))]
             Modal::Uninstall(_) => None,
+            #[cfg(not(target_arch = "wasm32"))]
+            Modal::Desks(d) => Some(d.field()),
         };
         let first = Cell::new(first.cloned());
         self.modal = Some(modal);
@@ -896,6 +908,8 @@ impl Relays {
             // not with the Enter key: only its button does it
             #[cfg(not(target_arch = "wasm32"))]
             Modal::Uninstall(_) => false,
+            #[cfg(not(target_arch = "wasm32"))]
+            Modal::Desks(d) => self.submit_desks(d, window, cx),
         };
         if done {
             tracing::debug!("ui: dialog done");
@@ -1017,6 +1031,8 @@ impl Relays {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Some(Modal::Uninstall(d)) => self.render_uninstall(d, dialog, cancel, p, cx),
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(Modal::Desks(d)) => self.render_desks(d, dialog, p, cx),
         }
     }
 
@@ -1105,7 +1121,9 @@ impl Relays {
             .child(
                 v_flex()
                     .id("relays")
-                    .size_full()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
                     .overflow_y_scroll()
                     .items_center()
                     .py_3()
@@ -1113,6 +1131,13 @@ impl Relays {
                     .children(relays)
                     .child(add.flex_none()),
             )
+            .children(self.desks_button(p, cx))
+    }
+
+    /// A browser has one profile: its storage for the site.
+    #[cfg(target_arch = "wasm32")]
+    fn desks_button(&self, _: Pal, _: &mut Context<Self>) -> Option<Div> {
+        None
     }
 
     /// The name of the relay on screen, which opens the list of them.
@@ -1181,7 +1206,14 @@ impl Relays {
                     this.open_rename(&profile, window, cx)
                 }),
             );
-            menu.separator().item(rename).item(add)
+            let menu = menu.separator().item(rename).item(add);
+            #[cfg(not(target_arch = "wasm32"))]
+            let menu = {
+                let desks = menus::item(I::CircleUser, t!("Profiles…"));
+                let desks = does(desks, Rc::new(|this, w, cx| this.open_desks(w, cx)));
+                menu.separator().item(desks)
+            };
+            menu
         }
     }
 

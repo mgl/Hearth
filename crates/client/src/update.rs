@@ -55,6 +55,9 @@ const MAX_FILE: u64 = 536_870_912;
 
 /// The folder of the updates, given to [`start`].
 static DIR: OnceLock<PathBuf> = OnceLock::new();
+/// The same folder, in an app that leaves the updates to another that runs:
+/// see [`leave`].
+static ELSEWHERE: OnceLock<PathBuf> = OnceLock::new();
 /// The user asked for the update now.
 static NOW: AtomicBool = AtomicBool::new(false);
 
@@ -114,6 +117,14 @@ pub fn start(data: &Path, install: bool) -> bool {
     }
 }
 
+/// In place of [`start`], when another app of this user already runs, on
+/// another of their profiles: that one downloads and installs the updates,
+/// as two would write the same files. This one only tells that there is a
+/// new version.
+pub fn leave(data: &Path) {
+    let _ = ELSEWHERE.set(data.join("updates"));
+}
+
 /// [`finish`] is to install the update that waits: the app then quits.
 pub fn now() {
     NOW.store(true, Ordering::Relaxed);
@@ -148,11 +159,19 @@ pub fn works() {
 /// Look for a newer release, and download it if this app can install it,
 /// through `proxy`. Blocks.
 pub fn look(proxy: &ProxySettings) -> Result<Option<Found>> {
-    let (Some(dir), Some(text)) = (DIR.get(), KEY) else {
-        return Ok(None);
+    let Some(text) = KEY else { return Ok(None) };
+    let (dir, obstacle) = match (DIR.get(), ELSEWHERE.get()) {
+        (Some(dir), _) => (dir, install::obstacle()),
+        (None, Some(dir)) => (dir, Some(elsewhere())),
+        (None, None) => return Ok(None),
     };
     let key = parse_identity(text).context("CLOS_UPDATE_KEY")?;
-    look_at(RELEASES, dir, &key, VERSION, install::obstacle(), proxy)
+    look_at(RELEASES, dir, &key, VERSION, obstacle, proxy)
+}
+
+/// Why an app that left the updates to another does not install one.
+fn elsewhere() -> Text {
+    text!("The profile that you opened first installs it.")
 }
 
 fn look_at(
