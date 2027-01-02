@@ -34,7 +34,7 @@ theorem kdf_ck_eq (k : Key) : ratchet.kdf_ck k = ok (nextKey k, msgKey k) := by
   unfold ratchet.kdf_ck
   simp [lift, prims.hmac256, nextKey, msgKey, Array.to_slice, Array.make]
 
-/-- `clos-group-v2`. -/
+/-- `hearth-group-v2`. -/
 def LABEL : List U8 :=
   [104#u8, 101#u8, 97#u8, 114#u8, 116#u8, 104#u8, 45#u8, 103#u8, 114#u8, 111#u8, 117#u8, 112#u8,
     45#u8, 118#u8, 50#u8]

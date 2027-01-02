@@ -16,7 +16,7 @@
 //!
 //! ```text
 //! c  = SHA-256(both keys, their owner)
-//! t  = SHA-512("clos-id-v3", A, c), as a number below the order of the curve
+//! t  = SHA-512("hearth-id-v3", A, c), as a number below the order of the curve
 //! ID = A + t·G
 //! ```
 //!
