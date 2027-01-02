@@ -151,6 +151,19 @@ fn nonce(epoch: u32, counter: u64) -> [u8; 12] {
     n
 }
 
+/// The counter of a packet that starts at frame `at`: never before `counter`,
+/// the one after the last packet.
+fn not_before(counter: u64, at: u64) -> u64 {
+    counter.max(at)
+}
+
+/// The counter of a packet of `frames` frames; `counter` is then past it.
+fn count(counter: &mut u64, frames: u64) -> u64 {
+    let of_packet = *counter;
+    *counter += frames.max(1);
+    of_packet
+}
+
 pub struct MediaSender {
     of: Use,
     pub epoch: u32,
@@ -228,7 +241,7 @@ impl MediaSender {
         frames: u64,
         out: &mut Vec<u8>,
     ) {
-        self.counter = self.counter.max(at);
+        self.counter = not_before(self.counter, at);
         self.seal_audio(version, frame, frames, out)
     }
 
@@ -268,9 +281,8 @@ impl MediaSender {
             version,
             epoch: self.epoch,
             sender: self.tag,
-            counter: self.counter,
+            counter: count(&mut self.counter, frames),
         };
-        self.counter += frames.max(1);
         h.write(out);
         out.extend_from_slice(frame);
         let mut body = out.split_off(HEADER_LEN);
