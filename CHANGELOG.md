@@ -66,10 +66,16 @@ The first release. Clos has:
   Video takes the best codec that everyone in the call reads (AV1, HEVC or
   H.264), on the graphics card when it can. They hold on slow and lossy
   networks, without UDP, and through an HTTP proxy, that of the system or
-  another. Everyone who can hear a call is shown in it. Someone who enters an
-  empty voice room is told to the others, without a sound.
+  another. Everyone gets the sound and the video that their own connection can
+  take: a poor one does not lower what the others get. Everyone who can hear a
+  call is shown in it. Someone who enters an empty voice room is told to the
+  others, without a sound.
 - **Discreet connections**: to the network, the app talks to its relay as a
   browser does to a web site. Nothing in clear names Clos.
+- **Little traffic**: an app that waits sends and receives about 1 kB a minute,
+  a message names its recipients to the relay once for a connection, and a start
+  sends the list of your devices only when it is due. A test holds each action to
+  a number of bytes.
 - **Bots and webhooks**: a bot is a member that a program of yours runs, in any
   language, on your own machine. The app gives it only its commands, its mentions
   and the answers to it, unless an administrator lets it read everything, which

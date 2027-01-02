@@ -60,6 +60,25 @@ impl Tuning {
     }
 }
 
+/// What to send of a voice or a video, when our uplink can take `own` and the
+/// others can take `full` of it, those with poor connections `light`: the rate
+/// of the version for all, or of the full one and the light one. Two only if
+/// there is room for both and it is worth it; `two`: there are two at present,
+/// which takes less to go on.
+pub fn versions(own: u32, full: u32, light: Option<u32>, two: bool) -> (u32, Option<u32>) {
+    let Some(light) = light else {
+        return (own.min(full), None);
+    };
+    let light = light.min(own);
+    let rest = full.min(own - light);
+    let least = if two { 120 } else { TWO_VERSIONS_PCT };
+    if u64::from(rest) * 100 >= u64::from(light) * u64::from(least) {
+        (rest, Some(light))
+    } else {
+        (light.min(full), None)
+    }
+}
+
 /// A one-way delay relative to the first of the call (`base`), kept
 /// positive: the relay's clock and ours have an arbitrary offset. `None`
 /// when `d` is a minute or more away from it, a new relay clock after a
@@ -116,6 +135,26 @@ impl Delivered {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_versions_when_our_uplink_has_room_and_it_is_worth_it() {
+        // nobody needs a light one: what we and the others can take
+        assert_eq!(versions(900, 500, None, false), (500, None));
+        assert_eq!(versions(300, 500, None, true), (300, None));
+        // the light one first, the full one has the rest
+        assert_eq!(versions(900, 800, Some(200), false), (700, Some(200)));
+        assert_eq!(versions(2000, 800, Some(200), false), (800, Some(200)));
+        // worth it from one and a half times the light one
+        assert_eq!(versions(500, 800, Some(200), false), (300, Some(200)));
+        assert_eq!(versions(499, 800, Some(200), false), (200, None));
+        assert_eq!(versions(900, 299, Some(200), false), (200, None));
+        // and a little less to go on
+        assert_eq!(versions(440, 800, Some(200), true), (240, Some(200)));
+        assert_eq!(versions(439, 800, Some(200), true), (200, None));
+        // an uplink below the light one: one version, as it can
+        assert_eq!(versions(150, 800, Some(200), false), (150, None));
+        assert_eq!(versions(150, 100, Some(200), true), (100, None));
+    }
 
     #[test]
     fn proofs_are_paid_from_the_same_budget() {

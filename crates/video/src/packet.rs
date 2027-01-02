@@ -38,6 +38,46 @@ impl Source {
     pub const ALL: [Self; 2] = [Self::Camera, Self::Screen];
 }
 
+/// One version of a video. Who shows something to members that receive at
+/// very different rates makes a light one beside it, and the relay gives each
+/// of them one of the two. Each has its own frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Stream {
+    pub source: Source,
+    pub light: bool,
+}
+
+impl Stream {
+    pub const ALL: [Self; 4] = [
+        Source::Camera.full(),
+        Source::Camera.light(),
+        Source::Screen.full(),
+        Source::Screen.light(),
+    ];
+}
+
+impl Source {
+    pub const fn full(self) -> Stream {
+        self.version(false)
+    }
+
+    pub const fn light(self) -> Stream {
+        self.version(true)
+    }
+
+    pub const fn version(self, light: bool) -> Stream {
+        let source = self;
+        Stream { source, light }
+    }
+}
+
+/// How many frames of each version of a video were sent so far.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    pub full: u32,
+    pub light: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Piece {
     pub source: Source,
@@ -118,23 +158,23 @@ pub fn split(
 /// What a member tells the others about videos.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Control {
-    /// What we show: how many frames of each source were sent so far, so
+    /// What we show, and how much of each source was sent so far, so
     /// that those who missed the last one know. Said again every second while we show
     /// something, and when that changes.
     Showing {
-        camera: Option<u32>,
-        screen: Option<u32>,
+        camera: Option<Sent>,
+        screen: Option<Sent>,
     },
     /// To `of`: send these pieces of a frame again, all of them if none is
     /// given.
     Again {
         of: IdentityKey,
-        source: Source,
+        stream: Stream,
         frame: u32,
         pieces: Vec<u16>,
     },
     /// To `of`: start over with a key frame.
-    Refresh { of: IdentityKey, source: Source },
+    Refresh { of: IdentityKey, stream: Stream },
     /// The codecs we decode. Said to those who show something: at once, when it
     /// changes, and now and then.
     Decodes(Codecs),
@@ -231,20 +271,20 @@ mod tests {
     fn controls_and_their_limit() {
         let again = |n: usize| Control::Again {
             of: [7; 32],
-            source: Source::Screen,
+            stream: Source::Screen.light(),
             frame: 5,
             pieces: vec![1; n],
         };
         for c in [
             Control::Showing {
-                camera: Some(3),
+                camera: Some(Sent { full: 3, light: 1 }),
                 screen: None,
             },
             again(0),
             again(MAX_ASKED),
             Control::Refresh {
                 of: [7; 32],
-                source: Source::Camera,
+                stream: Source::Camera.full(),
             },
             Control::Decodes(Codecs::AV1),
         ] {

@@ -3,7 +3,8 @@
 //! random media key per epoch and sends it E2E to the other participants. Its
 //! voice, its video and the sound of its screen each have a key derived from
 //! that one, and their own counter: for a voice or a sound, it tells the place
-//! of a packet in time.
+//! of a packet in time. So that it does for both versions of a voice
+//! ([`Version`]), each has its own key too; those of a video share one.
 //!
 //! All the participants hold that key, so it proves a packet comes from one of
 //! them, not from which. In a call of more than two, a packet also carries a
@@ -16,7 +17,7 @@ use crate::identity::IdentityKey;
 use crate::prims::{Aead, MacKey, hkdf, random, sha256};
 use crate::replay::ReplayWindow;
 use crate::{CryptoError, Result};
-use hearth_proto::media::{HEADER_LEN, MAX_PROOFS, MediaHeader, MediaKind, PROOF_LEN};
+use hearth_proto::media::{HEADER_LEN, MAX_PROOFS, MediaHeader, MediaKind, PROOF_LEN, Version};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -26,30 +27,45 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Use {
     Voice,
+    LightVoice,
     Video,
     /// Of a shared screen.
     Sound,
+    LightSound,
 }
 
 impl Use {
+    const ALL: [Self; 5] = [
+        Self::Voice,
+        Self::LightVoice,
+        Self::Video,
+        Self::Sound,
+        Self::LightSound,
+    ];
+
     fn context(self) -> &'static [u8] {
         match self {
             Self::Voice => b"hearth-media-v1",
+            Self::LightVoice => b"hearth-light-media-v1",
             Self::Video => b"hearth-video-v1",
             Self::Sound => b"hearth-sound-v1",
+            Self::LightSound => b"hearth-light-sound-v1",
         }
     }
-    fn allows(self, kind: MediaKind) -> bool {
-        self == match kind {
-            MediaKind::Voice => Self::Voice,
-            MediaKind::Video | MediaKind::Control => Self::Video,
-            MediaKind::Sound => Self::Sound,
+    /// The one for these packets.
+    fn of(kind: MediaKind, version: Version) -> Self {
+        match (kind, version.is_light()) {
+            (MediaKind::Voice, false) => Self::Voice,
+            (MediaKind::Voice, true) => Self::LightVoice,
+            (MediaKind::Video | MediaKind::Control, _) => Self::Video,
+            (MediaKind::Sound, false) => Self::Sound,
+            (MediaKind::Sound, true) => Self::LightSound,
         }
     }
     fn window(self) -> u64 {
         match self {
-            Self::Voice | Self::Sound => 128,
             Self::Video => 1024,
+            _ => 128,
         }
     }
 }
@@ -135,6 +151,19 @@ fn nonce(epoch: u32, counter: u64) -> [u8; 12] {
     n
 }
 
+/// The counter of a packet that starts at frame `at`: never before `counter`,
+/// the one after the last packet.
+fn not_before(counter: u64, at: u64) -> u64 {
+    counter.max(at)
+}
+
+/// The counter of a packet of `frames` frames; `counter` is then past it.
+fn count(counter: &mut u64, frames: u64) -> u64 {
+    let of_packet = *counter;
+    *counter += frames.max(1);
+    of_packet
+}
+
 pub struct MediaSender {
     of: Use,
     pub epoch: u32,
@@ -149,6 +178,11 @@ impl MediaSender {
         Self::with(me, epoch, key, Use::Voice)
     }
 
+    /// The sender of the light version of our voice.
+    pub fn light_voice(me: &IdentityKey, epoch: u32, key: &OwnKey) -> Self {
+        Self::with(me, epoch, key, Use::LightVoice)
+    }
+
     /// The sender of our video, and of what we tell about videos.
     pub fn video(me: &IdentityKey, epoch: u32, key: &OwnKey) -> Self {
         Self::with(me, epoch, key, Use::Video)
@@ -157,6 +191,11 @@ impl MediaSender {
     /// The sender of the sound of our screen.
     pub fn sound(me: &IdentityKey, epoch: u32, key: &OwnKey) -> Self {
         Self::with(me, epoch, key, Use::Sound)
+    }
+
+    /// The sender of the light version of that sound.
+    pub fn light_sound(me: &IdentityKey, epoch: u32, key: &OwnKey) -> Self {
+        Self::with(me, epoch, key, Use::LightSound)
     }
 
     fn with(me: &IdentityKey, epoch: u32, key: &OwnKey, of: Use) -> Self {
@@ -185,32 +224,65 @@ impl MediaSender {
     /// Seal a packet holding `frames` 20 ms frames: the counter (and nonce)
     /// advances by that much, so receivers place it on the audio timeline.
     pub fn seal_frames(&mut self, frame: &[u8], frames: u64, out: &mut Vec<u8>) {
+        let version = match self.of {
+            Use::LightVoice | Use::LightSound => Version::Light,
+            _ => Version::Only,
+        };
+        self.seal_audio(version, frame, frames, out)
+    }
+
+    /// Seal a packet of voice or sound that starts at frame `at` of its
+    /// timeline, which the two versions share, so that who goes from one to
+    /// the other goes on at the same place. Never before the last one sealed.
+    pub fn seal_at(
+        &mut self,
+        (version, at): (Version, u64),
+        frame: &[u8],
+        frames: u64,
+        out: &mut Vec<u8>,
+    ) {
+        self.counter = not_before(self.counter, at);
+        self.seal_audio(version, frame, frames, out)
+    }
+
+    fn seal_audio(&mut self, version: Version, frame: &[u8], frames: u64, out: &mut Vec<u8>) {
         let kind = match self.of {
-            Use::Sound => MediaKind::Sound,
+            Use::Sound | Use::LightSound => MediaKind::Sound,
             _ => MediaKind::Voice,
         };
-        self.seal_kind(kind, frame, frames, out)
+        self.seal_kind((kind, version), frame, frames, out)
+    }
+
+    /// The first frame that [`Self::seal_at`] takes as it is.
+    pub fn next(&self) -> u64 {
+        self.counter
     }
 
     /// Seal a packet of another kind, with a [`Self::video`] sender.
-    pub fn seal_as(&mut self, kind: MediaKind, body: &[u8], out: &mut Vec<u8>) {
-        self.seal_kind(kind, body, 1, out)
+    pub fn seal_as(&mut self, what: (MediaKind, Version), body: &[u8], out: &mut Vec<u8>) {
+        self.seal_kind(what, body, 1, out)
     }
 
-    fn seal_kind(&mut self, kind: MediaKind, frame: &[u8], frames: u64, out: &mut Vec<u8>) {
+    fn seal_kind(
+        &mut self,
+        (kind, version): (MediaKind, Version),
+        frame: &[u8],
+        frames: u64,
+        out: &mut Vec<u8>,
+    ) {
         assert!(
-            self.of.allows(kind),
-            "{kind:?} with the key for {:?}",
+            self.of == Use::of(kind, version),
+            "{kind:?}, {version:?} with the key for {:?}",
             self.of
         );
         out.clear();
         let h = MediaHeader {
             kind,
+            version,
             epoch: self.epoch,
             sender: self.tag,
-            counter: self.counter,
+            counter: count(&mut self.counter, frames),
         };
-        self.counter += frames.max(1);
         h.write(out);
         out.extend_from_slice(frame);
         let mut body = out.split_off(HEADER_LEN);
@@ -263,6 +335,7 @@ impl RecvKey {
 
 pub struct OpenedFrame {
     pub kind: MediaKind,
+    pub version: Version,
     pub sender: IdentityKey,
     pub epoch: u32,
     pub counter: u64,
@@ -280,8 +353,7 @@ impl MediaReceiver {
         if key.proof.as_ref().is_some_and(|p| !p.valid()) {
             return;
         }
-        let keys = [Use::Voice, Use::Video, Use::Sound]
-            .map(|of| (of, derive(&sender, epoch, &key.secret, of)));
+        let keys = Use::ALL.map(|of| (of, derive(&sender, epoch, &key.secret, of)));
         // keep the two most recent epochs for a smooth key transition
         let same = keys.each_ref().map(|(_, (tag, _))| *tag);
         self.keys.retain(|(t, e), k| {
@@ -323,7 +395,7 @@ impl MediaReceiver {
         let k = self
             .keys
             .get_mut(&(h.sender, h.epoch))
-            .filter(|k| k.of.allows(h.kind))
+            .filter(|k| k.of == Use::of(h.kind, h.version))
             .ok_or(CryptoError::NoSession)?;
         if !k.window.check(h.counter) {
             return Err(CryptoError::Duplicate);
@@ -336,6 +408,7 @@ impl MediaReceiver {
         k.window.mark(h.counter);
         Ok(OpenedFrame {
             kind: h.kind,
+            version: h.version,
             sender: k.identity,
             epoch: h.epoch,
             counter: h.counter,
@@ -383,11 +456,18 @@ mod tests {
             assert!(others[1].open(&p).is_err());
             let mut video = MediaSender::video(&alice, 1, &forged);
             for kind in [MediaKind::Video, MediaKind::Control] {
-                video.seal_as(kind, b"I resign", &mut p);
+                video.seal_as((kind, Version::Only), b"I resign", &mut p);
                 assert!(others[1].open(&p).is_err());
             }
-            MediaSender::sound(&alice, 1, &forged).seal(b"I resign", &mut p);
-            assert!(others[1].open(&p).is_err());
+            let others_of = [
+                MediaSender::sound,
+                MediaSender::light_voice,
+                MediaSender::light_sound,
+            ];
+            for of in others_of {
+                of(&alice, 1, &forged).seal(b"I resign", &mut p);
+                assert!(others[1].open(&p).is_err());
+            }
         }
         // nor change what Alice sent and keep its proofs
         let mut tx = MediaSender::new(&alice, 1, &key);
@@ -504,7 +584,7 @@ mod tests {
         });
         assert!(rx.open(&packets[0]).is_err());
         assert_eq!(rx.open(&packets[1]).unwrap().sender, member);
-        assert_eq!(rx.keys.len(), 3, "for voice, video and sound");
+        assert_eq!(rx.keys.len(), Use::ALL.len());
     }
 
     #[test]
@@ -567,8 +647,8 @@ mod tests {
         );
         let (mut a, mut b, mut c) = (Vec::new(), Vec::new(), Vec::new());
         voice.seal(b"same", &mut a);
-        video.seal_as(MediaKind::Video, b"same", &mut b);
-        video.seal_as(MediaKind::Control, b"same", &mut c);
+        video.seal_as((MediaKind::Video, Version::Only), b"same", &mut b);
+        video.seal_as((MediaKind::Control, Version::Only), b"same", &mut c);
         assert_ne!(a[HEADER_LEN..], b[HEADER_LEN..]);
         // the kind is authenticated, even between those of one key
         let mut other = b.clone();
@@ -587,23 +667,68 @@ mod tests {
         }
         // a video packet asked for again may come much later than a voice one
         let mut late = Vec::new();
-        video.seal_as(MediaKind::Video, b"late", &mut late);
+        video.seal_as((MediaKind::Video, Version::Only), b"late", &mut late);
         for _ in 0..1023 {
-            video.seal_as(MediaKind::Video, b"", &mut b);
+            video.seal_as((MediaKind::Video, Version::Only), b"", &mut b);
         }
         rx.open(&b).unwrap();
         assert_eq!(rx.open(&late).unwrap().payload, b"late");
         assert!(rx.open(&late).is_err());
         rx.remove_sender(&me);
-        video.seal_as(MediaKind::Video, b"", &mut b);
+        video.seal_as((MediaKind::Video, Version::Only), b"", &mut b);
         assert!(rx.open(&b).is_err(), "both keys are gone");
+    }
+
+    #[test]
+    fn two_versions_share_a_timeline() {
+        let (me, key) = (random(), OwnKey::new(1));
+        let mut rx = MediaReceiver::default();
+        rx.add_key(me, 1, &key.given_to(0));
+        let mut p = Vec::new();
+        type New = fn(&IdentityKey, u32, &OwnKey) -> MediaSender;
+        let all: [(New, New, MediaKind); 2] = [
+            (MediaSender::new, MediaSender::light_voice, MediaKind::Voice),
+            (
+                MediaSender::sound,
+                MediaSender::light_sound,
+                MediaKind::Sound,
+            ),
+        ];
+        for (full, light, kind) in all {
+            let (mut full, mut light) = (full(&me, 1, &key), light(&me, 1, &key));
+            let mut opened = |s: &mut MediaSender, version, at, frames| {
+                s.seal_at((version, at), b"same", frames, &mut p);
+                let f = rx.open(&p).unwrap();
+                assert_eq!((f.kind, f.version), (kind, version));
+                // the relay cannot pass one version for another
+                let as_is = p[0];
+                p[0] = hearth_proto::media::kind_byte(kind, Version::Only);
+                assert!(as_is == p[0] || rx.open(&p).is_err());
+                f.counter
+            };
+            assert_eq!(opened(&mut full, Version::Only, 0, 1), 0);
+            assert_eq!(opened(&mut full, Version::Full, 1, 1), 1);
+            assert_eq!(opened(&mut light, Version::Light, 1, 3), 1);
+            assert_eq!(opened(&mut light, Version::Light, 4, 3), 4);
+            assert_eq!(opened(&mut full, Version::Full, 9, 2), 9);
+            assert_eq!(full.next(), 11);
+            // the same number twice would be the same nonce
+            assert_eq!(opened(&mut full, Version::Full, 9, 1), 11);
+        }
+        // those of a video share a counter
+        let mut video = MediaSender::video(&me, 1, &key);
+        for (n, version) in [Version::Full, Version::Light].into_iter().enumerate() {
+            video.seal_as((MediaKind::Video, version), b"piece", &mut p);
+            let f = rx.open(&p).unwrap();
+            assert_eq!((f.counter, f.version), (n as u64, version));
+        }
     }
 
     #[test]
     #[should_panic(expected = "with the key for Voice")]
     fn a_voice_key_seals_no_video() {
         let mut tx = MediaSender::new(&random(), 1, &OwnKey::new(1));
-        tx.seal_as(MediaKind::Video, b"", &mut Vec::new());
+        tx.seal_as((MediaKind::Video, Version::Only), b"", &mut Vec::new());
     }
 
     #[test]

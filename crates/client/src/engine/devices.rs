@@ -8,9 +8,9 @@ use super::*;
 /// Before asking a second time for the devices of someone the relay does not
 /// know. Later ones are left to maintenance.
 const RECORD_RETRY: Duration = Duration::from_secs(1);
-/// How long we take the relay's word that it keeps our list: it forgets one
-/// that nobody asks for, long after.
-const RECORD_AGAIN: Duration = Duration::from_hours(24);
+/// How long we take the relay's word that it keeps our list, in ms: it forgets
+/// one that nobody asks for, long after.
+const RECORD_AGAIN_MS: u64 = 24 * 3600 * 1000;
 
 /// A member who takes devices off again and again has the administrators
 /// give their groups a new secret at once the first time, then once in so
@@ -240,11 +240,14 @@ impl Engine {
         }
     }
 
-    /// Whether the relay has our present list, at `now`.
-    pub(super) fn devices_kept(&self, now: Instant) -> bool {
+    /// Whether the relay has our present list, at `now`. Not for a clock that
+    /// went back: there is no telling how long ago it was.
+    pub(super) fn devices_kept(&self, now: u64) -> bool {
         let version = self.st.own_devices.version();
-        self.devices_kept
-            .is_some_and(|(v, at)| v == version && now.duration_since(at) < RECORD_AGAIN)
+        let kept = |(v, at): (u64, u64)| {
+            v == version && now.checked_sub(at).is_some_and(|ago| ago < RECORD_AGAIN_MS)
+        };
+        self.st.devices_kept.is_some_and(kept)
     }
 
     /// Have the relay keep our list, for those who only have our ID. Only
@@ -1125,10 +1128,12 @@ pub(super) mod tests {
         let version = b.e.st.own_devices.version();
         b.e.internal(Internal::DevicesKept(version));
         assert!(!puts(&mut b).await);
-        let (_, since) = b.e.devices_kept.unwrap();
-        let day = Duration::from_hours(24);
-        assert!(b.e.devices_kept(since + day - Duration::from_millis(1)));
+        assert!(b.e.dirty, "it is known at the next start");
+        let (_, since) = b.e.st.devices_kept.unwrap();
+        let day = 24 * 3600 * 1000;
+        assert!(b.e.devices_kept(since) && b.e.devices_kept(since + day - 1));
         assert!(!b.e.devices_kept(since + day), "it may forget it");
+        assert!(!b.e.devices_kept(since - 1), "the clock went back");
         b.e.internal(Internal::DevicesKept(version - 1));
         assert!(puts(&mut b).await, "an old one");
         b.e.internal(Internal::DevicesKept(version));

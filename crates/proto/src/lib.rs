@@ -12,6 +12,7 @@
 //! unreliable QUIC datagrams ([`media`]).
 
 pub mod frame;
+pub mod lists;
 pub mod media;
 #[cfg(feature = "quic")]
 pub mod quic;
@@ -116,8 +117,10 @@ pub type BlobId = [u8; 16];
 /// their own [`Tag`], and a group is told what changed in it. Version 26: cards,
 /// buttons, menus and forms of bots, and roles that they give. Version 27:
 /// relays say how they do ([`Health`]). Version 28: private relays
-/// ([`Outside`]).
-pub const PROTOCOL_VERSION: u16 = 28;
+/// ([`Outside`]). Version 29: voices and videos in two versions
+/// ([`media::Version`]), and the recipients of a message are named once for a
+/// connection ([`ClientMsg::SendAgain`]).
+pub const PROTOCOL_VERSION: u16 = 29;
 /// The longest name, and note, of someone who asks to join a private relay, in
 /// characters.
 pub const MAX_ASKER_NAME: usize = 48;
@@ -145,6 +148,27 @@ pub const AUTH_SIGN_CONTEXT: &[u8] = b"hearth-auth-v2";
 pub const AUTH_WEB_CONTEXT: &[u8] = b"hearth-web-auth-v2";
 /// Path of the WebTransport endpoint on the relay.
 pub const WEB_PATH: &str = "/hearth";
+
+/// Seconds without a packet from the relay after which a client's QUIC sends
+/// one, to keep the way open: most of the routers between them forget a UDP
+/// flow after 30 s. The relay answers, so nothing else goes on a connection
+/// that has nothing to say: eight packets a minute.
+pub const KEEP_ALIVE_SECS: u64 = 15;
+/// The same for the relay, which so leaves it to the client: later than
+/// [`KEEP_ALIVE_SECS`], and than the pings of those that have no QUIC of their
+/// own to tell them how far the relay is, but before [`IDLE_SECS`].
+pub const RELAY_KEEP_ALIVE_SECS: u64 = 25;
+/// Seconds of silence after which a connection is over.
+pub const IDLE_SECS: u64 = 30;
+/// The size of the only packet that looks for how large they may be, in bytes
+/// of UDP: what Ethernet carries over IPv6. Quinn looks for it with four by
+/// default, 5.6 kB each way for each connection. With a step this large it
+/// starts from the top, and tries [`MTU_STEP`] less than half-way if that one
+/// is lost.
+pub const MTU_TOP: u16 = 1452;
+pub const MTU_STEP: u16 = 127;
+/// The smallest packets that QUIC may be told to keep to, in bytes of UDP.
+pub const SMALLEST_PACKETS: u16 = 1200;
 
 /// Max size of a single control frame on the wire.
 pub const MAX_FRAME: usize = 256 * 1024;
@@ -336,7 +360,8 @@ pub enum ClientMsg {
     },
     /// Fan-out an opaque E2E payload. The server queues it for offline
     /// recipients. It is sent once one of them gets it: a queue that is full
-    /// does not keep it from the others.
+    /// does not keep it from the others. The relay keeps `to` for the next
+    /// messages of the connection ([`ClientMsg::SendAgain`]).
     Send {
         req: u32,
         to: Vec<Recipient>,
@@ -499,6 +524,17 @@ pub enum ClientMsg {
     RefuseAll {
         req: u32,
     },
+    /// A [`ClientMsg::Send`] to the recipients of an earlier one of this
+    /// connection, whose `req` was `list`, with a tag for each in the same
+    /// order ([`lists`]). [`ErrorCode::NotFound`] if the relay no longer has
+    /// that list: the message is to be sent with its recipients.
+    SendAgain {
+        req: u32,
+        list: u32,
+        tags: Vec<Tag>,
+        #[serde(with = "serde_bytes")]
+        payload: Vec<u8>,
+    },
 }
 
 /// What an operator of a private relay does with someone.
@@ -648,6 +684,16 @@ pub struct Health {
     pub maintenance: Option<Maintenance>,
 }
 
+/// What those who cannot take our voice as it is can take of it
+/// ([`ServerMsg::RateCap`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LightVoice {
+    /// On the wire.
+    pub bps: u32,
+    /// The worst loss on their downlinks.
+    pub loss_pct: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerMsg {
     Welcome {
@@ -736,11 +782,24 @@ pub enum ServerMsg {
     /// to size its redundancy: it cannot see that loss otherwise.
     /// `video_bps` is the same for our video, which comes after voice: 0
     /// when nobody can take any, [`rate::MAX_VIDEO`] for no cap.
+    ///
+    /// When some can take much less than the others, `light` and
+    /// `light_video_bps` are for them, and the rest only counts the others:
+    /// the sender makes two versions ([`media::Version`]) if its own uplink
+    /// has room for both.
     RateCap {
         room: RoomId,
         bps: u32,
-        video_bps: u32,
         loss_pct: u8,
+        light: Option<LightVoice>,
+        video_bps: u32,
+        light_video_bps: Option<u32>,
+    },
+    /// Which version of the videos we get from now on, when a member makes
+    /// two.
+    VideoVersion {
+        room: RoomId,
+        light: bool,
     },
     BlobCreated {
         req: u32,

@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::calls;
-use hearth_crypto::media::{MediaKey, MediaSender, OwnKey};
+use crate::media::VoiceSenders;
+use hearth_crypto::media::{MediaKey, OwnKey};
 use hearth_proto::media::MAX_PROOFS;
 use std::collections::BTreeMap;
 
@@ -171,7 +172,7 @@ impl Engine {
     fn set_media_key(&self, epoch: u32, key: &OwnKey, delay: Option<Duration>) {
         let me = self.me();
         self.media
-            .set_sender(MediaSender::new(&me, epoch, key), delay);
+            .set_sender(VoiceSenders::new(&me, epoch, key), delay);
         self.media.video.set_key(me, epoch, key, delay);
     }
 

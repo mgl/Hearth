@@ -595,6 +595,7 @@ type Scenario = (&'static str, Vec<(u64, Path)>, Option<Path>);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn voice_over_weak_networks() {
+    let _shared = shared().await;
     let lossy = |loss| Path {
         delay_ms: 40,
         jitter_ms: 20,
@@ -728,6 +729,7 @@ async fn voice_over_weak_networks() {
 #[cfg(feature = "video")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn voice_over_weak_networks_beside_a_camera() {
+    let _shared = shared().await;
     let link = |kbps, loss| Path {
         delay_ms: 30,
         jitter_ms: 10,
@@ -787,6 +789,237 @@ async fn voice_over_weak_networks_beside_a_camera() {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The tests of this file run at once, and the long ones fill every core with
+/// calls in real time. What reads the other tests' load as a congested network
+/// has its turn alone: the long ones share the machine, and it waits for them.
+static MACHINE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+/// The turn of a long test: after what needs the machine alone, which is
+/// short, so that the long ones then run together.
+async fn shared() -> tokio::sync::RwLockReadGuard<'static, ()> {
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    MACHINE.read().await
+}
+
+/// What a member of a group got over the last seconds of a call.
+#[derive(Debug)]
+struct Got {
+    /// Opus of the voice, and all of the calls' media, kb/s.
+    voice_kbps: f64,
+    kbps: f64,
+    /// Packets of 20 ms, or longer ones.
+    frames_per_packet: f64,
+    concealed_pct: f64,
+    /// Of the packets of voice, ms.
+    latency_p95_ms: f64,
+    pictures: f64,
+}
+
+/// Alice talks and shows a camera to Bob, whose connection is good, and to
+/// Carol behind `poor`: the pictures that Alice's camera makes in a second on
+/// this machine, and what each of the two gets. `before`: Carol's connection
+/// is poor before the camera starts.
+#[cfg(feature = "video")]
+async fn with_a_poor_connection(poor: Path, before: bool) -> (f64, [Got; 2]) {
+    use hearth_voice::pipeline::{Packet, Tune, VoiceVersions};
+    let config = hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    };
+    let server = hearth_server::start(config).await.unwrap();
+    let up = Path {
+        delay_ms: poor.delay_ms,
+        ..CLEAN
+    };
+    let down = Arc::new(Mutex::new(CLEAN));
+    let up = Arc::new(Mutex::new(up));
+    let via = emulator(server.addr, up, down.clone(), Arc::default()).await;
+    let near = server.addr.to_string();
+    let all = [client(&near), client(&near), client(&via.to_string())];
+    let [a, b, c] = all.each_ref().map(|(h, _)| h);
+    for h in [a, b, c] {
+        wait(h, "connection", |e| {
+            matches!(e, Event::Connection(ConnState::Connected { .. })).then_some(())
+        })
+        .await;
+    }
+    for (h, other) in [(a, b), (a, c), (b, a), (c, a)] {
+        let (id, name) = (other.me, "friend".into());
+        h.send(Command::AddContact { id, name });
+    }
+    a.send(Command::CreateGroup {
+        name: "Team".into(),
+        members: vec![b.me, c.me],
+    });
+    let mut group = None;
+    for h in [b, c] {
+        let g = wait(h, "group", |e| match e {
+            Event::Group(g) if g.members.len() == 3 => Some(g.id),
+            _ => None,
+        });
+        group = Some(g.await);
+    }
+    for h in [a, b, c] {
+        h.send(Command::JoinVoice(group.unwrap()));
+    }
+    wait(a, "the others", |e| match e {
+        Event::Call(Some(v)) if v.connected(&b.me) && v.connected(&c.me) => Some(()),
+        _ => None,
+    })
+    .await;
+    if before {
+        *down.lock() = poor;
+    }
+    a.send(Command::ShowCamera(true));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    *down.lock() = poor;
+
+    const SECONDS: u64 = 16;
+    const LAST: u64 = 5;
+    let start = Instant::now();
+    let over = Duration::from_secs(SECONDS);
+    let talk = {
+        let a = a.clone();
+        tokio::spawn(async move {
+            let (mut enc, _) = VoiceVersions::new().unwrap();
+            let mut tick = tokio::time::interval(Duration::from_millis(20));
+            for n in 0.. {
+                tick.tick().await;
+                if start.elapsed() > over {
+                    return;
+                }
+                let tune = |(bitrate, frames, loss_pct)| Tune {
+                    bitrate,
+                    frames: frames as usize,
+                    loss_pct,
+                };
+                let light = a.light_media_tuning().map(tune);
+                let send = |p: Packet| {
+                    let ms = start.elapsed().as_millis() as u32;
+                    let data = [&ms.to_le_bytes(), p.data].concat();
+                    a.send_raw_voice(p.version, (p.at, p.frames), &data);
+                };
+                enc.process(&speech(n), true, tune(a.media_tuning()), light, send)
+                    .unwrap();
+            }
+        })
+    };
+    let listen = async |h: &ClientHandle| {
+        let mut mixer = Mixer::<u8>::new(|_| 5).unwrap();
+        let mut out = [0f32; FRAME];
+        let mut next_mix = Instant::now();
+        let from = over - Duration::from_secs(LAST);
+        let (mut bytes, mut packets, mut frames, mut pictures) = (0, 0u32, 0, 0);
+        let mut before = None;
+        let mut late = Vec::new();
+        while start.elapsed() < over {
+            let counts = start.elapsed() >= from;
+            if counts && before.is_none() {
+                before = Some((h.media_stats().bytes_received, mixer.recovered.concealed));
+            }
+            for (_, counter, p) in h.take_media_frames() {
+                let (sent, opus) = p.split_first_chunk().unwrap();
+                if counts {
+                    let sent = u64::from(u32::from_le_bytes(*sent));
+                    late.push(start.elapsed().as_millis() as u64 - sent);
+                    bytes += opus.len();
+                    packets += 1;
+                    frames += hearth_voice::codec::packet_frames(opus);
+                }
+                mixer.push(0, counter, opus.to_vec());
+            }
+            pictures += h.pictures().take().len() * usize::from(counts);
+            if Instant::now() >= next_mix {
+                mixer.mix(&mut out, false);
+                next_mix += Duration::from_millis(20);
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let (all, concealed) = before.unwrap();
+        let all = h.media_stats().bytes_received - all;
+        let concealed = mixer.recovered.concealed - concealed;
+        late.sort_unstable();
+        let kbps = |bytes| bytes as f64 * 8.0 / 1000.0 / LAST as f64;
+        Got {
+            voice_kbps: kbps(bytes as u64),
+            kbps: kbps(all),
+            frames_per_packet: frames as f64 / f64::from(packets.max(1)),
+            concealed_pct: 100.0 * concealed as f64 / (LAST * 50) as f64,
+            latency_p95_ms: late
+                .get(late.len() * 95 / 100)
+                .map_or(f64::NAN, |l| *l as f64),
+            pictures: pictures as f64 / LAST as f64,
+        }
+    };
+    let make = async {
+        let from = over - Duration::from_secs(LAST);
+        let mut made = 0;
+        while start.elapsed() < over {
+            made += a.pictures().take().len() * usize::from(start.elapsed() >= from);
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        made as f64 / LAST as f64
+    };
+    let (made, bob, carol) = tokio::join!(make, listen(b), listen(c));
+    talk.await.unwrap();
+    for (h, dir) in all {
+        h.send(Command::Shutdown);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    println!(
+        "{:?} kb/s, {made} pictures/s made:\n  {bob:?}\n  {carol:?}",
+        poor.rate_kbps
+    );
+    (made, [bob, carol])
+}
+
+/// One member with a poor connection takes nothing from the others, and gets
+/// what fits that connection.
+#[cfg(feature = "video")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_poor_connection_does_not_lower_what_the_others_get() {
+    let _alone = MACHINE.write().await;
+    let link = |kbps| Path {
+        delay_ms: 30,
+        jitter_ms: 10,
+        rate_kbps: Some(kbps),
+        queue_ms: 1000,
+        ..CLEAN
+    };
+    // room for a light video, then for a light voice alone. One call at a
+    // time: three cameras at once are too much for some machines
+    let video = with_a_poor_connection(link(350), false).await;
+    let later = with_a_poor_connection(link(350), true).await;
+    let voice = with_a_poor_connection(link(32), false).await;
+    for (made, [bob, carol]) in [&video, &later, &voice] {
+        assert!(
+            bob.voice_kbps > 25.0 && bob.frames_per_packet < 1.1,
+            "{bob:?}"
+        );
+        // most of the pictures that this machine makes (a video that has to
+        // slow down sends two out of three), and not the light video: both
+        // weigh less on a machine that makes few
+        assert!(*made > 5.0, "{made} pictures/s made");
+        assert!(bob.pictures > 0.6 * made, "{bob:?} of {made}");
+        assert!(bob.kbps > 1.5 * carol.kbps, "{bob:?} {carol:?}");
+        assert!(bob.kbps > 2.0 * bob.voice_kbps, "{bob:?} of {made}");
+        assert!(bob.concealed_pct < 3.0, "{bob:?}");
+    }
+    for (_, [_, carol]) in [video, later] {
+        assert!(carol.kbps < 350.0 && carol.pictures > 5.0, "{carol:?}");
+        assert!(
+            carol.latency_p95_ms < 400.0 && carol.concealed_pct < 8.0,
+            "{carol:?}"
+        );
+    }
+    let (_, [_, carol]) = voice;
+    assert!(carol.kbps < 32.0 && carol.voice_kbps > 4.0, "{carol:?}");
+    assert!(
+        carol.latency_p95_ms < 600.0 && carol.concealed_pct < 15.0,
+        "{carol:?}"
+    );
 }
 
 /// The caller cannot see what the callee loses on its downlink: the relay

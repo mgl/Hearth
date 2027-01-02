@@ -34,7 +34,7 @@ use web_transport_quinn::{RecvStream, SendStream, Session};
 type CurrentRoom = Arc<Mutex<Option<Arc<Room>>>>;
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
-/// A TCP client silent this long is gone (it pings every 10 s).
+/// A TCP client silent this long is gone (it pings every 15 s).
 const TCP_IDLE: Duration = Duration::from_secs(30);
 
 pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection, over: Option<&'static str>) {

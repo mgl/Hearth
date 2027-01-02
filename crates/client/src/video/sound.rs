@@ -77,7 +77,9 @@ fn run(
 
 /// Encodes what comes, while `on`.
 fn send(media: &MediaShared, from: &Receiver<Samples>, on: impl Fn() -> bool) -> codec::Result<()> {
-    let mut encoder = SoundEncoder::new()?;
+    // the full version, and the light one
+    let mut encoders = [SoundEncoder::new()?, SoundEncoder::new()?];
+    let mut heard = 0;
     let mut waiting = Samples::new();
     while on() {
         match from.recv_timeout(SILENT) {
@@ -90,12 +92,17 @@ fn send(media: &MediaShared, from: &Receiver<Samples>, on: impl Fn() -> bool) ->
         }
         let (frames, rest) = waiting.as_chunks::<FRAME>();
         for f in frames {
-            // without a rate, there is no room for it
-            let Some(bps) = media.video.sound_rate() else {
-                continue;
-            };
-            if let Some((packet, frames)) = encoder.process(f, bps)? {
-                media.video.send_sound(media, packet, frames as u64);
+            heard += 1;
+            for (encoder, light) in encoders.iter_mut().zip([false, true]) {
+                // without a rate, there is no room for it
+                let Some(bps) = media.video.sound_rate(light) else {
+                    continue;
+                };
+                if let Some((packet, frames)) = encoder.process(f, bps)? {
+                    let frames = frames as u64;
+                    let from = (heard - frames, frames);
+                    media.video.send_sound(media, packet, from, light);
+                }
             }
         }
         let done = waiting.len() - rest.len();
@@ -145,7 +152,7 @@ mod tests {
         a.media.video.set_sound(true);
         a.media.video.show(Source::Screen, true);
         a.media.video.set_budget(4_000_000);
-        assert!(a.media.video.sound_rate().is_some());
+        assert!(a.media.video.sound_rate(false).is_some());
         (a, b)
     }
 
@@ -166,6 +173,10 @@ mod tests {
             assert!(inbox.iter().all(|f| f.sound));
             let sizes: Vec<_> = inbox.iter().map(|f| f.payload.len()).collect();
             assert_eq!(sizes.len(), packets, "{sizes:?}");
+            let places: Vec<_> = inbox.iter().map(|f| f.counter).collect();
+            // where each packet is in time: two frames after the one before
+            let expected: Vec<_> = (0..packets as u64).map(|i| 2 * i).collect();
+            assert_eq!(places, expected);
             let (end, heard) = sizes.split_last().unwrap();
             assert!(*end == 1 && heard.iter().all(|n| *n > 1), "{sizes:?}");
         }

@@ -11,12 +11,14 @@
 //! Neither thread is the one that draws the interface.
 
 use crate::api::{DeviceChoice, Event};
+use crate::congestion::Tuning;
 use crate::engine::Internal;
-use crate::media::MediaShared;
+use crate::media::{MediaShared, Spoken};
 use crate::text::text;
 use crate::web::{Slot, get, kind, msg, post_ui};
 use anyhow::Result;
 use hearth_proto::IdentityKey;
+use hearth_proto::media::Version;
 use js_sys::{Array, BigInt, Float32Array, Float64Array, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -88,7 +90,8 @@ struct Inner {
     ready: Cell<bool>,
     /// (send, deaf) as last told to the voice worker.
     flags: Cell<Option<(bool, bool)>>,
-    tuned: Cell<Option<(u32, u32, u32)>>,
+    /// Bitrate, frames per packet and loss, for each version.
+    tuned: Cell<Option<[(u32, u32, u32); 2]>>,
     /// How loud, as last told too.
     loudness: Cell<Option<(f32, f32)>>,
     scratch: RefCell<Vec<u8>>,
@@ -263,8 +266,9 @@ impl Inner {
                 ],
             ));
         }
-        let t = m.tuning();
-        let tuned = (t.bitrate, t.frames, t.loss_pct);
+        let (t, light) = (m.tuning(), m.light_tuning());
+        let fields = |t: Tuning| (t.bitrate, t.frames, t.loss_pct);
+        let tuned = [fields(t), light.map_or((0, 1, 0), fields)];
         if self.tuned.get() != Some(tuned) {
             self.tuned.set(Some(tuned));
             let _ = worker.post_message(&msg(
@@ -273,6 +277,10 @@ impl Inner {
                     ("bitrate", t.bitrate.into()),
                     ("frames", t.frames.into()),
                     ("loss", t.loss_pct.into()),
+                    // 0: no light version
+                    ("lightBitrate", tuned[1].0.into()),
+                    ("lightFrames", tuned[1].1.into()),
+                    ("lightLoss", tuned[1].2.into()),
                 ],
             ));
         }
@@ -303,9 +311,20 @@ impl Inner {
         match get(&data, "t").as_string().as_deref() {
             Some("packet") => {
                 let p = Uint8Array::new(&get(&data, "data")).to_vec();
-                let frames = get(&data, "frames").as_f64().unwrap_or(1.0) as u32;
-                self.media
-                    .send_frame(&p, frames.clamp(1, 3), &mut self.scratch.borrow_mut());
+                let num = |k| get(&data, k).as_f64().unwrap_or(0.0);
+                let version = match num("version") as u8 {
+                    1 => Version::Full,
+                    2 => Version::Light,
+                    _ => Version::Only,
+                };
+                let spoken = Spoken {
+                    version,
+                    at: num("at") as u64,
+                    frames: (num("frames") as u32).max(1),
+                    data: &p,
+                };
+                let scratch = &mut self.scratch.borrow_mut();
+                self.media.send_voice(spoken, scratch);
             }
             Some("levels") => {
                 let mic = get(&data, "mic").as_f64().unwrap_or(0.0) as f32;

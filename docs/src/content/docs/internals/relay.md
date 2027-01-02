@@ -92,7 +92,8 @@ as the only owner of everything.
 - **Calls.** The relays tell each other who is in which room. A talker's relay
   sends each datagram once to every relay with listeners, which stamps it with
   its own clock and forwards it. They also share what each downlink can take,
-  of voice and of each video, and loses, so that `RateCap` counts everyone.
+  of voice and of each video, and loses, and which version each
+  listener gets, so that `RateCap` counts everyone.
 - **Repair.** When the owners change, each relay asks the new ones which ids they miss, and copies only those:
   messages, bundles and device lists at once, files after `cluster.copy_files_after`. A
   message may reach a client twice that way, as after a lost

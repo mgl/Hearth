@@ -4,7 +4,7 @@
 //! `PROTOCOL_VERSION` (or add variants at the end of an enum only), then
 //! re-record with `HEARTH_BLESS=1 cargo test -p hearth-proto --test wire_format`.
 
-use hearth_proto::media::{MediaHeader, MediaKind, stamp, unstamp};
+use hearth_proto::media::{MediaHeader, MediaKind, Version, stamp, unstamp};
 use hearth_proto::*;
 use std::fmt::Write;
 
@@ -284,6 +284,15 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             },
         ),
         ("client.refuse_all", ClientMsg::RefuseAll { req: 30 }),
+        (
+            "client.send_again",
+            ClientMsg::SendAgain {
+                req: 44,
+                list: 43,
+                tags: vec![[0xE3; 16], [0; 16]],
+                payload: b"opaque ciphertext".to_vec(),
+            },
+        ),
     ]
 }
 
@@ -385,8 +394,20 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             ServerMsg::RateCap {
                 room: [0xEF; 16],
                 bps: rate::MAX_WIRE,
-                video_bps: 1_250_000,
                 loss_pct: 21,
+                light: Some(LightVoice {
+                    bps: 20_000,
+                    loss_pct: 30,
+                }),
+                video_bps: 1_250_000,
+                light_video_bps: Some(150_000),
+            },
+        ),
+        (
+            "server.video_version",
+            ServerMsg::VideoVersion {
+                room: [0xEF; 16],
+                light: true,
             },
         ),
         (
@@ -548,9 +569,9 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 30);
+    assert_eq!(c.len(), 31);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
-    assert_eq!(s.len(), 27);
+    assert_eq!(s.len(), 28);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
 }
 
@@ -559,6 +580,7 @@ fn media_and_framing_layouts_as_recorded() {
     let mut lines = Vec::new();
     let h = MediaHeader {
         kind: MediaKind::Voice,
+        version: Version::Light,
         epoch: 0x0102_0304,
         sender: [20; 8],
         counter: 0x1122_3344_5566_7788,

@@ -257,6 +257,9 @@ pub struct State {
     pub bot: Option<Vec<BotCommand>>,
     /// Those of who told us that they are bots, contacts or members.
     pub bots: HashMap<IdentityKey, Vec<BotCommand>>,
+    /// The version of our list of devices that the relay took, and when, in
+    /// ms: it is not sent again at each start.
+    pub devices_kept: Option<(u64, u64)>,
     #[serde(skip)]
     pub held: Held,
 }
@@ -429,6 +432,7 @@ impl State {
             backups: Backups::new(now),
             bot: None,
             bots: HashMap::new(),
+            devices_kept: None,
         }
     }
 
@@ -585,6 +589,8 @@ impl State {
         self.uploads.clear();
         self.saves.clear();
         self.backups.daily = None;
+        // the relay may have a later list than the one of the backup
+        self.devices_kept = None;
         self.restored = true;
     }
 

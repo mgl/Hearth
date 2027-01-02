@@ -8,7 +8,9 @@
 //! tell which member made it: the proofs do, one for each of the `n` others,
 //! that only the sender and that one can make. There is none in a call of two.
 //!
-//! The kind is all the relay reads: it lets video wait, or go, before voice.
+//! The kind is all the relay reads. Its low four bits are a [`MediaKind`], which
+//! lets video wait, or go, before voice; the others, a [`Version`], which lets
+//! each member get what their connection has room for.
 //!
 //! The relay forwards datagrams to the other room members verbatim, behind a
 //! 4-byte timestamp of its own (ms on its clock, wrapping): the receiver
@@ -34,14 +36,56 @@ pub enum MediaKind {
 impl MediaKind {
     /// The kind of `pkt`; `None` when it is no media packet.
     pub fn of(pkt: &[u8]) -> Option<Self> {
-        match pkt.first()? {
-            1 => Some(Self::Voice),
-            2 => Some(Self::Video),
-            3 => Some(Self::Control),
-            4 => Some(Self::Sound),
-            _ => None,
-        }
+        read_kind(*pkt.first()?).map(|(kind, _)| kind)
     }
+}
+
+/// Which version of a voice, a video or a sound a packet is of. Who sends to
+/// members that receive at very different rates makes two, and the relay gives
+/// each member one of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Version {
+    /// There is no other: for everyone.
+    #[default]
+    Only = 0,
+    /// For those who have room for it.
+    Full = 1,
+    /// For the others.
+    Light = 2,
+}
+
+impl Version {
+    /// That of `pkt`; `None` when it is no media packet.
+    pub fn of(pkt: &[u8]) -> Option<Self> {
+        read_kind(*pkt.first()?).map(|(_, version)| version)
+    }
+
+    pub fn is_light(self) -> bool {
+        self == Self::Light
+    }
+}
+
+/// The first byte of a packet.
+pub fn kind_byte(kind: MediaKind, version: Version) -> u8 {
+    kind as u8 | (version as u8) << 4
+}
+
+fn read_kind(byte: u8) -> Option<(MediaKind, Version)> {
+    let kind = match byte & 0xF {
+        1 => MediaKind::Voice,
+        2 => MediaKind::Video,
+        3 => MediaKind::Control,
+        4 => MediaKind::Sound,
+        _ => return None,
+    };
+    let version = match byte >> 4 {
+        0 => Version::Only,
+        // what members tell each other is for all of them
+        1 if kind != MediaKind::Control => Version::Full,
+        2 if kind != MediaKind::Control => Version::Light,
+        _ => return None,
+    };
+    Some((kind, version))
 }
 
 pub const HEADER_LEN: usize = 1 + 4 + 8 + 8;
@@ -73,6 +117,7 @@ pub fn unstamp(d: &[u8]) -> Option<(u32, &[u8])> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaHeader {
     pub kind: MediaKind,
+    pub version: Version,
     pub epoch: u32,
     pub sender: [u8; 8],
     pub counter: u64,
@@ -80,7 +125,7 @@ pub struct MediaHeader {
 
 impl MediaHeader {
     pub fn write(&self, out: &mut Vec<u8>) {
-        out.push(self.kind as u8);
+        out.push(kind_byte(self.kind, self.version));
         out.extend_from_slice(&self.epoch.to_be_bytes());
         out.extend_from_slice(&self.sender);
         out.extend_from_slice(&self.counter.to_be_bytes());
@@ -91,13 +136,14 @@ impl MediaHeader {
         if pkt.len() < HEADER_LEN + 16 || pkt.len() > MAX_MEDIA_PACKET {
             return Err(ProtoError::BadMedia);
         }
-        let kind = MediaKind::of(pkt).ok_or(ProtoError::BadMedia)?;
+        let (kind, version) = read_kind(pkt[0]).ok_or(ProtoError::BadMedia)?;
         let epoch = u32::from_be_bytes(pkt[1..5].try_into().unwrap());
         let sender: [u8; 8] = pkt[5..13].try_into().unwrap();
         let counter = u64::from_be_bytes(pkt[13..21].try_into().unwrap());
         Ok((
             Self {
                 kind,
+                version,
                 epoch,
                 sender,
                 counter,
@@ -129,6 +175,7 @@ mod tests {
         let mut p = Vec::new();
         MediaHeader {
             kind: MediaKind::Voice,
+            version: Version::Only,
             epoch: 7,
             sender: [9; 8],
             counter: 1 << 40,
@@ -161,5 +208,26 @@ mod tests {
             assert_eq!(MediaHeader::parse(&p).ok().map(|(h, ..)| h.kind), kind);
         }
         assert_eq!(MediaKind::of(&[]), None);
+        assert_eq!(Version::of(&[]), None);
+    }
+
+    #[test]
+    fn the_first_byte_says_the_kind_and_the_version() {
+        let light = [Version::Only, Version::Full, Version::Light].map(Version::is_light);
+        assert_eq!(light, [false, false, true]);
+        use MediaKind::*;
+        let mut known = 0;
+        for kind in [Voice, Video, Control, Sound] {
+            for version in [Version::Only, Version::Full, Version::Light] {
+                let byte = [kind_byte(kind, version)];
+                let read = MediaKind::of(&byte).zip(Version::of(&byte));
+                let allowed = kind != Control || version == Version::Only;
+                assert_eq!(read, allowed.then_some((kind, version)));
+                known += usize::from(allowed);
+            }
+        }
+        assert_eq!(kind_byte(Video, Version::Light), 0x22);
+        let all = (0..=255).filter(|b| MediaKind::of(&[*b]).is_some());
+        assert_eq!(all.count(), known);
     }
 }

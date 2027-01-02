@@ -23,7 +23,7 @@ use crate::ids::Ids;
 use crate::store::replace;
 use anyhow::{Context, Result, ensure};
 use hearth_crypto::prims::hkdf;
-use hearth_proto::{ALPN, TCP_ALPN, WebBinding, hex};
+use hearth_proto::{ALPN, IDLE_SECS, RELAY_KEEP_ALIVE_SECS, TCP_ALPN, WebBinding, hex};
 use parking_lot::RwLock;
 use rustls::SignatureScheme;
 use rustls::crypto::CryptoProvider;
@@ -552,8 +552,9 @@ const SEND_WINDOW: u64 = 4 * 1024 * 1024;
 
 pub fn transport() -> quinn::TransportConfig {
     let mut t = quinn::TransportConfig::default();
-    t.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()))
-        .keep_alive_interval(Some(Duration::from_secs(10)))
+    t.max_idle_timeout(Some(Duration::from_secs(IDLE_SECS).try_into().unwrap()))
+        .keep_alive_interval(Some(Duration::from_secs(RELAY_KEEP_ALIVE_SECS)))
+        .mtu_discovery_config(Some(hearth_proto::quic::mtu_discovery()))
         // native: 1 control stream; HTTP/3: CONNECT + control, plus the
         // peer's H3 control and QPACK unidirectional streams
         .max_concurrent_bidi_streams(4u32.into())
@@ -963,7 +964,8 @@ mod tests {
             " receive_window: 2097152,",
             "send_window: 4194304,",
             "max_idle_timeout: Some(30000)",
-            "keep_alive_interval: Some(10s)",
+            "keep_alive_interval: Some(25s)",
+            "upper_bound: 1452, minimum_change: 127",
             "datagram_receive_buffer_size: Some(262144)",
             "datagram_send_buffer_size: 262144",
         ] {

@@ -114,6 +114,18 @@ exclude_re = [
     "replace <impl Drop for \\w+>::drop with \\(\\)",
     # equivalent: the low byte of `a << 8` is zero, so `|` and `^` agree
     "replace \\| with \\^ in half",
+    # equivalent: a cut between two members alike gives the rate of the cut
+    # before them, to fewer of them
+    "replace > with >= in split",
+    # a packet heard exactly a second ago, on a clock that no test sets
+    "replace < with <= in Video::receiving",
+    # equivalent: every packet of the sound of a screen has two frames, and
+    # their places count from the first one
+    "sound.rs:\\d+:\\d+: replace - with . in send",
+    # equivalent: the settings of an encoder have bits of their own
+    "replace \\| with \\^ in pack",
+    # equivalent: the kind and the version have 4 bits each
+    "replace \\| with \\^ in kind_byte",
     # equivalent: marking the newest counter again shifts by zero either way
     "replace > with >= in ReplayWindow::mark",
     # says to Windows where a saved file comes from, compiled out elsewhere

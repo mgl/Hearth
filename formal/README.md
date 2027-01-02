@@ -44,7 +44,7 @@ stands for at its top.
 | [seal-privacy](proverif/seal-privacy.pv) | `seal.rs` | Equivalence: the relay, even with a quantum computer, or with ML-KEM broken instead, cannot tell who sent a first envelope, whether a later one is of a session or a group, or whether two belong together | 1 s |
 | [groups](proverif/groups.pv) | `sender_key.rs`, `seal.rs` (`SharedSeal`), group changes in the engine | A removed member reads nothing said while they are out, even if they come back, a newcomer nothing before; no member can pass for another, though all of them hold each other's chain keys | 1 s |
 | [files](proverif/files.pv) | `file.rs`, `transfer.rs` | A file stays secret, and is put together only as it was sealed, each chunk of each part in its place | 1 s |
-| [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice, video or the sound of a screen, are taken only from the participant who sent them, as the kind and at the place they were sent, even with someone malicious in the call | 1 s |
+| [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice, video or the sound of a screen, are taken only from the participant who sent them, as the kind, in the version and at the place they were sent, even with someone malicious in the call; the light version of a voice or of a sound has a key of its own, so that it is not read when it goes at the place of the full one | 1 s |
 | [devices](proverif/devices.pv) | `devices.rs`, `link.rs`, `engine/linking.rs` | A device counts as Alice's only if her root signed it in, and what it signs as said by her only if it speaks for her (nobody can list her device under another ID); the main device adds only the device on which its code was typed; the new device takes the ID and the profile only from it, and the profile stays secret. IDs are points of the curve, as in the code, and the attacker finds the number behind any of them | 1 s |
 | [record](proverif/record.pv) | `devices.rs`, `identity.rs`, `curve.rs`, `server/src/cluster/front.rs` | The relay keeps at the slot of an ID only what the owner of that ID wrote, though everyone has the ID; whoever reads the record of an ID takes a list only if that ID signed it, from a malicious relay too, with Ed25519 or ML-DSA-44 broken; the ID is not found from what the relay sees; what the writer key signs is of no use as a signature of the identity, nor the reverse | 1 s |
 | [record-privacy](proverif/record-privacy.pv) | `devices.rs` | Equivalence: a relay that knows the devices of two people cannot tell whose list a record holds, even with a quantum computer, as long as it has neither ID | 1 s |
@@ -268,7 +268,7 @@ theorem rests on anything but the axioms of Lean: no `sorry` goes through.
 
 | Proofs | Code | Proved |
 |---|---|---|
-| [Media](aeneas/Hearth/Proto/Media.lean) | `proto/src/media.rs` | A media packet is read if and only if it is one that the writer makes, and gives back the same fields; reading never panics, whatever the bytes |
+| [Media](aeneas/Hearth/Proto/Media.lean) | `proto/src/media.rs` | A media packet is read if and only if it is one that the writer makes, with a kind and a version that go together, and gives back the same kind, version and fields; a version that the code does not know is refused; reading never panics, whatever the bytes |
 | [Record](aeneas/Hearth/Proto/Record.lean) | `proto/src/record.rs` | However a stream of records is cut on its way, the reader gives the same records, whole and in order; it never panics |
 | [Replay](aeneas/Hearth/Crypto/Replay.lean) | `crypto/src/replay.rs` | For any sequence of packets, each counter is taken once at most, and `check` and `mark` never panic |
 | [Pad](aeneas/Hearth/Crypto/Pad.lean) | `prims.rs` (`pad`, `unpad`) | `unpad` gives back what `pad` was given, and refuses what is not padded |
@@ -279,7 +279,7 @@ theorem rests on anything but the axioms of Lean: no `sorry` goes through.
 | [Devices](aeneas/Hearth/Crypto/Devices.lean) | `crypto/src/devices.rs` (`replace`) | Whatever lists of devices come for an identity and in whatever order, the one that is kept is of that identity, is never older than it was, and no list that came is later; a list that was replaced never comes back |
 | [Chain](aeneas/Hearth/Crypto/Chain.lean) | `crypto/src/sender_key.rs` (`step`, `aad`) | Whatever messages come for the chain of a sender in a group and in whatever order, a message that opened never opens again, 500 keys are kept at most, and each message is opened with the key of its number and no other; two messages are bound to the same bytes only if they have the same group, sender, chain and number |
 | [Skip](aeneas/Hearth/Crypto/Skip.lean) | `crypto/src/ratchet.rs` (`skip`) | For any number, `skip` never panics; it refuses a message more than 1,000 ahead and changes nothing then, keeps 2,000 keys at most, those of the messages skipped, and never goes back |
-| [Nonce](aeneas/Hearth/Crypto/Nonce.lean) | `crypto/src/media.rs` (`nonce`) | The nonce of a media packet is its epoch, then its counter: two packets share one only if they have both; with Replay, no nonce opens twice under a key |
+| [Nonce](aeneas/Hearth/Crypto/Nonce.lean) | `crypto/src/media.rs` (`nonce`, `not_before`, `count`) | The nonce of a media packet is its epoch, then its counter: two packets share one only if they have both; with Replay, no nonce opens twice under a key. The counters that a sender gives to its packets go up, wherever the packets are said to start, as long as they fit in 64 bits: no nonce seals twice under a key |
 | [Counts](aeneas/Hearth/Proto/Counts.lean) | `proto/src/lib.rs` (`blob_tokens`, `blob_chunks`, `blob_chunk_len`, `recipients_at_once`, `payload_fits`) | The chunks of a blob are the blob: none empty, none past the end, as many bytes together; a blob that a relay takes costs the tokens of one request at most; a message that may be sent goes to 256 recipients at most at once and never costs a relay more than one request allows |
 
 One file is not about translated code: [Curve](aeneas/Hearth/Crypto/Curve.lean)
@@ -332,9 +332,8 @@ relay. Tests and fuzzing cover them.
 Also left: the rest of a session of two devices (`decrypt_inner`, which finds
 a kept key and turns the ratchet; `skip` alone is proved), what a ratchet
 header and a list of devices are signed with (`Header::authenticated`,
-`list_message`: Aeneas does not translate them), the counter of a media
-sender, rights and roles (`rights.rs`), and the reading of IDs, links and
-codes.
+`list_message`: Aeneas does not translate them), rights and roles
+(`rights.rs`), and the reading of IDs, links and codes.
 
 ### Install Aeneas
 

@@ -9,12 +9,20 @@
    the key of the next epoch and gives it to Bob alone. Carol is
    malicious. Keys travel end to end (private channels here). A packet is
    voice, video, control (what is said about videos) or the sound of a
-   shared screen; voice has a key of its own, so has that sound, video and
-   control share another, all derived from the participant's key, and each
-   key counts its packets from zero. The header
-   (kind, epoch, counter) is the associated data; the nonce holds the
-   epoch and the counter. The replay windows (128 packets of voice, 1024
-   of video) are checked in the code (media.rs tests), not here.
+   shared screen, in a version: the only one, or the full or the light one
+   of two. Voice has a key of its own, so has its light version, so have
+   that sound and its light version; video and control share another,
+   whatever the version. All are derived from the participant's key, and
+   each key counts its packets from zero; the two versions of a voice or of
+   a sound go by the same counter, so a packet of each may have the same
+   one. The header (kind, version, epoch, counter) is the associated data;
+   the nonce holds the epoch and the counter. The replay windows (128
+   packets of voice, 1024 of video) are checked in the code (media.rs
+   tests), not here.
+
+   AES-GCM does not stand a key and a nonce that serve twice: who knows
+   what one of the two packets says reads the other (twice, below; in
+   truth it is worse, such packets can then be made).
 
    Every participant holds Alice's key, so with several others a packet
    ends with a proof for each: an HMAC of its hash, under a key that Alice
@@ -22,9 +30,11 @@
    The code keeps 4 bytes of each proof, a chance in 2^32 for a guess;
    here, as elsewhere, nothing is guessed.
 
-   Properties: Bob takes a packet as Alice's, of that kind, at that epoch
-   and position, only if she sent it so, even while Carol is in the call
-   and holds Alice's key; Carol hears nothing of the next epoch.
+   Properties: Bob takes a packet as Alice's, of that kind and version, at
+   that epoch and position, only if she sent it so, even while Carol is in
+   the call and holds Alice's key; Carol hears nothing of the next epoch,
+   nor does anyone hear the light version of a voice or of a sound whose
+   full version at the same place is known.
 
    Mutants: m-no-header (header out of the associated data): the relay
    moves a packet to another position. m-one-key (one key for voice and
@@ -32,55 +42,84 @@
    video packet off as voice, at the same position. m-no-proof (Bob does
    not check his proof) and m-shared-proof (one proof key for all): Carol
    speaks in Alice's name. m-same-key (Alice keeps her key when Carol
-   leaves, engine/call.rs: change_media_key): Carol hears the next epoch. *)
+   leaves, engine/call.rs: change_media_key): Carol hears the next epoch.
+   m-no-version (the version out of the associated data): the relay passes
+   a full video packet off as the light one. m-light-voice-key and
+   m-light-sound-key (the light version under the key of the other): a key
+   and a nonce serve twice, and the light version is read. *)
 
 free toBob, toCarol: channel [private].
 free alice: verkey.
-free v3: bitstring [private].
+free v3, lv3, ls3: bitstring [private].
 const e1, e2, k1, k2, info_voice, info_video, info_sound: bitstring.
+const info_light_voice, info_light_sound: bitstring.
 const voice, video, control, sound: bitstring.
+const only, full, light: bitstring.
+(* what anyone may know of a call: a frame of silence *)
+const hush: bitstring.
 
-event Spoke(bitstring, bitstring, bitstring, bitstring).
-event Heard(bitstring, bitstring, bitstring, bitstring).
+event Spoke(bitstring, bitstring, bitstring, bitstring, bitstring).
+event Heard(bitstring, bitstring, bitstring, bitstring, bitstring).
 
-query t: bitstring, e: bitstring, n: bitstring, v: bitstring;
+(* a key and a nonce for two packets *)
+reduc forall k: key, a1: bitstring, a2: bitstring, m1: bitstring, m2: bitstring;
+  twice(aead(k, a1, m1), aead(k, a2, m2), m1) = m2.
+
+query t: bitstring, r: bitstring, e: bitstring, n: bitstring, v: bitstring;
   (* only Alice, also while Carol is in the call *)
-  event(Heard(t, e, n, v)) ==> event(Spoke(t, e, n, v));
+  event(Heard(t, r, e, n, v)) ==> event(Spoke(t, r, e, n, v));
   (* once Carol is gone, only Alice *)
-  event(Heard(t, e2, n, v)) ==> event(Spoke(t, e2, n, v));
+  event(Heard(t, r, e2, n, v)) ==> event(Spoke(t, r, e2, n, v));
   attacker(v3);
-  event(Heard(t, e, n, v)).
+  (* the light versions, beside a full one that is known *)
+  attacker(lv3);
+  attacker(ls3);
+  event(Heard(t, r, e, n, v)).
 
-(* derive: the key for voice, for the sound of a screen, or for video and
-   control, from the identity, the epoch and the participant's key; the
-   nonce, epoch and counter, folded in. *)
-letfun info(t: bitstring) =
-  if t = voice then info_voice else if t = sound then info_sound else info_video.  (*-m-one-key*)
+(* derive: the key for voice, for the sound of a screen, for the light
+   version of each, or for video and control, from the identity, the epoch
+   and the participant's key (Use::of, Use::context); the nonce, epoch and
+   counter, folded in. *)
+letfun info_of_voice(r: bitstring) =
+  if r = light then info_light_voice else  (*-m-light-voice-key*)
+  info_voice.
+letfun info_of_sound(r: bitstring) =
+  if r = light then info_light_sound else  (*-m-light-sound-key*)
+  info_sound.
+letfun info(t: bitstring, r: bitstring) =
+  if t = voice then info_of_voice(r) else if t = sound then info_of_sound(r) else info_video.  (*-m-one-key*)
 (*+m-one-key
   info_voice.
 *)
-letfun frame_key(key0: key, t: bitstring, e: bitstring, n: bitstring) =
-  hkdf(v2b(alice), k2b(key0), (info(t), e, n)).  (*-m-no-header*)
+letfun frame_key(key0: key, t: bitstring, r: bitstring, e: bitstring, n: bitstring) =
+  hkdf(v2b(alice), k2b(key0), (info(t, r), e, n)).  (*-m-no-header*)
 (*+m-no-header
-  hkdf(v2b(alice), k2b(key0), (info(t), e)).
+  hkdf(v2b(alice), k2b(key0), (info(t, r), e)).
 *)
-letfun frame_ad(t: bitstring, e: bitstring, n: bitstring) =
-  (t, e, n).  (*-m-no-header*) (*-m-one-key*)
+letfun frame_ad(t: bitstring, r: bitstring, e: bitstring, n: bitstring) =
+  (t, r, e, n).  (*-m-no-header*) (*-m-one-key*) (*-m-no-version*)
 (*+m-no-header
-  (t, e).
+  (t, r, e).
 *)
 (*+m-one-key
-  (e, n).
+  (r, e, n).
+*)
+(*+m-no-version
+  (t, e, n).
 *)
 
 (* what Bob and Carol check: a proof covers the header and the ciphertext *)
-letfun prove(pk: key, t: bitstring, e: bitstring, n: bitstring, sealed: bitstring) =
-  hmac(pk, hash((t, e, n, sealed))).
+letfun prove(pk: key, t: bitstring, r: bitstring, e: bitstring, n: bitstring, sealed: bitstring) =
+  hmac(pk, hash((t, r, e, n, sealed))).
 
 (* a packet of the first epoch, with the proofs for Bob and for Carol *)
-letfun packet(key0: key, pb: key, pc: key, t: bitstring, n: bitstring, v: bitstring) =
-  let sealed = aead(frame_key(key0, t, e1, n), frame_ad(t, e1, n), v) in
-  (t, e1, n, sealed, prove(pb, t, e1, n, sealed), prove(pc, t, e1, n, sealed)).
+letfun packet(key0: key, pb: key, pc: key, t: bitstring, r: bitstring, n: bitstring, v: bitstring) =
+  let sealed = aead(frame_key(key0, t, r, e1, n), frame_ad(t, r, e1, n), v) in
+  (t, r, e1, n, sealed, prove(pb, t, r, e1, n, sealed), prove(pc, t, r, e1, n, sealed)).
+
+(* a packet of the second epoch: Bob is alone with Alice, no proof *)
+letfun alone(key0: key, t: bitstring, r: bitstring, n: bitstring, v: bitstring) =
+  (t, r, e2, n, aead(frame_key(key0, t, r, e2, n), frame_ad(t, r, e2, n), v)).
 
 let Alice =
   new key1: key;
@@ -94,35 +133,50 @@ let Alice =
   let pc = pb in
 *)
   new v1: bitstring; new v2: bitstring; new w1: bitstring; new s1: bitstring;
+  new l1: bitstring; new t1: bitstring;
   out(toBob, (e1, key1, pb)); out(toCarol, (key1, pc));
   (* the first epoch: two voice packets, one of video, one of the sound
-     of a screen *)
-  event Spoke(sound, e1, k1, s1);
-  out(c, packet(key1, pb, pc, sound, k1, s1));
-  event Spoke(voice, e1, k1, v1);
-  out(c, packet(key1, pb, pc, voice, k1, v1));
-  event Spoke(voice, e1, k2, v2);
-  out(c, packet(key1, pb, pc, voice, k2, v2));
-  event Spoke(video, e1, k1, w1);
-  out(c, packet(key1, pb, pc, video, k1, w1));
+     of a screen, and the light version of a voice and of that sound, each
+     at the place of the full one *)
+  event Spoke(sound, full, e1, k1, s1);
+  out(c, packet(key1, pb, pc, sound, full, k1, s1));
+  event Spoke(sound, light, e1, k1, t1);
+  out(c, packet(key1, pb, pc, sound, light, k1, t1));
+  event Spoke(voice, full, e1, k1, v1);
+  out(c, packet(key1, pb, pc, voice, full, k1, v1));
+  event Spoke(voice, light, e1, k1, l1);
+  out(c, packet(key1, pb, pc, voice, light, k1, l1));
+  event Spoke(voice, only, e1, k2, v2);
+  out(c, packet(key1, pb, pc, voice, only, k2, v2));
+  event Spoke(video, full, e1, k1, w1);
+  out(c, packet(key1, pb, pc, video, full, k1, w1));
   (* Carol leaves *)
   out(toBob, (e2, key2));
   new w3: bitstring;
-  event Spoke(voice, e2, k1, v3);
-  out(c, (voice, e2, k1, aead(frame_key(key2, voice, e2, k1), frame_ad(voice, e2, k1), v3)));
-  event Spoke(video, e2, k1, w3);
-  out(c, (video, e2, k1, aead(frame_key(key2, video, e2, k1), frame_ad(video, e2, k1), w3))).
+  event Spoke(voice, only, e2, k1, v3);
+  out(c, alone(key2, voice, only, k1, v3));
+  event Spoke(video, full, e2, k1, w3);
+  out(c, alone(key2, video, full, k1, w3));
+  (* a silence, in both versions of her voice and of the sound *)
+  event Spoke(voice, full, e2, k2, hush);
+  out(c, alone(key2, voice, full, k2, hush));
+  event Spoke(voice, light, e2, k2, lv3);
+  out(c, alone(key2, voice, light, k2, lv3));
+  event Spoke(sound, full, e2, k2, hush);
+  out(c, alone(key2, sound, full, k2, hush));
+  event Spoke(sound, light, e2, k2, ls3);
+  out(c, alone(key2, sound, light, k2, ls3)).
 
 let Bob =
   in(toBob, (=e1, key1: key, pb: key));
   in(toBob, (=e2, key2: key));
-  (! in(c, (t: bitstring, =e1, n: bitstring, sealed: bitstring, mine: key, hers: key));
-     if mine = prove(pb, t, e1, n, sealed) then  (*-m-no-proof*)
-     let v = open(frame_key(key1, t, e1, n), frame_ad(t, e1, n), sealed) in
-     event Heard(t, e1, n, v))
-  | (! in(c, (t: bitstring, =e2, n: bitstring, sealed: bitstring));
-     let v = open(frame_key(key2, t, e2, n), frame_ad(t, e2, n), sealed) in
-     event Heard(t, e2, n, v)).
+  (! in(c, (t: bitstring, r: bitstring, =e1, n: bitstring, sealed: bitstring, mine: key, hers: key));
+     if mine = prove(pb, t, r, e1, n, sealed) then  (*-m-no-proof*)
+     let v = open(frame_key(key1, t, r, e1, n), frame_ad(t, r, e1, n), sealed) in
+     event Heard(t, r, e1, n, v))
+  | (! in(c, (t: bitstring, r: bitstring, =e2, n: bitstring, sealed: bitstring));
+     let v = open(frame_key(key2, t, r, e2, n), frame_ad(t, r, e2, n), sealed) in
+     event Heard(t, r, e2, n, v)).
 
 process
   Alice | Bob | (in(toCarol, (x: key, y: key)); out(c, (x, y)))

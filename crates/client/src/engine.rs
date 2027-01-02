@@ -26,6 +26,7 @@ use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupId, OwnSenderKey, SenderKeyDistribution, Tagged};
 use hearth_crypto::{CryptoError, identity_to_string};
+use hearth_proto::lists::Lists;
 use hearth_proto::*;
 use hearth_video::Source;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -307,10 +308,14 @@ pub struct Engine {
     joined: bool,
     /// Our devices may have changed without a word: ask the relay.
     check_devices: bool,
-    /// The version of our list that the relay has, and when it took it.
-    devices_kept: Option<(u64, Instant)>,
     /// The relay knew nothing of us: it asks a token for our list.
     devices_cost: bool,
+    /// The recipients that the relay keeps for the anonymous connection, as it
+    /// does ([`Lists`]). `None` once it turned out to have others: they are
+    /// named with each message until the next connection.
+    lists: Option<Lists>,
+    /// The messages that went without their recipients, and have no answer yet.
+    unnamed: HashSet<u32>,
     /// The relay did not take our devices.
     publish_again: bool,
     /// We do what another of our devices did: nobody is told.
@@ -460,8 +465,9 @@ impl Engine {
             joining: None,
             joined: false,
             check_devices: false,
-            devices_kept: None,
             devices_cost: false,
+            lists: Some(Lists::default()),
+            unnamed: HashSet::new(),
             publish_again: false,
             mirroring: false,
             talk: Talk::default(),
@@ -743,8 +749,9 @@ impl Engine {
             Internal::Members(all) => self.members_listed(all),
             Internal::NotDecided => self.not_decided(),
             Internal::DevicesKept(v) => {
-                self.devices_kept = Some((v, Instant::now()));
+                self.st.devices_kept = Some((v, now_millis()));
                 self.devices_cost = false;
+                self.dirty = true;
             }
             Internal::DevicesNotKept => self.publish_again = true,
             Internal::Devices(person, data) => self.devices_answer(person, data),

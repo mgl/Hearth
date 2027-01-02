@@ -409,6 +409,30 @@ fn a_counter_near_its_end_is_refused() {
 }
 
 #[test]
+fn a_packet_that_starts_in_what_was_played_is_no_sign_of_a_loss() {
+    let (mut enc, _) = VoiceEncoder::new().unwrap();
+    enc.set_packet_frames(3);
+    let frames = (0..3).map(tone).collect::<Vec<_>>();
+    let long = frames.iter().find_map(|f| {
+        let made = enc.process(f, true, 0).unwrap();
+        made.map(|(p, _)| p.to_vec())
+    });
+    let t0 = Instant::now();
+    let mut s = Stream::new(5, t0).unwrap();
+    // the two versions of a voice, as it goes from one to the other
+    assert!(s.push(0, long.unwrap(), 3, t0));
+    assert!(s.push(1, tones(1).remove(0), 1, t0));
+    let mut dred = DredDecoder::new().unwrap();
+    let mut out = [0.0; FRAME];
+    let mut pull = || s.pull(ms(t0, 120), &mut dred, &mut out);
+    for _ in 0..3 {
+        assert_eq!(pull(), Some(Outcome::Decoded));
+    }
+    assert_eq!(pull(), Some(Outcome::Underrun));
+    assert!(s.buf.is_empty() && s.loss == 0.0);
+}
+
+#[test]
 fn late_packets_are_refused() {
     let t0 = Instant::now();
     let mut s = Stream::new(7, t0).unwrap();

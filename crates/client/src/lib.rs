@@ -283,6 +283,31 @@ impl ClientHandle {
         m.send_frame(packet, frames, &mut buf)
     }
 
+    /// Like [`Self::send_raw_media_packet`], for one of the two versions of a
+    /// voice, or the only one: `at` is the place of its first frame.
+    #[doc(hidden)]
+    pub fn send_raw_voice(
+        &self,
+        version: hearth_proto::media::Version,
+        (at, frames): (u64, u32),
+        data: &[u8],
+    ) -> bool {
+        let spoken = media::Spoken {
+            version,
+            at,
+            frames,
+            data,
+        };
+        (self.local_media()).is_some_and(|m| m.send_voice(spoken, &mut Vec::new()))
+    }
+
+    /// Like [`Self::media_tuning`], for the light version when there is one.
+    #[doc(hidden)]
+    pub fn light_media_tuning(&self) -> Option<(u32, u32, u32)> {
+        let t = self.local_media()?.light_tuning()?;
+        Some((t.bitrate, t.frames, t.loss_pct))
+    }
+
     /// Encoder settings chosen by rate adaptation for the current call:
     /// (Opus bitrate b/s, 20 ms frames per packet, expected loss %).
     #[doc(hidden)]

@@ -463,13 +463,24 @@ async fn a_call_spans_relays() {
     // who talk at once share it too, which alone caps them less than this
     b.send(&ClientMsg::DownlinkBudget { bps: 30_000 }).await;
     loop {
-        if let ServerMsg::RateCap { bps, .. } = a.next().await
-            && bps <= 30_000
+        if let ServerMsg::RateCap { light, .. } = a.next().await
+            && light.is_some_and(|l| l.bps <= 30_000)
         {
             break;
         }
     }
-    // and videos, which only go where there is room
+    // of two versions, each gets the one it has room for
+    let version = |v, len| vec![media::kind_byte(media::MediaKind::Voice, v); len];
+    let full = version(media::Version::Full, 200);
+    let light = version(media::Version::Light, 50);
+    for p in [&light, &full] {
+        assert!(a.session.send_datagram(p.clone().into()));
+    }
+    assert_eq!(hears(&b).await, light);
+    for p in [&d, &e] {
+        assert_eq!(hears(p).await, full);
+    }
+    // videos only go where there is room
     let video = vec![media::MediaKind::Video as u8; 900];
     assert!(a.session.send_datagram(video.clone().into()));
     for p in [&d, &e] {
@@ -480,8 +491,10 @@ async fn a_call_spans_relays() {
     })
     .await;
     loop {
-        if let ServerMsg::RateCap { video_bps, .. } = a.next().await
-            && video_bps <= 500_000
+        if let ServerMsg::RateCap {
+            light_video_bps, ..
+        } = a.next().await
+            && light_video_bps.is_some_and(|bps| bps <= 500_000)
         {
             break;
         }
