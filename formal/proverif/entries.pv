@@ -1,0 +1,190 @@
+(* The door of a private relay: who is let in, signed in or anonymous.
+
+   Code: crates/server/src/conn/door.rs (wait, enter, check),
+   crates/server/src/members.rs (List::ask, List::decide, Members::grant,
+   Members::check, Members::spend, apply, renew),
+   crates/server/src/tokens.rs (Tokens::today, renew),
+   crates/server/src/conn/control.rs (GetEntries, Enter),
+   crates/proto/src/lib.rs (short_code), crates/client/src/net/entries.rs.
+
+   The relay and its operator are honest; the attacker is anyone else who
+   can reach the relay, with as many identities as it likes. Signing in is
+   that of relay-auth.pv: here a signature over a nonce of the relay and
+   over what is asked, which stands for the connection that signed in and
+   that nobody else writes on.
+
+   Someone who is not a member signs in and may only ask to join. The
+   operator accepts the requests that show a code they were told outside
+   Clos (by phone): that of Alice, who is honest, and that of Eve, whose
+   key the attacker holds. A member is served, and gets entries, blind
+   tokens: an anonymous connection shows one. Then, in phase 1, the
+   operator removes Eve: the relay makes entries with a new key
+   (Tokens::renew), and anonymous connections have to show a new one.
+
+   Properties:
+   1. the relay serves an identity only if the operator accepted it, and the
+      operator accepts only who asked, with a code that they were told;
+   2. an anonymous connection enters only with an entry that the relay
+      evaluated for a member;
+   3. once Eve is removed, she is not served, and gets no entry; only
+      entries that the relay evaluated for a member since then open a
+      connection, and, Alice being the only other member, only on the
+      connections where she shows them herself (last query).
+   That the relay cannot tell whose entry it is: tokens.pv.
+
+   Eve stands for whoever was let in and is no more: a person whom the
+   operator removes (List::decide), a device that its owner takes off their
+   list (List::vouch), a guest whose hour is over (List::expire). Each
+   leaves a time (`left`) that makes the key of entries another.
+
+   A code is 80 bits of an ID (short_code): nobody makes an identity with
+   the code of another, as nobody finds two values with one hash.
+
+   Scenario passed-on: Alice gives an entry to someone. It opens a
+   connection for them: an entry is the bearer's, that is what hides whose
+   it is.
+
+   Left out: tickets (a new device that shows what hashes to a ticket of a
+   member is a guest), operators named by operators, the relays of a
+   cluster (one of them counts the entries of an identity, and one
+   remembers that an entry was shown: cluster/owner.rs), the minute that an
+   anonymous connection has to show a new entry after a removal
+   (ENTRY_GRACE_SECS), during which it is served, and all the limits of
+   rate and number.
+
+   Mutants: m-door-open (the relay serves before it looks at the list),
+   m-grant-anyone (entries for whoever signs in), m-no-entry (anonymous
+   connections show nothing), m-no-renew (the key of entries stays when
+   someone is removed), m-accept-unasked (the operator accepts by code
+   alone, whoever shows it), m-short-code (a code so short that an identity
+   can be made for it). *)
+
+type skey.
+type blinding.
+type element.
+fun hashed(bitstring): element.
+fun evaluate(element, skey): element.
+fun mac(bitstring, element): bitstring.
+fun blind(bitstring, blinding): element.
+reduc forall n: bitstring, r: blinding, k: skey;
+  unblind(evaluate(blind(n, r), k), r) = evaluate(hashed(n), k).
+
+(* short_code: the start of an ID. *)
+fun short(verkey): bitstring.
+(*+m-short-code
+fun ground(bitstring): sigkey.
+equation forall code: bitstring; short(vk(ground(code))) = code.
+*)
+
+free ikA: sigkey [private].        (* Alice *)
+free ikE: sigkey.                  (* Eve, whom the operator trusts for a while *)
+free k0: skey [private].           (* the key of entries, before Eve is removed *)
+free k1: skey [private].           (* and after *)  (*-m-no-renew*)
+const ctx_auth, ask, get_entries: bitstring.
+
+table requests(verkey).
+table members(verkey).
+
+event Asked(verkey).
+event Accepted(verkey).
+event Served(verkey, bitstring).
+event Granted(verkey, element).
+event Entered(bitstring).
+event ServedLate(verkey, bitstring).
+event GrantedLate(verkey, element).
+event EnteredLate(bitstring).
+event AliceEnters(bitstring).
+event Done.
+
+query id: verkey, m: bitstring, n: bitstring, r: blinding, b: element;
+  event(Served(id, m)) ==> event(Accepted(id));
+  event(Granted(id, b)) ==> event(Accepted(id));
+  event(Accepted(id)) ==> event(Asked(id));
+  event(Accepted(id)) ==> id = vk(ikA) || id = vk(ikE);
+  event(Entered(n)) ==> (event(Granted(id, blind(n, r))) || event(Granted(id, hashed(n))));
+  event(ServedLate(id, m)) ==> event(Accepted(id)) && id <> vk(ikE);
+  event(GrantedLate(id, b)) ==> event(Accepted(id)) && id <> vk(ikE);
+  event(EnteredLate(n)) ==> (event(GrantedLate(id, blind(n, r))) || event(GrantedLate(id, hashed(n))));
+  event(EnteredLate(n)) ==> event(AliceEnters(n));
+  event(Done).
+
+(* The operator: List::decide, on a request that is there. *)
+let Operator =
+  ! in(c, id: verkey);
+    get requests(=id) in            (*-m-accept-unasked*)
+    if short(id) = short(vk(ikA)) || short(id) = short(vk(ikE)) then
+    event Accepted(id);
+    insert members(id).
+
+(* door::wait, then Control::signed_in, before Eve is removed. *)
+let SignedIn =
+  ! new nonce: bitstring;
+    out(c, nonce);
+    in(c, (id: verkey, sig: bitstring, what: bitstring, b: element));
+    if checksig(id, (ctx_auth, nonce, what, b), sig) = true then
+    (
+      (* someone outside: a request is all that is read *)
+      if what = ask then event Asked(id); insert requests(id)
+    ) | (
+      get members(=id) in           (*-m-door-open*)
+      if what = get_entries then (
+        event Granted(id, b);
+        out(c, evaluate(b, k0))
+      ) else
+        event Served(id, what)
+    )
+    (*+m-grant-anyone
+    | (if what = get_entries then event Granted(id, b); out(c, evaluate(b, k0)))
+    *)
+    .
+
+(* door::enter *)
+let Anonymous =
+  ! in(c, (n: bitstring, t: bitstring));
+    if t = mac(n, evaluate(hashed(n), k0)) then    (*-m-no-entry*)
+    event Entered(n).
+
+(* The same once Eve is removed: she is on the list no more. *)
+let SignedInLate(k: skey) =
+  ! new nonce: bitstring;
+    out(c, nonce);
+    in(c, (id: verkey, sig: bitstring, what: bitstring, b: element));
+    if checksig(id, (ctx_auth, nonce, what, b), sig) = true then
+    get members(=id) in             (*-m-door-open*)
+    if id <> vk(ikE) then           (*-m-door-open*)
+    if what = get_entries then (
+      event GrantedLate(id, b);
+      out(c, evaluate(b, k))
+    ) else
+      event ServedLate(id, what).
+
+let AnonymousLate(k: skey) =
+  ! in(c, (n: bitstring, t: bitstring));
+    if t = mac(n, evaluate(hashed(n), k)) then    (*-m-no-entry*)
+    event EnteredLate(n).
+
+(* Alice asks, and once she is let in, gets an entry and shows it. *)
+let AliceAsks =
+  in(c, nonce: bitstring);
+  out(c, (vk(ikA), sign(ikA, (ctx_auth, nonce, ask, hashed(ask))), ask, hashed(ask))).
+
+let AliceComes(k: skey) =
+  in(c, nonce: bitstring);
+  new n: bitstring; new r: blinding;
+  out(c, (vk(ikA), sign(ikA, (ctx_auth, nonce, get_entries, blind(n, r))), get_entries, blind(n, r)));
+  in(c, e: element);
+  let t = mac(n, unblind(e, r)) in
+  if t = mac(n, evaluate(hashed(n), k)) then
+  event AliceEnters(n);            (*-passed-on*)
+  (*+passed-on
+  out(c, (n, t));
+  *)
+  event Done.
+
+process
+  (*+m-no-renew
+  let k1 = k0 in
+  *)
+  out(c, vk(ikA));
+  ( Operator | SignedIn | Anonymous | AliceAsks
+  | phase 1; (SignedInLate(k1) | AnonymousLate(k1) | ! AliceComes(k1)) )

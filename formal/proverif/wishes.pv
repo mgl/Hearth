@@ -1,0 +1,72 @@
+(* The roles that a bot gives: what an administrator does for it.
+
+   Code: give_role, wished and grant in crates/client/src/engine/wishes.rs,
+   GroupState::gives in crates/client/src/rights.rs, GroupEdit::Grant in
+   crates/client/src/group.rs.
+
+   A bot changes nothing by itself. It tells the administrators what it
+   wishes (DirectContent::Wish: the group, the role, the member, given or
+   taken back), in its session with each. An administrator does it if the
+   one who asks is a bot of that group, and the role one that the
+   administrators left to bots (Role::by_bots), which never moderates, for a
+   member who is no bot. The change is then the administrator's, told as any
+   other (changes.pv).
+
+   Ann is an honest administrator of two groups; in both, a bot, and Eve, a
+   malicious member. The roles of each group: helper, left to bots;
+   moderator, which moderates; staff, which is neither. The relay is the
+   attacker.
+
+   Properties:
+     - Ann gives a role for the bot, in a group, only if the bot wished it,
+       for that member, in that group;
+     - with a malicious bot (variant bot-malicious): only helper, and never
+       to the bot itself.
+   What `gives` decides for any state, and that nobody comes to moderate by
+   it, is proved in Lean on a model (Rights.lean).
+
+   Mutants: m-any-member (Ann does not look whether who asks is a bot of the
+   group: Eve gives herself a role), m-any-role (nor whether the role was
+   left to bots).
+   (*@ m-any-role: bot-malicious *) *)
+
+type id.
+free ann, bot, eve, bob: id.
+const g1, g2, helper, moderator, staff, wish: bitstring.
+
+fun session(id, id): key [private].
+
+event Wished(bitstring, id, bitstring, id, bool).   (* group, bot, role, member, on *)
+event Granted(bitstring, id, bitstring, id, bool).
+
+query g: bitstring, b: id, r: bitstring, m: id, on: bool;
+  event(Granted(g, bot, r, m, on)) ==> event(Wished(g, bot, r, m, on));  (*-bot-malicious*) (*-m-any-role*)
+  event(Granted(g, b, r, m, on)) ==> b = bot;
+  event(Granted(g, b, r, m, on)) ==> r = helper && m <> bot;
+  event(Granted(g, b, r, m, on)).
+
+(* The bot: give_role. It asks only what it may. *)
+let Bot(g: bitstring) =
+  ! in(c, (m: id, on: bool));
+    if m <> bot then
+    event Wished(g, bot, helper, m, on);
+    out(c, aead(session(bot, ann), wish, (g, helper, m, on))).
+
+(* Ann: wished, then GroupEdit::Grant. Whether a member is a bot of the
+   group, and what a role is, she reads in the state that she has. *)
+let Ann(g: bitstring) =
+  ! in(c, (from: id, x: bitstring));
+    let (=g, r: bitstring, m: id, on: bool) = open(session(from, ann), wish, x) in
+    if from = bot then  (*-m-any-member*)
+    if r = helper && m <> bot then  (*-m-any-role*)
+    event Granted(g, from, r, m, on).
+
+process
+  out(c, session(eve, ann));
+(*+bot-malicious
+  out(c, session(bot, ann));
+*)
+(*+m-any-role
+  out(c, session(bot, ann));
+*)
+  ( Bot(g1) | Bot(g2) | Ann(g1) | Ann(g2) )

@@ -1,7 +1,10 @@
-(* Upload tokens: whose is the one that is spent? Observational equivalence.
+(* Upload tokens, and the entries of a private relay: whose is the one that is
+   spent? Observational equivalence.
 
    Code: crates/crypto/src/token.rs (Request::new, Request::finish),
-   crates/client/src/wallet.rs (Wallet::ask).
+   crates/client/src/wallet.rs (Wallet::ask), and for entries
+   crates/client/src/net/entries.rs (Entries::ask, Entries::enter), net/mod.rs
+   (ServerMsg::Entry), crates/server/src/members.rs (grant, check, spend).
 
    Alice and Carol each ask for a token, signed in, and spend it over their
    anonymous connection. The attacker is the relay: it knows who asks, picks
@@ -20,6 +23,18 @@
    The variant two-keys shows what this rests on: a relay that guesses which
    anonymous connection is Alice's gives her a key of her own, and knows her
    token by it. Timing, which could help it guess, is not modelled.
+
+   Entries are the same tokens, made with another key (tokens-spend.pv), so
+   the same holds of them: the relay cannot tell which member an anonymous
+   connection is, nor which request to join it was that it accepted. Their
+   key is told by the relay to each anonymous connection that comes
+   (ServerMsg::Entry), and the app takes entries only if they were made with
+   that key. The variant per-connection shows that the equivalence needs
+   one key for all connections, as it needs one for all people: with a key
+   for each, the connection that enters is the one whose key made the
+   entries. The app cannot see that a key is the same for all; it stops,
+   and tells its user, once two answers were not made with the key it was
+   told (Entries::enter).
 
    Mutant: m-no-proof (the client takes any evaluation): the relay then
    makes Alice's token with a key that serves for her alone. *)
@@ -49,6 +64,11 @@ process
   let keyC = key in
   (*+two-keys
   in(c, (keyA: pkey, keyC: pkey));
+  *)
+  (*+per-connection
+  in(c, (k1: pkey, k2: pkey));
+  let keyA = choice[k1, k2] in
+  let keyC = choice[k2, k1] in
   *)
   new nA: bitstring; new rA: blinding;
   new nC: bitstring; new rC: blinding;

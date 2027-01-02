@@ -1,0 +1,113 @@
+(* Joining a group by its link.
+
+   Code: GroupInvite in crates/client/src/api/links.rs; join_group,
+   asked_to_join and group_state in crates/client/src/engine/groups.rs;
+   asked_to_join and turns_away in crates/client/src/store/state.rs;
+   GroupState::invites in crates/client/src/content.rs; GroupEdit::Link and
+   remove in crates/client/src/group.rs.
+
+   A link holds the id of the group, a secret of 16 bytes that is in the
+   state of the group (every member has it), its name, the IDs of up to three
+   administrators and a relay. Nothing in it is signed: it is as true as the
+   way it came. Whoever has it sends the id and the secret to the
+   administrators that it names, in the session with each
+   (DirectContent::Join). An administrator who finds the secret to be that of
+   the group lets the sender in, and sends them the state, with the secret of
+   the group, in the same session. Who joins takes as the group the first
+   state that comes from one of those it asked, which names that one as an
+   administrator and themselves as a member: from then on, changes are taken
+   as from any state (changes.pv).
+
+   Ann runs the group and made the link, which names her. Dave is given the
+   link, out of the attacker's sight. Eve is malicious, and knows the id of
+   the group; the relay is the attacker.
+
+   Properties:
+     - the secret of the link and that of the group stay secret: the relay
+       learns neither from what it carries;
+     - Ann lets in only who had the link;
+     - Dave takes for the group only the state that Ann sent him, though Eve
+       may send him one of her own with the same id.
+
+   Variants, each with what is expected to fail:
+     - link-seen: the attacker reads the link. Both secrets are known, and
+       Eve is let in: a link is as good as an invitation. Dave still takes
+       Ann's state only.
+     - named-malicious: the link also names Mallory, who is malicious and
+       runs the group with Ann. Dave sends her the secret of the link, with
+       which she lets in whoever she likes, and he takes her state if it
+       comes first: what the first of those named answers is the group,
+       for him. Every property fails: a link is as good as each of those it
+       names. So it names them only while they run the group: it is
+       replaced when one of them loses the role (GroupEdit::Admin in
+       crates/client/src/group.rs), and the one it had then lets nobody in.
+       Who still uses the one from before is told so by the others it
+       names (JoinRefused): that ends the request if it comes first, and
+       is shown if a state was taken already (join_refused). The order of
+       the answers is the relay's: this is not modelled.
+
+   Mutants: m-no-link-check (Ann lets in whoever asks), m-anyone-answers
+   (Dave takes the state of whoever says they run the group), m-in-clear
+   (what Dave asks goes outside the session). *)
+
+type id.
+free ann, dave, eve, mallory: id.
+const grp, join, whole: bitstring.
+free link: bitstring [private].     (* GroupState::link *)
+free gsec: bitstring [private].     (* GroupState::secret *)
+free given: channel [private].      (* how the link comes to Dave *)
+
+(* The session of someone with an administrator: a key that both have. *)
+fun session(id, id): key [private].
+fun st(bitstring, id, id, bitstring, bitstring): bitstring [data].  (* id, administrator, member, secret, link *)
+
+event LetIn(bitstring, id).
+event Sent(id, bitstring, id, bitstring).
+event Took(bitstring, id, bitstring).
+
+query x: id, from: id, s: bitstring;
+  attacker(link);
+  attacker(gsec);
+  event(LetIn(grp, x)) ==> x = dave;
+  event(Took(grp, from, s)) ==> from = ann && event(Sent(ann, grp, dave, s));
+  event(Took(grp, from, s)).
+
+(* asked_to_join, then let_in_group and tell_members *)
+let Ann =
+  ! in(c, (from: id, x: bitstring));
+    let (=grp, l: bitstring) = open(session(from, ann), join, x) in  (*-m-in-clear*)
+    (*+m-in-clear
+    let (=grp, l: bitstring) = x in
+    *)
+    if l = link then  (*-m-no-link-check*)
+    event LetIn(grp, from);
+    let s = st(grp, ann, from, gsec, link) in
+    event Sent(ann, grp, from, s);
+    out(c, aead(session(from, ann), whole, s)).
+
+(* join_group, then group_state *)
+let Dave =
+  in(given, (=grp, l: bitstring, a1: id, a2: id));
+  out(c, aead(session(dave, a1), join, (grp, l)));  (*-m-in-clear*)
+  out(c, aead(session(dave, a2), join, (grp, l)));  (*-m-in-clear*)
+  (*+m-in-clear
+  out(c, (grp, l));
+  *)
+  in(c, (from: id, y: bitstring));
+  if from = a1 || from = a2 then  (*-m-anyone-answers*)
+  let s = open(session(dave, from), whole, y) in
+  (* invites: they run it, and we are in it *)
+  let st(=grp, =from, =dave, sec: bitstring, l2: bitstring) = s in
+  event Took(grp, from, s).
+
+process
+  out(c, (session(eve, ann), session(dave, eve), session(mallory, ann), session(dave, mallory)));
+  (  Ann | Dave
+   | out(given, (grp, link, ann, ann))  (*-named-malicious*)
+(*+named-malicious
+   | out(given, (grp, link, ann, mallory))
+*)
+(*+link-seen
+   | out(c, (grp, link, ann))
+*)
+  )

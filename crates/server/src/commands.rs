@@ -106,7 +106,7 @@ fn requests(all: &[MemberInfo], now: u64) -> String {
         let ago = span(Duration::from_millis(now.saturating_sub(m.since)));
         let _ = writeln!(out, "{}  {}, {ago} ago", short_code(&m.id), m.name);
         if !m.note.is_empty() {
-            let _ = writeln!(out, "           {}", m.note);
+            let _ = writeln!(out, "                     {}", m.note);
         }
     }
     out.push_str("\nAnswer with `clos-server accept CODE` or `clos-server refuse CODE`.\n");
@@ -295,16 +295,16 @@ mod tests {
         ];
         assert_eq!(
             requests(&all, 11 * MINUTE),
-            "0202-0202  Bob, 3 minutes ago\n\
-             0101-0101  Zoé, 2 minutes ago\n\
-             \x20          from school\n\n\
+            "0810-40G2-0810-40G2  Bob, 3 minutes ago\n\
+             040G-2081-040G-2081  Zoé, 2 minutes ago\n\
+             \x20                    from school\n\n\
              Answer with `clos-server accept CODE` or `clos-server refuse CODE`.\n"
         );
         assert_eq!(
             people(&all),
-            "0404-0404  (there before the relay was private)\n\
-             0505-0505  Ada, operator\n\
-             0303-0303  Eve, refused\n"
+            "0G20-8104-0G20-8104  (there before the relay was private)\n\
+             0M2G-A185-0M2G-A185  Ada, operator\n\
+             0C1G-60R3-0C1G-60R3  Eve, refused\n"
         );
         assert_eq!(requests(&all[2..], 0), "Nobody asks to join.\n");
         assert_eq!(people(&all[..2]), "Nobody yet.\n");

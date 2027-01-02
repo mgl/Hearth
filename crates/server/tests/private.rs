@@ -396,7 +396,7 @@ async fn those_who_were_there_stay_when_the_relay_becomes_private() {
         panic!("{told:?}");
     };
     assert_eq!(all, relay.members());
-    let (who, what) = ("0000-0000".into(), Decision::Accept);
+    let (who, what) = ("0000-0000-0000-0000".into(), Decision::Accept);
     assert!(
         admin::ask(&private, Ask::Decide { who, what })
             .await

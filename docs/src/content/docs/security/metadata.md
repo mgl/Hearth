@@ -62,7 +62,9 @@ uploads are whose:
   random numbers. The relay counts them against the identity and evaluates
   them with its key: a verifiable oblivious pseudorandom function
   ([RFC 9497](https://www.rfc-editor.org/rfc/rfc9497), over ristretto255),
-  as in Privacy Pass.
+  the function that Privacy Pass is built on. The tokens themselves are
+  Clos's own, not those of RFC 9578: a random number and half of what the
+  function gives for it.
 - The client unblinds the answers and spends the tokens over its anonymous
   connection. The relay checks that it made each one, and that it was not
   spent before, but cannot tell to whom it gave it.
@@ -83,9 +85,21 @@ someone it let in, the anonymous ones too, without learning whose they are:
 
 - A signed-in member gets **entries**, blind like the upload tokens: the relay
   counts how many each member takes, and cannot tell later who shows one. Each
-  opens one anonymous connection.
+  opens one anonymous connection, at one relay of a cluster.
 - When someone is removed, the entries of everyone stop counting, and all
-  anonymous connections have to show a new one. Only members get them.
+  anonymous connections have to show a new one within a minute. The same
+  happens when a member takes a device off their list, and when a device that
+  was let in by a link code for an hour is not added. Only members get entries.
+- The app asks for the next entries before it has shown the last, at a moment
+  drawn at random. The first ones, and those that follow such a change, are
+  asked for while a connection waits: a relay where few people come at that
+  moment can tell whose connection it is, as it can by the address.
+- The relay tells an anonymous connection the key of the entries it takes, and
+  the app uses only entries proved to be made with that key. A relay that
+  tells each connection another key, and makes someone's entries with one of
+  them, learns whose connection that is when it enters. The app does not let
+  it try key after key: after two answers that do not match, it stops, stays
+  outside and tells you. It cannot see a relay that is right the first time.
 
 It costs some privacy elsewhere: the app tells a private relay which devices are
 those of one person, so that they come in and leave together. Another relay is

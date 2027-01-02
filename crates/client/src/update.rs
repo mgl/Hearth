@@ -4,8 +4,10 @@
 //! knows the public key from its build (`CLOS_UPDATE_KEY`, see
 //! CONTRIBUTING.md): one built without it never looks for updates. Neither GitHub nor
 //! the network is trusted, only the key: the version, taken from the names in
-//! the signed list, must be newer than this one, so an old release cannot be
-//! passed off as an update.
+//! the signed list, must come after this one in the order of Semantic
+//! Versioning, so an old release cannot be passed off as an update. A
+//! pre-release takes its own release and those after it; an app whose version
+//! cannot be read takes none.
 //!
 //! An update is downloaded to `updates` in the profile folder while the app
 //! runs, with the signed list. The next start checks both again, installs it
@@ -192,8 +194,7 @@ fn check(
     let signature = format!("{latest}/{SIGNATURE}");
     let signature = get(&signature, release::MAX_SIGNATURE as u64, proxy)?;
     let update = signed(list, signature, key)?;
-    let newer = version(&update.version) > version(current);
-    Ok(newer.then_some(update))
+    Ok(newer(&update.version, current).then_some(update))
 }
 
 /// The update in `list`, once the signature is checked.
@@ -215,7 +216,7 @@ fn signed(list: Vec<u8>, signature: Vec<u8>, key: &IdentityKey) -> Result<Update
 fn ready(dir: &Path, key: &IdentityKey, current: &str) -> Option<Update> {
     let read = |name| std::fs::read(dir.join(name)).ok();
     let update = signed(read(LIST)?, read(SIGNATURE)?, key).ok()?;
-    let newer = version(&update.version) > version(current);
+    let newer = newer(&update.version, current);
     let allowed = refused(dir).as_ref() != Some(&update.version);
     (newer && allowed && update.is_in(&dir.join(&update.file))).then_some(update)
 }
@@ -249,11 +250,94 @@ fn find(list: &str, suffix: &str) -> Option<(String, String, [u8; 32])> {
 
 /// `X.Y.Z`: pre-releases are never the latest release.
 fn version(v: &str) -> Option<[u32; 3]> {
-    let parts: Vec<u32> = v
-        .split('.')
-        .map(|n| n.parse().ok())
-        .collect::<Option<_>>()?;
+    // digits only: no sign
+    let number = |n: &str| {
+        let digits = n.bytes().all(|b| b.is_ascii_digit());
+        n.parse().ok().filter(|_| digits)
+    };
+    let parts: Vec<u32> = v.split('.').map(number).collect::<Option<_>>()?;
     parts.try_into().ok()
+}
+
+/// A version of the app itself, which may be a pre-release (`1.2.0-rc.1`),
+/// in the order of Semantic Versioning: a pre-release comes before its
+/// release, and after every release before that one.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    release: [u32; 3],
+    stage: Stage,
+}
+
+/// The part after `-`, identifier by identifier.
+#[derive(Debug, PartialEq, Eq)]
+enum Stage {
+    Before(Vec<Part>),
+    Release,
+}
+
+/// Numbers come before words, and compare as numbers.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Number(u64),
+    Word(String),
+}
+
+impl Ord for Stage {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering::*;
+        match (self, other) {
+            (Self::Release, Self::Release) => Equal,
+            (Self::Release, Self::Before(_)) => Greater,
+            (Self::Before(_), Self::Release) => Less,
+            // a longer one comes after the one it starts with
+            (Self::Before(a), Self::Before(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for Stage {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Version {
+    /// What comes after `+` says nothing of the order.
+    fn parse(v: &str) -> Option<Self> {
+        let v = v.split_once('+').map_or(v, |(v, _)| v);
+        let (release, stage) = match v.split_once('-') {
+            Some((release, stage)) => (release, Stage::Before(parts(stage)?)),
+            None => (v, Stage::Release),
+        };
+        let release = version(release)?;
+        Some(Self { release, stage })
+    }
+}
+
+fn parts(stage: &str) -> Option<Vec<Part>> {
+    let part = |p: &str| {
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+        if p.is_empty() || !p.chars().all(plain) {
+            return None;
+        }
+        // no sign passes the test above
+        Some(match p.parse() {
+            Ok(n) => Part::Number(n),
+            Err(_) => Part::Word(p.into()),
+        })
+    };
+    stage.split('.').map(part).collect()
+}
+
+/// Whether the release `release` comes after the app `current`. An app whose
+/// own version cannot be read takes no update: nothing would say that it is
+/// not a step back.
+fn newer(release: &str, current: &str) -> bool {
+    let Some(current) = Version::parse(current) else {
+        tracing::warn!("no update: the version of this app, {current}, cannot be read");
+        return false;
+    };
+    Version::parse(release).is_some_and(|release| release > current)
 }
 
 fn unhex(s: &str) -> Option<[u8; 32]> {
@@ -418,7 +502,17 @@ mod tests {
     fn a_newer_release_is_downloaded_then_ready() {
         let key = Key::generate();
         let at = site(release(&key));
-        for (current, newer) in [("0.1.9", true), ("0.2.0", false), ("0.10.0", false)] {
+        let versions = [
+            ("0.1.9", true),
+            ("0.2.0", false),
+            ("0.10.0", false),
+            // a pre-release takes its release, and none from before
+            ("0.2.0-rc.1", true),
+            ("0.2.1-rc.1", false),
+            ("1.0.0-rc.1", false),
+            ("a build of mine", false),
+        ];
+        for (current, newer) in versions {
             let found = check(&at.url, &key.public, current, &ProxySettings::default()).unwrap();
             assert_eq!(found.is_some(), newer, "{current}");
         }
@@ -589,9 +683,84 @@ mod tests {
     }
 
     #[test]
+    fn versions_are_in_the_order_of_semantic_versioning() {
+        let order = [
+            "0.9.9",
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+            "1.0.1-0",
+            "1.0.1",
+            "1.1.0-rc.1",
+            "1.1.0",
+            "2.0.0",
+        ];
+        let read = |v: &str| Version::parse(v).unwrap_or_else(|| panic!("{v}"));
+        for (i, a) in order.iter().enumerate() {
+            for (j, b) in order.iter().enumerate() {
+                assert_eq!(read(a).cmp(&read(b)), i.cmp(&j), "{a} {b}");
+                assert_eq!(newer(a, b), i > j, "{a} {b}");
+                let (a, b) = (read(a).stage, read(b).stage);
+                assert_eq!(a.partial_cmp(&b), Some(a.cmp(&b)));
+            }
+        }
+        assert_eq!(read("1.0.0+linux"), read("1.0.0"));
+        assert_eq!(read("1.0.0-rc.1+linux"), read("1.0.0-rc.1"));
+        let unread = [
+            "",
+            "1.2",
+            "v1.2.3",
+            "1.2.3-",
+            "1.2.3-rc..1",
+            "1.2.3-rc_1",
+            "1.2.3-é",
+            "1.2.+3",
+        ];
+        for v in unread {
+            assert_eq!(Version::parse(v), None, "{v}");
+            // neither as a release nor as this app
+            assert!(!newer(v, "0.0.1") && !newer("9.9.9", v), "{v}");
+        }
+    }
+
+    #[test]
+    fn an_update_that_waits_is_for_a_version_before_it() {
+        let key = Key::generate();
+        let at = site(release(&key));
+        let dir = folder("waits");
+        assert_eq!(
+            look_from(&at, &dir, &key).unwrap(),
+            Some(Found::Ready("0.2.0".into()))
+        );
+        for (current, taken) in [
+            ("0.1.0", true),
+            ("0.2.0-rc.3", true),
+            ("0.2.0", false),
+            ("0.3.0-rc.1", false),
+            ("unknown", false),
+        ] {
+            let waits = ready(&dir, &key.public, current);
+            assert_eq!(waits.is_some(), taken, "{current}");
+        }
+    }
+
+    #[test]
     fn lists_are_read_strictly() {
         assert_eq!(version("1.20.3"), Some([1, 20, 3]));
-        for v in ["", "1.2", "1.2.3.4", "1.2.3-rc.1", "relay-1.2.3"] {
+        for v in [
+            "",
+            "1.2",
+            "1.2.3.4",
+            "1.2.3-rc.1",
+            "relay-1.2.3",
+            "+1.2.3",
+            "1..3",
+        ] {
             assert_eq!(version(v), None, "{v}");
         }
         assert_eq!(unhex(&hex(&[0xa5; 32])), Some([0xa5; 32]));

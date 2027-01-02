@@ -33,9 +33,12 @@ sessions.
   writer and that reader have. No member can pass for another. The relay hands
   each device its own proof, which differs from the others.
 - **Who reads**: the group takes a new secret whenever someone leaves or is
-  removed, who then reads nothing more. The chains go on: what they give opens
-  nothing without that secret. Someone who comes back is given yet another
-  one, not that of what was said meanwhile. A newcomer has no key to the past; the group may have
+  removed, who then reads nothing more. The chains that every member reads
+  go on: what they give opens nothing without that secret. Those of a channel
+  that only some read, which whoever left had, are replaced as soon as a member
+  does not read that channel: with the secret alone, such a member opens
+  nothing there. Someone who comes back is given yet another secret, not that
+  of what was said meanwhile, and no chain from before. A newcomer has no key to the past; the group may have
   whoever lets them in [give them the last messages](#roles-and-channels).
 - **Who decides**: only the group's [administrators](#group-administrators)
   change it.
@@ -96,11 +99,17 @@ of changes that two administrators make at once.
   both. A member who has another one before asks that administrator for all of
   it.
 - Members take a state only from an administrator of the one they have, and
-  one that takes the role from none of those before them. One who was removed,
-  or lost the role, changes nothing any more.
-- Nothing proves the number of changes. A malicious administrator can claim one
-  that an older one did not make, in which that one leaves the role, and
-  members take it. Another administrator can name them again.
+  one that leaves those before them as they are: their role, and the number of
+  their changes. What an administrator did is taken from that administrator
+  alone: a state that counts a change of an older one waits until the member
+  has that change, and asks the older one for it. One who was removed, or lost
+  the role, changes nothing any more.
+- So nobody leaves for an administrator: one who leaves the group gives the
+  role up first, by a change of their own, and the last one names the next
+  member before. An administrator who is never online again stays on the
+  list, and only an older one can take the role from them. If all
+  administrators leave at the same moment, each before hearing of the others,
+  the group may be left with none who is still there.
 - Any administrator can add members, and remove those who are not older
   administrators.
   Name only people you trust with that.
@@ -111,7 +120,8 @@ Roles, bans, and whom each channel is for are part of the group's state, so only
 administrators change them. Each member's app applies them to what it receives.
 
 - **Who reads a channel**: a channel that not everyone reads has its own Sender
-  Keys, sent only to its readers and renewed when one of them loses access. The others get none of its messages. Its name is in the state, which
+  Keys, sent only to its readers and renewed when one of them loses access or
+  leaves the group, and for a bot that read everything, those of all channels. The others get none of its messages. Its name is in the state, which
   all members have.
 - **Who writes**: the readers' apps drop what comes from someone who may not
   write there.
@@ -140,7 +150,12 @@ the group's state has, and the IDs of up to three administrators. Whoever
 joins sends the secret to these, over a direct session; the first one online adds
 them. The relay sees neither the link nor what is asked. A link is as good as
 an invitation to anyone who reads it, until an administrator replaces or
-removes it; removing a member, or a device of one, replaces it.
+removes it; removing a member, or a device of one, replaces it, and so does
+taking the role from an administrator, whom it may name. Nothing in a link is
+signed: who joins takes as the group what the first of those it names answers.
+If one of them answers that the link no longer works, the request ends there;
+if another one already answered, the app says that this may not be the group
+that was meant. A link is to be taken only from someone you trust.
 
 ### Pictures and names
 

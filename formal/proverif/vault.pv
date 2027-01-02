@@ -1,0 +1,147 @@
+(* The profile on disk and the backup file: what a passphrase protects.
+
+   Code: crates/client/src/store/seal.rs (Sealer::create, open, seal_as,
+   open_backup, argon2_key, BackupKey), store/history.rs (PageId::seal,
+   open), store/state.rs (State::backup, start_as_a_backup),
+   crates/client/src/backups.rs (join_backups, split_backup),
+   engine/backup.rs (restore).
+
+   A saved state is "HRTH", the version of its format, how its key is made
+   and a salt, then the state sealed with that key, the bytes before it as
+   associated data. The key is Argon2id of the passphrase and of the salt
+   of the file. The state lists its pages of messages, each sealed with a
+   key of its own that the state holds. A backup is a state without pages,
+   under a passphrase: here the same one, as someone may choose. The file
+   of a backup holds those of all the profiles of someone, one after the
+   other.
+
+   The attacker has every file ever written, and puts what it likes in
+   their place: someone who takes the computer or reads where the backups
+   go, a folder that is synchronised, a program without the passphrase.
+   The user then opens the profile, or restores a backup, with the right
+   passphrase.
+
+   Properties:
+   1. what a state holds stays secret, if the passphrase is not guessed;
+   2. the app opens only a state that was saved under this passphrase, as
+      the version that it was saved as; a page only as the page of the
+      state that lists it;
+   3. a backup that is restored was made as a backup under this passphrase:
+      a profile is not taken for one.
+   Expected false, as the code is:
+   4. `weaksecret`: whoever has one file tries passphrases on it, away from
+      the device, as fast as Argon2id (64 MiB, 3 passes) lets them: the tag
+      of the file says when one is right. Nothing but the length and
+      rarity of the passphrase stands against it.
+   5. a state that opens is the last one saved: nothing in a file says
+      which came last, so an older file put back is opened as it is. The
+      sessions in it then seal other messages with keys that served (the
+      key and nonce of a message come from the chain: prims.rs,
+      expand_message_key). A backup that is restored does not: it sends
+      with no session that it holds (SessionStore::stop_sending).
+   6. the backups restored from one file are those that were written in
+      it together: the file only puts them end to end, so one can be taken
+      out, or replaced by an older backup of the same profile.
+
+   Left out: a profile without passphrase, whose random key lies in a file
+   beside the state (whoever has the folder has both); the key of daily
+   backups, which the profile keeps (whoever reads an open profile opens
+   every daily backup, and tries passphrases against that key); lengths,
+   and what a restored state makes the app do (start_as_a_backup drops the
+   folders, uploads, tokens and voice rooms that it names).
+
+   Mutants: m-header-free (the header is not authenticated), m-page-one-key
+   (pages sealed with the key of the profile), m-no-pages-check (a profile
+   is restored as a backup). *)
+
+free pw: bitstring [private].
+weaksecret pw.
+free diary: bitstring [private].
+
+fun argon2(bitstring, bitstring): key.       (* passphrase, salt *)
+fun pages(key): bitstring [data].            (* the list of the pages, with their keys *)
+const name, with_passphrase, none, no_pages, v_old, v_new: bitstring.
+
+event Saved(bitstring, bitstring).
+event SavedLate(bitstring, bitstring).
+event PageSaved(bitstring, bitstring).
+event BackedUp(bitstring, bitstring).
+event WroteFile(bitstring, bitstring).
+event Opened(bitstring, bitstring).
+event OpenedLate(bitstring, bitstring).
+event PageRead(bitstring, bitstring).
+event Restored(bitstring, bitstring).
+event RestoredBoth(bitstring, bitstring).
+event Done.
+
+query v: bitstring, b: bitstring, m: bitstring, x: bitstring, y: bitstring;
+  attacker(diary);
+  event(Opened(v, b)) ==> event(Saved(v, b)) || event(BackedUp(v, b));
+  event(PageRead(b, m)) ==> event(PageSaved(b, m));
+  event(Restored(v, b)) ==> event(BackedUp(v, b));
+  event(OpenedLate(v, b)) ==> event(SavedLate(v, b));
+  event(RestoredBoth(x, y)) ==> event(WroteFile(x, y));
+  event(Done).
+
+letfun authenticated(header: bitstring) = header.   (*-m-header-free*)
+(*+m-header-free
+letfun authenticated(header: bitstring) = none.
+*)
+
+(* Storage::save: another state each time, and the page that changed. *)
+let Save(late: bool, salt: bitstring, v: bitstring, said: bitstring) =
+  new body: bitstring; new messages: bitstring;
+  new kp: key;                                 (*-m-page-one-key*)
+  (*+m-page-one-key
+  let kp = argon2(pw, salt) in
+  *)
+  let header = (name, v, with_passphrase, salt) in
+  if late then event SavedLate(v, (said, body)) else event Saved(v, (said, body));
+  event PageSaved((said, body), messages);
+  out(c, (header, aead(argon2(pw, salt), authenticated(header), (pages(kp), (said, body))),
+          aead(kp, none, messages))).
+
+(* Sealer::open, then Pages::open *)
+let Open(late: bool) =
+  in(c, (header: bitstring, sealed: bitstring, page: bitstring));
+  let (=name, v: bitstring, =with_passphrase, salt: bitstring) = header in
+  let (list: bitstring, body: bitstring) = open(argon2(pw, salt), authenticated(header), sealed) in
+  if late then event OpenedLate(v, body) else event Opened(v, body);
+  let pages(kp) = list in
+  let messages = open(kp, none, page) in
+  event PageRead(body, messages);
+  event Done.
+
+(* State::backup, twice, and join_backups *)
+let BackUp =
+  new s1: bitstring; new b1: bitstring; new s2: bitstring; new b2: bitstring;
+  let (h1: bitstring, h2: bitstring) = ((name, v_new, with_passphrase, s1), (name, v_new, with_passphrase, s2)) in
+  event BackedUp(v_new, b1); event BackedUp(v_new, b2);
+  event WroteFile(b1, b2);
+  out(c, ((h1, aead(argon2(pw, s1), authenticated(h1), (no_pages, b1))),
+          (h2, aead(argon2(pw, s2), authenticated(h2), (no_pages, b2))))).
+
+(* Sealer::open_backup *)
+letfun a_backup(backup: bitstring) =
+  let (header: bitstring, sealed: bitstring) = backup in
+  let (=name, v: bitstring, =with_passphrase, salt: bitstring) = header in
+  let (=no_pages, body: bitstring) = open(argon2(pw, salt), authenticated(header), sealed) in   (*-m-no-pages-check*)
+  (*+m-no-pages-check
+  let (list: bitstring, body: bitstring) = open(argon2(pw, salt), authenticated(header), sealed) in
+  *)
+  (v, body).
+
+(* split_backup, then Engine::restore for each *)
+let Restore =
+  in(c, (first: bitstring, second: bitstring));
+  let (v1: bitstring, x: bitstring) = a_backup(first) in
+  event Restored(v1, x);
+  let (v2: bitstring, y: bitstring) = a_backup(second) in
+  event Restored(v2, y);
+  event RestoredBoth(x, y).
+
+process
+  (* Sealer::create: a profile keeps its salt, and so its key *)
+  new salt: bitstring;
+  ( (! Save(false, salt, v_old, diary)) | (! Save(false, salt, v_new, diary)) | (! Open(false)) | (! BackUp) | (! Restore)
+  | phase 1; ((! Save(true, salt, v_new, diary)) | (! Open(true))) )

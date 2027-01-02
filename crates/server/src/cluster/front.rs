@@ -347,12 +347,19 @@ pub async fn fetch_bundle(
     }
 }
 
+/// Upload tokens for `identity`, or `entries` to a private relay: one relay
+/// counts what an identity gets of each.
 pub async fn grant_tokens(
     shared: &Arc<Shared>,
     identity: IdentityKey,
     blinded: Vec<[u8; 32]>,
+    entries: bool,
 ) -> Result<Grant, ErrorCode> {
-    let request = Request::Grant { identity, blinded };
+    let request = Request::Grant {
+        identity,
+        blinded,
+        entries,
+    };
     // the first one that answers counts them, whatever it says
     match first(shared, &identity, request, |_| true).await {
         Some(Reply::Granted { evaluated, proof }) => Ok(Grant { evaluated, proof }),
@@ -370,10 +377,20 @@ async fn spend(shared: &Arc<Shared>, tokens: Vec<Token>) -> Result<(), ErrorCode
     let good = tokio::task::spawn_blocking(check).await;
     let good = good.map_err(|_| ErrorCode::Internal)?;
     let bad = good.len() < count;
+    match spend_checked(shared, good, false).await {
+        None => Err(ErrorCode::Internal),
+        Some(true) if !bad => Ok(()),
+        Some(_) => Err(ErrorCode::BadToken),
+    }
+}
+
+/// Spend tokens that were checked, upload tokens or `entries`: whether none
+/// was spent before, at any relay. `None` if a relay did not answer.
+async fn spend_checked(shared: &Arc<Shared>, nonces: Vec<[u8; 32]>, entries: bool) -> Option<bool> {
     let view = shared.cluster.view();
     // each with its first owner, who remembers it
     let mut by_node: HashMap<Node, Vec<[u8; 32]>> = HashMap::new();
-    for nonce in good {
+    for nonce in nonces {
         by_node
             .entry(view.owners(&nonce)[0])
             .or_default()
@@ -381,15 +398,20 @@ async fn spend(shared: &Arc<Shared>, tokens: Vec<Token>) -> Result<(), ErrorCode
     }
     let asked = by_node
         .into_iter()
-        .map(|(node, nonces)| ask(shared, node, Request::Spend { nonces }));
+        .map(|(node, nonces)| ask(shared, node, Request::Spend { nonces, entries }));
     let spent = join_all(asked).await;
-    if spent.iter().any(Option::is_none) {
-        return Err(ErrorCode::Internal);
-    }
-    if bad || spent.contains(&Some(Reply::Spent(false))) {
-        return Err(ErrorCode::BadToken);
-    }
-    Ok(())
+    let spent: Option<Vec<Reply>> = spent.into_iter().collect();
+    Some(!spent?.contains(&Reply::Spent(false)))
+}
+
+/// Spend the entry `token` of an anonymous connection to a private relay: as
+/// of when it is good, if it is, and was shown to no relay before.
+pub async fn enter(shared: &Arc<Shared>, token: Token) -> Option<u64> {
+    let checking = shared.clone();
+    let check = move || checking.members.check(token);
+    let (as_of, nonce) = tokio::task::spawn_blocking(check).await.ok()??;
+    let new = spend_checked(shared, vec![nonce], true).await;
+    (new == Some(true)).then_some(as_of)
 }
 
 /// Reserve a blob of `size` bytes, paid with `tokens`: spent only if there is

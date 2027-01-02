@@ -52,7 +52,7 @@ translate crypto Crypto \
 translate client Client \
   --start-from crate::admins::rank,crate::admins::changes_of,crate::admins::count \
   --start-from crate::admins::compare,crate::admins::respects \
-  --start-from crate::admins::leave,crate::admins::set \
+  --start-from crate::admins::set \
   --start-from crate::seen::contains,crate::seen::mark \
   -- --lib --no-default-features
 

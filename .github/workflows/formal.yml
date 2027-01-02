@@ -1,13 +1,83 @@
 name: Formal verification
 
 # The ProVerif models of the protocol (formal/README.md): on pull requests
-# that touch them or the cryptography, and every week.
+# that touch them or the code that they stand for, and every week. The paths
+# are those that the models name under "Code:": a model that names another
+# file adds it to both lists.
 on:
   pull_request:
-    paths: ["formal/**", "crates/crypto/**", "scripts/formal.sh", ".github/workflows/formal.yml"]
+    paths:
+      - "formal/**"
+      - "scripts/formal.sh"
+      - ".github/workflows/formal.yml"
+      - "crates/crypto/**"
+      - "crates/proto/src/lib.rs"
+      - "crates/proto/src/media.rs"
+      - "crates/client/src/api/links.rs"
+      - "crates/client/src/backups.rs"
+      - "crates/client/src/content.rs"
+      - "crates/client/src/delta.rs"
+      - "crates/client/src/engine/**"
+      - "crates/client/src/group.rs"
+      - "crates/client/src/media.rs"
+      - "crates/client/src/net/entries.rs"
+      - "crates/client/src/net/native.rs"
+      - "crates/client/src/rights.rs"
+      - "crates/client/src/store/seal.rs"
+      - "crates/client/src/store/state.rs"
+      - "crates/client/src/transfer.rs"
+      - "crates/client/src/update.rs"
+      - "crates/client/src/wallet.rs"
+      - "crates/server/src/cluster/front.rs"
+      - "crates/server/src/cluster/link.rs"
+      - "crates/server/src/cluster/owner.rs"
+      - "crates/server/src/cluster/secret.rs"
+      - "crates/server/src/conn.rs"
+      - "crates/server/src/conn/control.rs"
+      - "crates/server/src/conn/door.rs"
+      - "crates/server/src/members.rs"
+      - "crates/server/src/store.rs"
+      - "crates/server/src/tls.rs"
+      - "crates/server/src/tokens.rs"
+      - "crates/server/src/wake.rs"
+      - "crates/app/src/app/dialogs/devices.rs"
   push:
     branches: [main]
-    paths: ["formal/**", "crates/crypto/**", "scripts/formal.sh", ".github/workflows/formal.yml"]
+    paths:
+      - "formal/**"
+      - "scripts/formal.sh"
+      - ".github/workflows/formal.yml"
+      - "crates/crypto/**"
+      - "crates/proto/src/lib.rs"
+      - "crates/proto/src/media.rs"
+      - "crates/client/src/api/links.rs"
+      - "crates/client/src/backups.rs"
+      - "crates/client/src/content.rs"
+      - "crates/client/src/delta.rs"
+      - "crates/client/src/engine/**"
+      - "crates/client/src/group.rs"
+      - "crates/client/src/media.rs"
+      - "crates/client/src/net/entries.rs"
+      - "crates/client/src/net/native.rs"
+      - "crates/client/src/rights.rs"
+      - "crates/client/src/store/seal.rs"
+      - "crates/client/src/store/state.rs"
+      - "crates/client/src/transfer.rs"
+      - "crates/client/src/update.rs"
+      - "crates/client/src/wallet.rs"
+      - "crates/server/src/cluster/front.rs"
+      - "crates/server/src/cluster/link.rs"
+      - "crates/server/src/cluster/owner.rs"
+      - "crates/server/src/cluster/secret.rs"
+      - "crates/server/src/conn.rs"
+      - "crates/server/src/conn/control.rs"
+      - "crates/server/src/conn/door.rs"
+      - "crates/server/src/members.rs"
+      - "crates/server/src/store.rs"
+      - "crates/server/src/tls.rs"
+      - "crates/server/src/tokens.rs"
+      - "crates/server/src/wake.rs"
+      - "crates/app/src/app/dialogs/devices.rs"
   schedule:
     - cron: "17 4 * * 2"
   workflow_dispatch:

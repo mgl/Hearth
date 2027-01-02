@@ -1,0 +1,5 @@
+RESULT event(Shown(by,a,ch,m)) ==> by = ann[] is false.
+RESULT event(Shown(by,a,ch,m)) ==> event(Wrote(a,ch,m)) is false.
+RESULT not attacker(p2[]) is true.
+RESULT not attacker(p1[]) is false.
+RESULT not event(Shown(by,a,ch,m)) is false.

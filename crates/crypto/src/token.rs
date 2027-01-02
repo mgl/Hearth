@@ -1,5 +1,7 @@
 //! Upload tokens: the relay limits what each identity uploads without
-//! learning which uploads are whose, as Privacy Pass (RFC 9578) does.
+//! learning which uploads are whose, with the function that Privacy Pass is
+//! built on. The tokens are our own, not those of RFC 9578: a random number
+//! and half of what the function gives for it.
 //!
 //! A signed-in client asks for tokens, blinded; the relay counts them against
 //! the identity and evaluates them with its key (a verifiable oblivious
@@ -12,7 +14,7 @@
 //! where the relay does not know whom it answers, and checks the proof that
 //! its tokens were made with that key.
 
-use crate::prims::random;
+use crate::prims::{random, same};
 use crate::{CryptoError, Result};
 use clos_proto::Token;
 use getrandom::SysRng;
@@ -75,7 +77,7 @@ impl Issuer {
     pub fn granted(&self, token: &Token) -> bool {
         self.0
             .evaluate(&token.nonce)
-            .is_ok_and(|out| mac(&out) == token.mac)
+            .is_ok_and(|out| same(&mac(&out), &token.mac))
     }
 }
 

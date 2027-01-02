@@ -188,11 +188,6 @@ def Kept (new old : List Admin) (i : ℕ) : Prop :=
   ∃ is was, new[i]? = some is ∧ old[i]? = some was ∧
     is.id = was.id ∧ is.changes = was.changes ∧ (was.active → is.active)
 
-/-- The list tells of another change by the administrator at `i`. -/
-def Newer (new old : List Admin) (i : ℕ) : Prop :=
-  ∃ is was, new[i]? = some is ∧ old[i]? = some was ∧
-    is.id = was.id ∧ was.changes.val < is.changes.val
-
 /-- What the loop of `respects` does with one administrator. -/
 theorem respects_loop_step (new s : Slice Admin) (k k1 : Usize) (hk1 : k + 1#usize = ok k1)
     (was : Admin) (hw : s.val[k.val]? = some was) :
@@ -200,11 +195,8 @@ theorem respects_loop_step (new s : Slice Admin) (k k1 : Usize) (hk1 : k + 1#usi
       match new.val[k.val]? with
       | none => ok false
       | some is =>
-        if is.id = was.id then
-          if was.changes.val < is.changes.val then ok true
-          else if is.changes = was.changes ∧ (was.active → is.active) then
-            respects_loop ⟨⟨s, k.val + 1⟩, k1⟩ new
-          else ok false
+        if is.id = was.id ∧ is.changes = was.changes ∧ (was.active → is.active) then
+          respects_loop ⟨⟨s, k.val + 1⟩, k1⟩ new
         else ok false := by
   obtain ⟨hlt, hw⟩ := List.getElem?_eq_some_iff.mp hw
   have hnext : core.slice.iter.IteratorSliceIter.next ⟨s, k.val⟩
@@ -222,28 +214,20 @@ theorem respects_loop_step (new s : Slice Admin) (k k1 : Usize) (hk1 : k + 1#usi
   | some is =>
     simp only [same_id, bind_ok, decide_eq_true_eq]
     by_cases h1 : is.id = was.id
-    · simp only [h1, ↓reduceIte]
-      by_cases h2 : was.changes.val < is.changes.val
-      · have : is.changes > was.changes := h2
-        rw [ite_eq_left this, ite_eq_left h2]
-      · have : ¬ is.changes > was.changes := h2
-        rw [ite_eq_right this, ite_eq_right h2]
-        by_cases h3 : is.changes = was.changes
-        · have : (is.active ≥ was.active) ↔ (was.active → is.active) := by
-            cases is.active <;> cases was.active <;> decide
-          simp only [h3, ↓reduceIte, this, true_and]
-        · simp only [h3, ↓reduceIte, false_and]
-    · simp only [h1, ↓reduceIte]
+    · by_cases h3 : is.changes = was.changes
+      · have : (is.active ≥ was.active) ↔ (was.active → is.active) := by
+          cases is.active <;> cases was.active <;> decide
+        simp only [h1, h3, ↓reduceIte, this, true_and]
+      · simp only [h1, h3, ↓reduceIte, false_and, and_false]
+    · simp only [h1, ↓reduceIte, false_and]
 
 theorem respects_loop_spec (new s : Slice Admin) (k : Usize) (hk : k.val ≤ s.val.length) :
     ∃ b, respects_loop ⟨⟨s, k.val⟩, k⟩ new = ok b ∧
-      (b = true ↔ (∃ j, k.val ≤ j ∧ j < s.val.length ∧ Newer new.val s.val j ∧
-          ∀ i, k.val ≤ i → i < j → Kept new.val s.val i) ∨
-        ∀ i, k.val ≤ i → i < s.val.length → Kept new.val s.val i) := by
+      (b = true ↔ ∀ i, k.val ≤ i → i < s.val.length → Kept new.val s.val i) := by
   generalize hd : s.val.length - k.val = d
   induction d generalizing k with
   | zero =>
-    refine ⟨true, ?_, by simp only [true_iff]; right; intro i h1 h2; omega⟩
+    refine ⟨true, ?_, by simp only [true_iff]; intro i h1 h2; omega⟩
     have hnext : core.slice.iter.IteratorSliceIter.next ⟨s, k.val⟩ = ok (none, ⟨s, k.val⟩) := by
       unfold core.slice.iter.IteratorSliceIter.next
       have : ¬ k.val < s.len.val := by simp; omega
@@ -263,10 +247,10 @@ theorem respects_loop_spec (new s : Slice Admin) (k : Usize) (hk : k.val ≤ s.v
     rw [respects_loop_step new s k k1 ek _ hwas]
     generalize s.val[k.val] = was at hwas
     -- what `k` alone decides, and what is left to those after
-    have after : ∀ P : ℕ → Prop, P k.val →
-        ((∀ i, k.val ≤ i → i < s.val.length → P i) ↔
-          ∀ i, k.val + 1 ≤ i → i < s.val.length → P i) := by
-      intro P hP
+    have after : Kept new.val s.val k.val →
+        ((∀ i, k.val ≤ i → i < s.val.length → Kept new.val s.val i) ↔
+          ∀ i, k.val + 1 ≤ i → i < s.val.length → Kept new.val s.val i) := by
+      intro hP
       refine ⟨fun h i h1 h2 => h i (by omega) h2, fun h i h1 h2 => ?_⟩
       rcases Nat.eq_or_lt_of_le h1 with rfl | h3
       · exact hP
@@ -275,64 +259,24 @@ theorem respects_loop_spec (new s : Slice Admin) (k : Usize) (hk : k.val ≤ s.v
     | none =>
       refine ⟨false, rfl, ?_⟩
       have nk : ¬ Kept new.val s.val k.val := by rintro ⟨is, w, h, _⟩; simp [his] at h
-      have nn : ¬ Newer new.val s.val k.val := by rintro ⟨is, w, h, _⟩; simp [his] at h
-      simp only [Bool.false_eq_true, false_iff, not_or, not_exists, not_and, not_forall]
-      refine ⟨fun j h1 h2 h3 => ?_, k.val, Nat.le_refl _, hlt, nk⟩
-      rcases Nat.eq_or_lt_of_le h1 with rfl | h4
-      · exact absurd h3 nn
-      · exact ⟨k.val, Nat.le_refl _, h4, nk⟩
+      simp only [Bool.false_eq_true, false_iff]
+      exact fun h => nk (h k.val (Nat.le_refl _) hlt)
     | some is =>
       have kept : Kept new.val s.val k.val ↔
           is.id = was.id ∧ is.changes = was.changes ∧ (was.active → is.active) := by
         simp [Kept, his, hwas]
-      have newer : Newer new.val s.val k.val ↔
-          is.id = was.id ∧ was.changes.val < is.changes.val := by
-        simp [Newer, his, hwas]
-      have bad : ¬ Kept new.val s.val k.val → ¬ Newer new.val s.val k.val →
-          ¬ ((∃ j, k.val ≤ j ∧ j < s.val.length ∧ Newer new.val s.val j ∧
-            ∀ i, k.val ≤ i → i < j → Kept new.val s.val i) ∨
-          ∀ i, k.val ≤ i → i < s.val.length → Kept new.val s.val i) := by
-        rintro nk nn (⟨j, h1, h2, h3, h4⟩ | h)
-        · rcases Nat.eq_or_lt_of_le h1 with rfl | h5
-          · exact nn h3
-          · exact nk (h4 k.val (Nat.le_refl _) h5)
-        · exact nk (h k.val (Nat.le_refl _) hlt)
-      by_cases h1 : is.id = was.id
-      · by_cases h2 : was.changes.val < is.changes.val
-        · refine ⟨true, by simp only [h1, h2, ↓reduceIte], ?_⟩
-          simp only [true_iff]
-          exact Or.inl ⟨k.val, Nat.le_refl _, hlt, newer.mpr ⟨h1, h2⟩, fun i _ _ => by omega⟩
-        · by_cases h3 : is.changes = was.changes ∧ (was.active → is.active)
-          · refine ⟨b, by simp only [h1, h2, ↓reduceIte]; rw [ite_eq_left h3]; exact eb, ?_⟩
-            have hk : Kept new.val s.val k.val := kept.mpr ⟨h1, h3⟩
-            have nn : ¬ Newer new.val s.val k.val := fun h => h2 (newer.mp h).2
-            rw [hb, after _ hk]
-            apply or_congr_left
-            constructor
-            · rintro ⟨j, h4, h5, h6, h7⟩
-              refine ⟨j, by omega, h5, h6, fun i h8 h9 => ?_⟩
-              rcases Nat.eq_or_lt_of_le h8 with rfl | h10
-              · exact hk
-              · exact h7 i h10 h9
-            · rintro ⟨j, h4, h5, h6, h7⟩
-              rcases Nat.eq_or_lt_of_le h4 with rfl | h8
-              · exact absurd h6 nn
-              · exact ⟨j, h8, h5, h6, fun i h9 h10 => h7 i (by omega) h10⟩
-          · refine ⟨false, by simp only [h1, h2, ↓reduceIte]; rw [ite_eq_right h3], ?_⟩
-            simp only [Bool.false_eq_true, false_iff]
-            exact bad (fun h => h3 (kept.mp h).2) (fun h => h2 (newer.mp h).2)
-      · refine ⟨false, by simp only [h1, ↓reduceIte], ?_⟩
+      by_cases h3 : is.id = was.id ∧ is.changes = was.changes ∧ (was.active → is.active)
+      · refine ⟨b, by show (if _ then _ else _) = _; rw [ite_eq_left h3]; exact eb, ?_⟩
+        rw [hb, after (kept.mpr h3)]
+      · refine ⟨false, by show (if _ then _ else _) = _; rw [ite_eq_right h3], ?_⟩
         simp only [Bool.false_eq_true, false_iff]
-        exact bad (fun h => h1 (kept.mp h).1) (fun h => h1 (newer.mp h).1)
+        exact fun h => h3 (kept.mp (h k.val (Nat.le_refl _) hlt))
 
 /-- `respects` never fails. It accepts from an administrator of rank `r` the
-lists that keep all those before them, or all those before one of them who made
-another change since. -/
+lists that keep all those before them: the role, and the number of changes. -/
 theorem respects_spec (new old : Slice Admin) (who : Id) :
     ∃ b, respects new old who = ok b ∧
-      (b = true ↔ ∃ r, rankOf old.val who = some r ∧
-        ((∃ j, j < r ∧ Newer new.val old.val j ∧ ∀ i, i < j → Kept new.val old.val i) ∨
-          ∀ i, i < r → Kept new.val old.val i)) := by
+      (b = true ↔ ∃ r, rankOf old.val who = some r ∧ ∀ i, i < r → Kept new.val old.val i) := by
   obtain ⟨o, eo, ho⟩ := rank_eq old who
   unfold respects
   simp only [eo, bind_ok]
@@ -359,49 +303,42 @@ theorem respects_spec (new old : Slice Admin) (who : Id) :
         intro i hi; rw [hs, List.getElem?_take_of_lt hi]
       have kept : ∀ i, i < r.val → (Kept new.val s.val i ↔ Kept new.val old.val i) := by
         intro i hi; simp only [Kept, get i hi]
-      have newer : ∀ i, i < r.val → (Newer new.val s.val i ↔ Newer new.val old.val i) := by
-        intro i hi; simp only [Newer, get i hi]
       rw [hb, hl, ← ho]
       constructor
-      · rintro (⟨j, -, h1, h2, h3⟩ | h)
-        · exact ⟨_, rfl, Or.inl ⟨j, h1, (newer j h1).mp h2,
-            fun i hi => (kept i (by omega)).mp (h3 i (Nat.zero_le _) hi)⟩⟩
-        · exact ⟨_, rfl, Or.inr fun i hi => (kept i hi).mp (h i (Nat.zero_le _) hi)⟩
+      · exact fun h => ⟨_, rfl, fun i hi => (kept i hi).mp (h i (Nat.zero_le _) hi)⟩
       · rintro ⟨_, h, h'⟩
         cases h
-        rcases h' with ⟨j, h1, h2, h3⟩ | h
-        · exact Or.inl ⟨j, Nat.zero_le _, h1, (newer j h1).mpr h2,
-            fun i _ hi => (kept i (by omega)).mpr (h3 i hi)⟩
-        · exact Or.inr fun i _ hi => (kept i hi).mpr (h i hi)
+        exact fun i _ hi => (kept i hi).mpr (h' i hi)
 
-/-- No one takes the role from an administrator named before them, unless
-their list tells of another change by one of those. -/
+/-- No one takes the role from an administrator named before them. -/
 theorem no_usurping (new old : Slice Admin) (who : Id) (r : ℕ)
     (h : respects new old who = ok true) (hr : rankOf old.val who = some r)
-    (quiet : ∀ j, j < r → ¬ Newer new.val old.val j)
     (i : ℕ) (hi : i < r) (was : Admin) (hw : old.val[i]? = some was) (ha : was.active) :
     ∃ is, new.val[i]? = some is ∧ is.id = was.id ∧ is.active := by
   obtain ⟨b, e, hb⟩ := respects_spec new old who
   rw [h] at e
   obtain ⟨r', hr', h'⟩ := hb.mp (by simpa using e.symm)
   rw [hr] at hr'; cases hr'
-  rcases h' with ⟨j, h1, h2, _⟩ | h'
-  · exact absurd h2 (quiet j h1)
-  · obtain ⟨is, w, h1, h2, h3, _, h4⟩ := h' i hi
-    rw [hw] at h2; cases h2
-    exact ⟨is, h1, h3, h4 ha⟩
+  obtain ⟨is, w, h1, h2, h3, _, h4⟩ := h' i hi
+  rw [hw] at h2; cases h2
+  exact ⟨is, h1, h3, h4 ha⟩
 
-/-- The limit of it: nothing proves such a change. A list by a later
-administrator that tells of one by the first, who would have left, is
-accepted. -/
-theorem claimed_change (new old : Slice Admin) (who : Id) (r : ℕ)
-    (hr : rankOf old.val who = some r) (h0 : 0 < r) (first is : Admin) (rest : List Admin)
-    (ho : old.val = first :: rest) (hn : new.val = is :: rest)
-    (hid : is.id = first.id) (hc : first.changes.val < is.changes.val) :
-    respects new old who = ok true := by
+/-- Nor tells of a change for them: a list that counts another number of
+changes for an administrator named before its sender is refused, whoever sends
+it. What an administrator did is taken from that one alone. -/
+theorem first_hand (new old : Slice Admin) (who : Id) (r : ℕ)
+    (hr : rankOf old.val who = some r) (i : ℕ) (hi : i < r) (is was : Admin)
+    (hn : new.val[i]? = some is) (ho : old.val[i]? = some was)
+    (hc : is.changes ≠ was.changes) : respects new old who = ok false := by
   obtain ⟨b, e, hb⟩ := respects_spec new old who
-  rw [e, hb.mpr ⟨r, hr, Or.inl ⟨0, h0, ⟨is, first, by simp [hn], by simp [ho], hid, hc⟩,
-    fun i hi => absurd hi (Nat.not_lt_zero i)⟩⟩]
+  cases b with
+  | false => exact e
+  | true =>
+    obtain ⟨r', hr', h'⟩ := hb.mp rfl
+    rw [hr] at hr'; cases hr'
+    obtain ⟨is', was', h1, h2, _, h3, _⟩ := h' i hi
+    rw [hn] at h1; rw [ho] at h2; cases h1; cases h2
+    exact absurd h3 hc
 
 /-! ## A change always replaces what it was made from -/
 
@@ -499,54 +436,6 @@ theorem set_eq (v : alloc.vec.Vec Admin) (id : Id) (active : Bool)
     simp only [alloc.vec.Vec.index_mut, core.slice.index.Usize.index_mut, e, bind_tc_ok, pure,
       bind_ok]
     exact ⟨_, _, rfl, hm⟩
-
-/-- `leave` fails only if they made as many changes as can be counted, which
-`sensible` in `engine/groups.rs` rules out. -/
-theorem leave_eq (s : Slice Admin) (who : Id)
-    (room : ∀ a ∈ s.val, a.changes.val < U64.max) :
-    ∃ s', leave s who = ok s' ∧ match rankOf s.val who with
-      | none => s' = s
-      | some i => ∃ was is, s.val[i]? = some was ∧ s'.val = s.val.set i is ∧
-          is.id = was.id ∧ is.changes.val = was.changes.val + 1 ∧ is.active = false := by
-  obtain ⟨o, eo, ho⟩ := rank_eq s who
-  unfold leave
-  simp only [eo, bind_ok, ← ho]
-  cases o with
-  | none => exact ⟨s, rfl, rfl⟩
-  | some i =>
-    have hi : i.val < s.val.length := (List.findIdx?_eq_some_iff_getElem.mp ho.symm).1
-    have hr := room _ (List.getElem_mem hi)
-    simp only [index_mut_eq s i hi, bind_ok, uncurry_apply_pair]
-    generalize hs1 : Slice.set s i { s.val[i.val] with active := false } = s1
-    have hv : s1.val = s.val.set i.val { s.val[i.val] with active := false } := by
-      rw [← hs1, Slice.set_val_eq]
-    have hi1 : i.val < s1.val.length := by rw [hv, List.length_set]; exact hi
-    have hat : s1.val[i.val] = { s.val[i.val] with active := false } := by
-      simp only [hv, List.getElem_set_self]
-    have hu : Slice.index_usize s1 i = ok s1.val[i.val] := by
-      have h : s1[i]? = some s1.val[i.val] := List.getElem?_eq_getElem hi1
-      simp only [Slice.index_usize, h]
-    obtain ⟨n, en, hn⟩ : ∃ n, s.val[i.val].changes + 1#u64 = ok n ∧
-        n.val = s.val[i.val].changes.val + 1 := by
-      have := UScalar.add_spec (x := s.val[i.val].changes) (y := 1#u64) (by scalar_tac)
-      cases e : s.val[i.val].changes + 1#u64 <;> simp_all
-    simp only [hu, index_mut_eq s1 i hi1, hat, bind_ok, en, uncurry_apply_pair]
-    refine ⟨_, rfl, s.val[i.val], ⟨s.val[i.val].id, n, false⟩, List.getElem?_eq_getElem hi, ?_,
-      rfl, hn, rfl⟩
-    rw [Slice.set_val_eq, hv, List.set_set]
-
-/-- An administrator who leaves makes a list that replaces the one they leave. -/
-theorem leave_replaces (s : Slice Admin) (who : Id) (r : ℕ) (hr : rankOf s.val who = some r)
-    (room : ∀ a ∈ s.val, a.changes.val < U64.max) :
-    ∃ s', leave s who = ok s' ∧ compare s' s = ok .gt := by
-  obtain ⟨s', e, h⟩ := leave_eq s who room
-  rw [hr] at h
-  obtain ⟨was, is, h1, h2, h3, h4, _⟩ := h
-  have hl := (List.getElem?_eq_some_iff.mp h1).1
-  refine ⟨s', e, ?_⟩
-  rw [compare_eq, order_gt _ _ r is was _ _ h1 (order1_changes _ _ h3 (by omega))]
-  · intro j hj; rw [h2, List.getElem?_set_ne (by omega)]
-  · rw [h2, List.getElem?_set_self hl]
 
 /-- Of two lists that name the same administrators up to rank `r`, the one
 with more changes by that one, and none removed before them. -/
@@ -662,6 +551,6 @@ theorem edit_replaces (v : alloc.vec.Vec Admin) (me id : Id) (active : Bool) (n 
   refine ⟨by rw [compare_eq, hder, hl, gt], ?_⟩
   obtain ⟨b, e, hb⟩ := respects_spec s v.deref me
   rw [hder, hl] at hb
-  rw [e, hb.mpr ⟨r, hr, Or.inr kept⟩]
+  rw [e, hb.mpr ⟨r, hr, kept⟩]
 
 end clos_client.admins

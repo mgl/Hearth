@@ -191,7 +191,7 @@ async fn the_program_answers_those_who_ask_to_join() {
     assert!(code == 0 && says.contains("refused: 1"), "{says}");
     let (_, says) = run(&config, &["members"]).await;
     assert!(says.contains("Ann") && says.contains(&asks[0]), "{says}");
-    assert_ne!(run(&config, &["accept", "0000-0000"]).await.0, 0);
+    assert_ne!(run(&config, &["accept", "0000-0000-0000-0000"]).await.0, 0);
     server.shutdown().await;
 }
 

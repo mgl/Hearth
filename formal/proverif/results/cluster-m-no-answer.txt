@@ -1,0 +1,3 @@
+RESULT event(Linked(node,ex)) ==> event(Proved(node,ex)) is true.
+RESULT event(Joined(ex)) ==> event(Answered(ex)) is false.
+RESULT not event(Joined(ex)) is false.

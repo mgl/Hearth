@@ -1,0 +1,10 @@
+RESULT event(Heard(me,x,m)) ==> event(Says(x,me,m)) is true.
+RESULT not attacker(sureA[]) is true.
+RESULT not attacker(sureB[]) is true.
+RESULT event(Verified(me,x)) ==> event(Shows(x,me)) is true.
+RESULT event(Added(me,x)) ==> x = vk(rA[]) || x = vk(rB[]) is true.
+RESULT not attacker(unsureA[]) is true.
+RESULT not attacker(unsureB[]) is true.
+RESULT not event(Heard(vk(rA[]),x,m)) is false.
+RESULT not event(Heard(vk(rB[]),x,m)) is false.
+RESULT not event(HeardUnsure(me,x,m)) is false.

@@ -11,7 +11,7 @@ use crate::store::{replace, write_private};
 use crate::{Shared, alerts, members};
 use anyhow::{Context, Result, bail};
 use clos_crypto::prims::random;
-use clos_proto::{Decision, Maintenance, MemberInfo, hex, short_code};
+use clos_proto::{Decision, Maintenance, MemberInfo, hex, short_code, typed_code};
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -110,9 +110,10 @@ async fn answer(shared: &Arc<Shared>, ask: Ask) -> Result<Told> {
 
 /// The one of `all` whose code is `code`, as people type it.
 fn find<'a>(all: &'a [MemberInfo], code: &str) -> Result<&'a MemberInfo> {
-    let plain = |s: &str| s.replace('-', "").to_uppercase();
-    let code = plain(code.trim());
-    let mut found = all.iter().filter(|m| plain(&short_code(&m.id)) == code);
+    let code = typed_code(code);
+    let mut found = all
+        .iter()
+        .filter(|m| typed_code(&short_code(&m.id)) == code);
     match (found.next(), found.next()) {
         (Some(m), None) => Ok(m),
         (None, _) => bail!("nobody has this code: `clos-server members` shows them"),
@@ -248,17 +249,23 @@ mod tests {
             standing: Standing::Waiting,
             devices: 0,
         };
+        // the same but for what the code does not show
         let mut twin = [0xAB; 32];
         twin[31] = 0;
-        let all = [of([0xAB; 32]), of([1; 32])];
-        for typed in ["ABAB-ABAB", "abababab", " abab-abab\n"] {
+        // and one with the same first half
+        let mut near = [0xAB; 32];
+        near[9] = 0;
+        let all = [of([0xAB; 32]), of([1; 32]), of(near)];
+        let code = "NENT-QAXB-NENT-QAXB";
+        assert_eq!(short_code(&[0xAB; 32]), code);
+        for typed in [code, "nentqaxbnentqaxb", " nent-qaxb nent-qaxb\n"] {
             assert_eq!(find(&all, typed).unwrap().id, [0xAB; 32]);
         }
-        for wrong in ["", "ABAB", "ABAB-ABAC"] {
+        for wrong in ["", "NENT-QAXB", "NENT-QAXB-NENT-QAXC"] {
             let why = find(&all, wrong).unwrap_err().to_string();
             assert!(why.starts_with("nobody"), "{wrong}: {why}");
         }
         let all = [of([0xAB; 32]), of(twin)];
-        assert!(find(&all, "ABAB-ABAB").is_err());
+        assert!(find(&all, code).is_err());
     }
 }

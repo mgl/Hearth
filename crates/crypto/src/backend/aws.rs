@@ -1,5 +1,5 @@
 use super::DSA_SIGNATURE;
-use crate::{CryptoError, Result};
+use crate::{CryptoError, Result, curve};
 use aws_lc_rs::encoding::AsBigEndian;
 use aws_lc_rs::signature::{self, Ed25519KeyPair, KeyPair, PqdsaKeyPair};
 use aws_lc_rs::{aead, agreement, digest, hkdf, hmac, rand};
@@ -149,7 +149,13 @@ impl Signer {
     }
 }
 
+/// Refuses what [`super::rc`] refuses: aws-lc takes neither a key nor the
+/// point of a signature written in a second way, and the points of small
+/// order are refused here.
 pub fn ed25519_verify(pk: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Result<()> {
+    if curve::small(pk) || curve::small(sig.first_chunk().unwrap()) {
+        return Err(CryptoError::BadSignature);
+    }
     signature::UnparsedPublicKey::new(&signature::ED25519, pk)
         .verify(msg, sig)
         .map_err(|_| CryptoError::BadSignature)

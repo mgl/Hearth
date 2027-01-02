@@ -1,11 +1,14 @@
 (* One identity on several devices: the signed list, and adding a device
-   with a code.
+   with a code and six digits that the person compares.
 
    Code: crates/crypto/src/identity.rs (Identity::owned, id_of, device_id),
    crates/crypto/src/devices.rs (Root::sign, Device, SignedDevices::verify),
-   crates/crypto/src/link.rs (LinkCode: address, seal, open),
+   crates/crypto/src/link.rs (LinkCode: seal, open; commit, check),
    crates/client/src/engine/devices.rs (speaker), crates/client/src/engine/
-   linking.rs (Ask::Hello, Answer::Root, Ask::Join, Answer::Profile).
+   linking.rs (asked, confirm_device, copy_given, answered, compared,
+   take_copy, copy_taken), crates/client/src/transfer.rs (give, take),
+   crates/app/src/app/dialogs/devices.rs (what each screen shows, and the
+   button under it).
 
    Alice's main device holds her root key, whose ID people share, and signs
    the list of the keys of her devices: for each, its Ed25519 key and the
@@ -14,16 +17,42 @@
    keys and for the root it belongs to, and every signature it makes covers
    it. The one signature of this model is the pair that signature.pv
    proves, which a quantum computer does not forge: the attacker has one
-   here, and finds the number behind any point. To add a device, the main device shows a
-   code; Alice types it on the new one (a private channel: her eyes). From
-   the code come the keys that seal what the two devices say through the
-   relay:
-     new:  Hello(device keys)           main: Root(ID)
-     new:  Join(device keys)            main: signs the new list,
-                                              Profile(copy of the profile)
+   here, and finds the number behind any point.
+
+   To add a device, the main device shows a code; Alice types it on the new
+   one (a private channel: her eyes). From the code come the keys that seal
+   what the two devices say through the relay:
+     new:  Hello(device keys, commitment to a number n, an X25519 key and
+           an ML-KEM key made for this exchange)
+     main: Root(ID, a number m, an X25519 key of its own and a secret
+           for that ML-KEM key)                  to the first Hello only
+     new:  Join(device keys, n)                  after the first Root only
+           shows digits(ID, device keys, n, m, the four keys)
+     main: checks the keys and the commitment of Hello,
+           shows digits(ID, device keys, n, m, the four keys)
+     Alice compares the two screens, and presses the button on each (private
+     channels: her eyes and her fingers)
+     main: signs the new list, seals a copy of the profile under a new key,
+           leaves it on the relay as a file, Profile(that key, under the
+           key that the four keys give the two devices: link::CopyKey)
+     new:  takes the copy if it says the same ID and holds a list that this
+           ID signed with the new device on it.
    Mallory has a root of her own and devices of her own, and plays the
-   relay. Bob checks lists against the ID that Alice gave him, then takes
-   what a device signs as said by the root that lists it.
+   relay: she is in the middle of all of it. Bob checks lists against the ID
+   that Alice gave him, then takes what a device signs as said by the root
+   that lists it.
+
+   The six digits. A symbolic model does not count: digits are a hash
+   here, and Mallory never meets them by chance (in the code she does once
+   in a million tries, and each try is a code that Alice typed and digits
+   that she saw differ). What the model gives her instead is the search
+   that a short hash allows: for all but one of the root, the keys of the
+   device, the two numbers and the keys of the exchange, and any digits, she
+   finds the one that gives those digits (find_root, find_keys, find_new,
+   find_main, find_exchange). She
+   needs the others for it, and the digits to reach: the exchange holds
+   because each number is fixed before the other is told (the commitment of
+   Hello; Root and Hello taken once).
 
    Properties:
      1. Bob takes a device as Alice's only if her root signed a list with
@@ -32,21 +61,58 @@
         it speaks for them: Mallory cannot list Alice's device under her own
         ID, and pass for its author;
      3. Alice's main device adds only the device on which the code was
-        typed;
-     4. the new device takes the ID and the profile only from the device
-        that showed the code; the profile stays secret.
+        typed, which asked for her ID and showed the digits she compared;
+     4. the new device joins an ID only if the main device of that ID added
+        it;
+     5. the copy of the profile that it takes is the one that this main
+        device made for it;
+     6. the copy stays secret.
 
-   Variant code-leaks: Mallory sees the code (expected: 3 and 4 fail; the
-   code is the secret of the exchange). Mutants: m-no-owner (the ID of a
-   device does not say to whom it belongs), m-no-root-sig (Bob does not
-   check that the root signed the list), m-tweak-no-point (the number that
-   moves the Ed25519 key of a list is a hash of the hash of the keys, not
-   of that key itself: Mallory lists, with the hash of keys of her own, the
-   Ed25519 key that gives the ID of Alice's device).
+   Variant code-leaks: Mallory sees the code too, and has a quantum
+   computer for X25519 as well. All six hold: the digits do what the code
+   did, and the key of the copy is for the two devices whose digits Alice
+   compared. Variant code-leaks-kem: ML-KEM is broken instead of X25519
+   (whoever has a ciphertext has its secret), with the code leaked: all six
+   hold too.
 
-   The main device also refuses a Join from another device than the one
-   that said Hello: without the code, nobody else can send one, so the
-   model needs that check for none of its properties. *)
+   Mutants of the lists: m-no-owner (the ID of a device does not say to
+   whom it belongs), m-no-root-sig (Bob does not check that the root signed
+   the list), m-tweak-no-point (the number that moves the Ed25519 key of a
+   list is a hash of the hash of the keys, not of that key itself: Mallory
+   lists, with the hash of keys of her own, the Ed25519 key that gives the
+   ID of Alice's device).
+   Mutants of the exchange, all with the code leaked (without a leak the
+   code alone is enough, and none of these checks is needed):
+   m-no-compare (Alice presses both buttons without looking),
+   m-no-commit (the main device does not hold Join to the commitment),
+   m-any-join (it takes a Join from other keys than those of Hello),
+   m-second-hello (it answers a second Hello with another commitment),
+   m-second-root (the new device takes a second Root),
+   m-digits-no-root, m-digits-no-device (the digits leave one out),
+   m-copy-under-code (the key of the copy goes under the keys of the code
+   alone), m-digits-no-keys (the digits leave out the keys of the
+   exchange).
+   (*@ m-copy-under-code: code-leaks *)
+   (*@ m-digits-no-keys: code-leaks *)
+   (*@ m-no-compare: code-leaks *)
+   (*@ m-no-commit: code-leaks *)
+   (*@ m-any-join: code-leaks *)
+   (*@ m-second-hello: code-leaks *)
+   (*@ m-second-root: code-leaks *)
+   (*@ m-digits-no-root: code-leaks *)
+   (*@ m-digits-no-device: code-leaks *)
+
+   Two checks of the code are needed by none of these properties, given the
+   others: that the copy says the ID of Root and holds a list of that ID
+   with the new device on it (only the device whose digits Alice compared
+   can give a copy, and it gives its own), and, while the code is secret,
+   every check of the exchange.
+
+   Left out: the address that the code gives, where the new device writes,
+   and the ticket for a private relay (who may write, not what is taken);
+   Refused, and the ten minutes that a code lasts; the name of the device;
+   where Hello asks the answers to be sent (the relay delivers where it
+   likes). One code, one main device and one new one. *)
 
 (* two points added, or one taken from the other, by whoever has them *)
 reduc forall x: scalar, y: scalar; plus(pk(x), pk(y)) = pk(add(x, y)).
@@ -56,8 +122,45 @@ free rA: sigkey [private].       (* Alice's root key *)
 free dA1, dA2: sigkey [private]. (* her main device, and the new one *)
 free eR, e1, e2: scalar [private]. (* the Ed25519 numbers of the three *)
 free eyes: channel [private].    (* the code, read on one screen and typed on the other *)
+(* what each screen shows Alice, and the button that she presses under it *)
+free see_main, see_new, press_main, press_new: channel [private].
 const ctx_list, ctx_keys, ctx_id, ctx_point, ctx_owner, ctx_say, v1, v2, info_ask,
       info_answer, hello, join, root, profile, none, nobody: bitstring.
+
+(* link::commit: a hash with a context of its own *)
+fun commit(bitstring): bitstring.
+(* link::check: the root, the keys of the device (the code hashes the ID
+   that they make under that root: the same), the number of the new device
+   and that of the main one. Six digits: whoever has all of them but one,
+   and digits to reach, finds the one that is missing. *)
+fun digits(point, point, bitstring, bitstring, bitstring, bitstring): bitstring.
+fun find_root(point, bitstring, bitstring, bitstring, bitstring, bitstring): point.
+fun find_keys(point, point, bitstring, bitstring, bitstring, bitstring): bitstring.
+fun find_new(point, point, bitstring, bitstring, bitstring, bitstring): bitstring.
+fun find_main(point, point, bitstring, bitstring, bitstring, bitstring): bitstring.
+fun find_exchange(point, point, bitstring, bitstring, bitstring, bitstring): bitstring.
+equation forall e: point, k: bitstring, n: bitstring, m: bitstring, x: bitstring, t: bitstring;
+  digits(find_root(e, k, n, m, x, t), e, k, n, m, x) = t.
+equation forall r: point, e: point, n: bitstring, m: bitstring, x: bitstring, t: bitstring;
+  digits(r, e, find_keys(r, e, n, m, x, t), n, m, x) = t.
+equation forall r: point, e: point, k: bitstring, m: bitstring, x: bitstring, t: bitstring;
+  digits(r, e, k, find_new(r, e, k, m, x, t), m, x) = t.
+equation forall r: point, e: point, k: bitstring, n: bitstring, x: bitstring, t: bitstring;
+  digits(r, e, k, n, find_main(r, e, k, n, x, t), x) = t.
+equation forall r: point, e: point, k: bitstring, n: bitstring, m: bitstring, t: bitstring;
+  digits(r, e, k, n, m, find_exchange(r, e, k, n, m, t)) = t.
+
+(* link::exchanged: what the digits say of the keys of the exchange, which
+   Mallory may make up whole; and CopyKey::new, the key that they give *)
+fun exchanged(G, kempk, G, bitstring): bitstring [data].
+const info_copy: bitstring.
+letfun copy_key(dh: bitstring, ss: bitstring, x: bitstring) = hkdf(x, (dh, ss), info_copy).
+(* X25519 between two keys made for the exchange, each on its side: what the
+   one who answers computes, and how the one who asked finds the same. The
+   equation of clos.pvl says as much for two such keys, and costs ProVerif
+   minutes here. A quantum computer has the number of either key. *)
+fun shared(G, exponent): bitstring.
+reduc forall t: exponent, y: exponent; shared_back(t, exp(g, y)) = shared(exp(g, t), y).
 
 (* a root, then a device: its ID as a device of that root *)
 event RootSigned(point, point).
@@ -77,6 +180,7 @@ query r: point, d: point, k: bitstring, p: bitstring, x: bitstring;
   event(Accepted(r, d)) && event(Alice(r)) ==> event(RootSigned(r, d));
   event(Heard(r, vk(dA2), x)) ==> event(Says(r, vk(dA2), x));
   event(Adds(r, k)) ==> event(Joins(r, k));
+  event(Takes(k, r, p)) ==> event(Adds(r, k));
   event(Takes(k, r, p)) ==> event(Answers(k, r, p));
   attacker(p) && event(Answers(k, r, p));
   event(Takes(k, r, p));
@@ -108,8 +212,33 @@ letfun list2(rk: sigkey, r: point, v: bitstring, d1: bitstring, d2: bitstring) =
 letfun ask_key(code: bitstring) = hkdf(code, code, info_ask).
 letfun answer_key(code: bitstring) = hkdf(code, code, info_answer).
 
+(* what each device shows *)
+letfun shown(r: point, e: point, keys: bitstring, n: bitstring, m: bitstring, x: bitstring) =
+  digits(r, e, keys, n, m, x).   (*-m-digits-no-root*) (*-m-digits-no-device*) (*-m-digits-no-keys*)
+(*+m-digits-no-root
+  digits(pk(eR), e, keys, n, m, x).
+*)
+(*+m-digits-no-device
+  digits(r, pk(e1), none, n, m, x).
+*)
+(*+m-digits-no-keys
+  digits(r, e, keys, n, m, none).
+*)
+
+(* Alice looks at both screens, and presses if they show the same *)
+let Person =
+  in(see_main, x: bitstring); in(see_new, y: bitstring);  (*-m-no-compare*)
+  if x = y then (out(press_main, x) | out(press_new, y)). (*-m-no-compare*)
+(*+m-no-compare
+  (in(see_main, x: bitstring); out(press_main, x))
+  | (in(see_new, y: bitstring); out(press_new, y)).
+*)
+
+(* Each input marked precise is one message: the process goes on with the
+   one it took, and not with another that would suit Mallory better once
+   she has seen what follows. *)
 let Main(idA: point, dev1: bitstring) =
-  new code: bitstring; new copy: bitstring;
+  new code: bitstring; new content: bitstring; new fk: key;
   (* the list before *)
   let (m1: point, mk1: bitstring) = dev1 in
   event RootSigned(idA, device_id(idA, m1, mk1));
@@ -118,36 +247,121 @@ let Main(idA: point, dev1: bitstring) =
   (*+code-leaks
   out(c, code);
   *)
-  in(c, sealed1: bitstring);
-  let (=hello, d: bitstring) = open(ask_key(code), none, sealed1) in
-  out(c, aead(answer_key(code), none, (root, idA)));
-  in(c, sealed2: bitstring);
-  let (=join, d2: bitstring) = open(ask_key(code), none, sealed2) in
-  if d2 = d then
+  (*+m-no-compare
+  out(c, code);
+  *)
+  (*+m-no-commit
+  out(c, code);
+  *)
+  (*+m-any-join
+  out(c, code);
+  *)
+  (*+m-second-hello
+  out(c, code);
+  *)
+  (*+m-second-root
+  out(c, code);
+  *)
+  (*+m-digits-no-root
+  out(c, code);
+  *)
+  (*+m-digits-no-device
+  out(c, code);
+  *)
+  (*+m-copy-under-code
+  out(c, code);
+  *)
+  (*+m-digits-no-keys
+  out(c, code);
+  *)
+  (*+code-leaks-kem
+  out(c, code);
+  *)
+  in(c, sealed1: bitstring) [precise];
+  let (=hello, d0: bitstring, cm0: bitstring, tx0: G, tk0: kempk) =
+    open(ask_key(code), none, sealed1) in
+  (* made with the code, and told to nobody before this: made here, it is
+     for ProVerif the number of this Hello *)
+  new share: bitstring;
+  (* link::give *)
+  new gx: exponent; new gr: bitstring;
+  let gct = kemct(tk0, gr) in
+  (*+code-leaks-kem
+  out(c, gr);
+  *)
+  out(c, aead(answer_key(code), none, (root, idA, share, exp(g, gx), gct)));
+  let (d: bitstring, cm: bitstring, tx: G, tk: kempk) = (d0, cm0, tx0, tk0) in  (*-m-second-hello*)
+  (*+m-second-hello
+  in(c, again: bitstring) [precise];
+  let (=hello, d: bitstring, cm: bitstring, tx: G, tk: kempk) =
+    open(ask_key(code), none, again) in
+  *)
+  let ex = exchanged(tx, tk, exp(g, gx), gct) in
+  let ck = copy_key(shared(tx0, gx), kemss(gr), exchanged(tx0, tk0, exp(g, gx), gct)) in
+  in(c, sealed2: bitstring) [precise];
+  let (=join, d2: bitstring, n: bitstring) = open(ask_key(code), none, sealed2) in
+  if d2 = d then             (*-m-any-join*)
+  if commit(n) = cm then     (*-m-no-commit*)
   let (n2: point, nk2: bitstring) = d2 in
+  let t = shown(idA, n2, nk2, n, share, ex) in
+  out(see_main, t);
+  in(press_main, =t);
   event Adds(idA, d2);
   event RootSigned(idA, device_id(idA, n2, nk2));
-  out(c, (pk(eR), vk(rA), v2, dev1, d2, list2(rA, idA, v2, dev1, d2)));
-  event Answers(d, idA, copy);
-  out(c, aead(answer_key(code), none, (profile, copy))).
+  let list = list2(rA, idA, v2, dev1, d2) in
+  out(c, (pk(eR), vk(rA), v2, dev1, d2, list));
+  event Answers(d2, idA, content);
+  (* transfer::give: the copy on the relay, under a key of its own *)
+  out(c, aead(fk, none, (idA, pk(eR), vk(rA), v2, dev1, d2, list, content)));
+  out(c, aead(answer_key(code), none, (profile, aead(ck, none, k2b(fk))))).  (*-m-copy-under-code*)
+(*+m-copy-under-code
+  out(c, aead(answer_key(code), none, (profile, k2b(fk)))).
+*)
 
 let New(dev2: bitstring) =
+  new share: bitstring;
+  (* link::Taker *)
+  new tx: exponent; new tk: kemsk;
   in(eyes, code: bitstring);
-  out(c, aead(ask_key(code), none, (hello, dev2)));
-  in(c, sealed1: bitstring);
-  let (=root, r: point) = open(answer_key(code), none, sealed1) in
+  let (e: point, keys: bitstring) = dev2 in
+  out(c, aead(ask_key(code), none, (hello, dev2, commit(share), exp(g, tx), kempub(tk))));
+  in(c, sealed1: bitstring) [precise];
+  let (=root, r0: point, m0: bitstring, gx0: G, gct0: bitstring) =
+    open(answer_key(code), none, sealed1) in
+  out(c, aead(ask_key(code), none, (join, dev2, share)));
+  let (r: point, m: bitstring, gx: G, gct: bitstring) = (r0, m0, gx0, gct0) in   (*-m-second-root*)
+  (*+m-second-root
+  in(c, again: bitstring) [precise];
+  let (=root, r: point, m: bitstring, gx: G, gct: bitstring) =
+    open(answer_key(code), none, again) in
+  *)
   event Joins(r, dev2);
-  out(c, aead(ask_key(code), none, (join, dev2)));
-  in(c, sealed2: bitstring);
-  let (=profile, p: bitstring) = open(answer_key(code), none, sealed2) in
+  let ex = exchanged(exp(g, tx), kempub(tk), gx, gct) in
+  let ck = copy_key(shared_back(tx, gx), kemdec(tk, gct), ex) in
+  let t = shown(r, e, keys, share, m, ex) in
+  out(see_new, t);
+  in(c, sealed2: bitstring) [precise];
+  let (=profile, sealed3: bitstring) = open(answer_key(code), none, sealed2) in
+  let k2b(fk: key) = open(ck, none, sealed3) in   (*-m-copy-under-code*)
+  (*+m-copy-under-code
+  let k2b(fk: key) = sealed3 in
+  *)
+  in(press_new, =t);
+  (* transfer::take, then copy_taken: the ID that Root gave, and a list
+     that it signed with this device on it *)
+  in(c, blob: bitstring) [precise];
+  let (=r, re: point, rk: verkey, v: bitstring, d1: bitstring, d2: bitstring,
+       sig: bitstring, p: bitstring) = open(fk, none, blob) in
+  if d2 = dev2 then
+  if id_owned(re, keys_of(re, rk), nobody) = r then
+  if checksig(rk, (ctx_list, r, v, d1, d2), sig) = true then
   event Takes(dev2, r, p);
   (* from now on it speaks for r *)
-  let (e: point, keys: bitstring) = dev2 in
   let o = owner(r, keys) in
   let id = id_owned(e, keys, o) in
-  ! in(c, m: bitstring);
-    event Says(r, vk(dA2), m);
-    out(c, (pk(e2), vk(dA2), o, sign(dA2, (ctx_say, id, m)))).
+  ! in(c, x: bitstring);
+    event Says(r, vk(dA2), x);
+    out(c, (pk(e2), vk(dA2), o, sign(dA2, (ctx_say, id, x)))).
 
 (* someone signs m with the public key that they show, and their ID is that
    of the device d of a list of r: identity::verify, then speaker *)
@@ -184,4 +398,8 @@ process
   let dev2 = (pk(e2), keys_of(pk(e2), vk(dA2))) in
   event Alice(idA);
   out(c, (idA, pk(eR), vk(rA), pk(e1), vk(dA1), pk(e2), vk(dA2)));
-  (Main(idA, dev1) | New(dev2) | Bob | EdQuantumComputer)
+  (Main(idA, dev1) | New(dev2) | Person | Bob | EdQuantumComputer
+(*+code-leaks
+  | QuantumComputer
+*)
+  )

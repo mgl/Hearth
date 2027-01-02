@@ -123,6 +123,8 @@ pub enum Internal {
         key: IdentityKey,
         to: IdentityKey,
         code: LinkCode,
+        /// What the two devices share.
+        seal: Arc<clos_crypto::link::CopyKey>,
         result: Result<FileRef, Text>,
     },
     /// The copy of our main device's profile, on a new one.
@@ -304,6 +306,8 @@ pub struct Engine {
     linking: Option<Linking>,
     /// A code typed here, to be a device of someone.
     joining: Option<Joining>,
+    /// The codes that showed their digits here, and when: each serves once.
+    compared_codes: Vec<(LinkCode, Instant)>,
     /// This profile is now that of a device of someone: start again.
     joined: bool,
     /// Our devices may have changed without a word: ask the relay.
@@ -463,6 +467,7 @@ impl Engine {
             warned: Warned::default(),
             linking: None,
             joining: None,
+            compared_codes: Vec::new(),
             joined: false,
             check_devices: false,
             devices_cost: false,
@@ -743,8 +748,9 @@ impl Engine {
                 key,
                 to,
                 code,
+                seal,
                 result,
-            } => self.copy_given(key, to, &code, result),
+            } => self.copy_given(key, to, &code, &seal, result),
             Internal::CopyTaken(copy) => self.copy_taken(copy),
             Internal::Members(all) => self.members_listed(all),
             Internal::NotDecided => self.not_decided(),

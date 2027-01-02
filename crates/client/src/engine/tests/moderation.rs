@@ -259,6 +259,30 @@ async fn only_messages_wake_the_devices_of_a_group() {
     }
 }
 
+/// A chain holds 2^32 - 1 messages: the one who writes takes another key
+/// then, which everyone is given as they were the first.
+#[tokio::test]
+async fn a_key_that_served_for_all_its_messages_makes_way_for_another() {
+    let mut c = Club::new("ended").await;
+    c.says(BOB, "general", "one").await.unwrap();
+    let group = c.g;
+    let own = c.all[BOB].e.st.own_keys.get_mut(&group).unwrap();
+    // the same key, as it is after all the messages of its chain
+    type Saved = (u32, u32, [u8; 32], [u8; 32]);
+    let (chain, _, key, readers): Saved = postcard::from_bytes(&encode(&own.key).unwrap()).unwrap();
+    let ended = encode(&(chain, u32::MAX, key, readers)).unwrap();
+    own.key = postcard::from_bytes(&ended).unwrap();
+    assert!(own.key.ended());
+    c.says(BOB, "general", "two").await.unwrap();
+    let own = &c.all[BOB].e.st.own_keys[&group];
+    assert!(!own.key.ended());
+    let (_, sent, _, other): Saved = postcard::from_bytes(&encode(&own.key).unwrap()).unwrap();
+    assert_eq!(sent, 1);
+    assert_ne!(other, readers, "another key");
+    assert!(own.sent_to.contains(&c.all[ANN].device()));
+    assert_eq!(c.texts(ANN), ["one", "two"]);
+}
+
 #[tokio::test]
 async fn who_was_expelled_reads_nothing_more_before_the_group_has_another_secret() {
     let mut c = Club::new("expelled").await;

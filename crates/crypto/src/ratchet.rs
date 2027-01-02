@@ -11,6 +11,9 @@
 //! 3. the first mixes the secret in its next chain, and says so in the header
 //!    (`epoch`).
 //!
+//! What is mixed is the secret hashed with the key and the ciphertext: both
+//! sides have the same root key only if they saw the same exchange.
+//!
 //! Neither mixes in what the other may not have: a lost key or ciphertext
 //! only delays the exchange (each goes again at the next turn), and never
 //! makes a message unreadable. Together they weigh as much as a few messages,
@@ -21,6 +24,7 @@
 
 use crate::prims::{
     KemSecret, XKeyPair, encapsulate, hkdf, hmac256, open_with_message_key, seal_with_message_key,
+    sha256,
 };
 use crate::{CryptoError, Result};
 use clos_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
@@ -36,6 +40,7 @@ pub const MAX_SKIPPED_STORED: usize = 2000;
 
 /// Turns between two ML-KEM exchanges, counted by the side that starts them.
 pub const KEM_TURNS: u32 = 16;
+const KEM_CONTEXT: &[u8] = b"hearth-ratchet-kem-v1";
 
 /// The half of an ML-KEM exchange that a message carries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,8 +102,20 @@ enum Exchange {
     Ready(Shared),
 }
 
+/// What the root key takes of an ML-KEM exchange: its secret, keyed with the
+/// hash of the key and of the ciphertext that made it, so that two sides have
+/// the same one only if they saw the same exchange.
 #[derive(Clone, Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
 struct Shared([u8; 32]);
+
+impl Shared {
+    fn new(mut secret: [u8; 32], key: &[u8; KEM_PUBLIC], ct: &[u8; KEM_CIPHERTEXT]) -> Self {
+        let mut bound = Self([0; 32]);
+        hkdf(&sha256(&[key, ct]), &secret, KEM_CONTEXT, &mut bound.0);
+        secret.zeroize();
+        bound
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Ratchet {
@@ -207,12 +224,17 @@ impl Ratchet {
         self.cks = None;
     }
 
+    /// Whether there is a key to encrypt with, and a number left for the
+    /// message: otherwise a message from the peer or a new session is needed.
     pub fn can_send(&self) -> bool {
-        self.cks.is_some()
+        self.cks.is_some() && self.ns != u32::MAX
     }
 
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<RatchetMessage> {
         let cks = self.cks.as_ref().ok_or(CryptoError::NoSession)?;
+        // before anything changes: the last number is left unused, so that
+        // the reader counts one past every message
+        let after = self.ns.checked_add(1).ok_or(CryptoError::NoSession)?;
         let (next, mut mk) = kdf_ck(cks);
         self.cks = Some(next);
         let header = Header {
@@ -222,7 +244,7 @@ impl Ratchet {
             epoch: self.epoch,
             kem: (self.ns == 0).then(|| self.kem_half()).flatten(),
         };
-        self.ns = self.ns.checked_add(1).ok_or(CryptoError::Internal)?;
+        self.ns = after;
         let aad = header.authenticated(&self.ad);
         let ciphertext = seal_with_message_key(&mk, &aad, plaintext);
         mk.zeroize();
@@ -261,9 +283,10 @@ impl Ratchet {
         if h.n < self.nr {
             return Err(CryptoError::Duplicate);
         }
+        let after = self.nr.checked_add(1).ok_or(CryptoError::Malformed)?;
         let (next, mut mk) = kdf_ck(ckr);
         self.ckr = Some(next);
-        self.nr += 1;
+        self.nr = after;
         let r = open_with_message_key(&mk, &aad, &msg.ciphertext);
         mk.zeroize();
         r
@@ -291,14 +314,14 @@ impl Ratchet {
                 let Ok((ct, ss)) = encapsulate(key) else {
                     return;
                 };
-                let ss = Shared(ss);
+                let ss = Shared::new(ss, key, &ct);
                 Exchange::Answered {
                     ct: Box::new(KemHalf::Ciphertext(ct)),
                     ss,
                 }
             }
             (Exchange::Asked(secret), Some(KemHalf::Ciphertext(ct))) => {
-                Exchange::Ready(Shared(secret.decapsulate(ct)))
+                Exchange::Ready(Shared::new(secret.decapsulate(ct), &secret.public(), ct))
             }
             _ => return,
         };
@@ -334,7 +357,7 @@ impl Ratchet {
             return Ok(None);
         }
         match &self.exchange {
-            Exchange::Answered { ss, .. } if epoch == self.epoch + 1 => {
+            Exchange::Answered { ss, .. } if Some(epoch) == self.epoch.checked_add(1) => {
                 let ss = ss.clone();
                 self.epoch = epoch;
                 self.exchange = Exchange::Rest(0);
@@ -349,10 +372,11 @@ impl Ratchet {
     fn sending_secret(&mut self) -> Option<Shared> {
         let (next, ss) = match &self.exchange {
             Exchange::Ready(ss) => {
-                self.epoch += 1;
+                // no number for one more: the root key takes no other
+                self.epoch = self.epoch.checked_add(1)?;
                 (Exchange::Rest(KEM_TURNS), Some(ss.clone()))
             }
-            Exchange::Rest(turns) if self.initiator => match turns - 1 {
+            Exchange::Rest(turns) if self.initiator => match turns.saturating_sub(1) {
                 0 => (Exchange::Asked(KemSecret::generate()), None),
                 left => (Exchange::Rest(left), None),
             },
@@ -392,6 +416,63 @@ fn skip(r: &mut Ratchet, until: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The numbers of messages and of ML-KEM secrets end: nothing is counted
+    /// past the last one, and nothing changes when there is none left.
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn counters_stop_at_their_last_number() {
+        let (mut a, mut b) = pair();
+        let first = a.encrypt(b"first").unwrap();
+        b.decrypt(&first).unwrap();
+        // the last message that a chain holds, and the one after
+        a.ns = u32::MAX - 1;
+        b.nr = u32::MAX - 1;
+        let last = a.encrypt(b"last").unwrap();
+        assert_eq!((last.header.n, a.ns), (u32::MAX - 1, u32::MAX));
+        assert!(!a.can_send());
+        let cks = a.cks;
+        assert_eq!(a.encrypt(b"none").err(), Some(CryptoError::NoSession));
+        assert_eq!((a.cks, a.ns), (cks, u32::MAX), "nothing changed");
+        assert_eq!(b.decrypt(&last).unwrap(), b"last");
+        assert_eq!(b.nr, u32::MAX);
+        // a message that claims the number that no message has
+        let mut beyond = last.clone();
+        beyond.header.n = u32::MAX;
+        let before = (b.nr, b.ckr);
+        assert_eq!(b.decrypt(&beyond), Err(CryptoError::Malformed));
+        assert_eq!((b.nr, b.ckr), before);
+        // b answers: a has a chain to write in again
+        let answer = b.encrypt(b"answer").unwrap();
+        a.decrypt(&answer).unwrap();
+        assert!(a.can_send() && a.ns == 0);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn the_last_ml_kem_secret_is_the_last() {
+        let (mut a, mut b) = pair();
+        talk(&mut a, &mut b, 1);
+        assert!(matches!(a.exchange, Exchange::Asked(_)));
+        (a.epoch, b.epoch) = (u32::MAX, u32::MAX);
+        // b answers, and a keeps the secret: there is no number for it
+        assert_eq!(talk(&mut a, &mut b, 3), (1, 3));
+        assert!(matches!(a.exchange, Exchange::Ready(_)), "kept, not mixed");
+        assert_eq!((a.epoch, b.epoch), (u32::MAX, u32::MAX));
+        // a header that claims one more is not read
+        let mut m = a.encrypt(b"x").unwrap();
+        m.header.epoch = 0;
+        assert_eq!(b.decrypt(&m), Err(CryptoError::Decrypt));
+
+        // and one that was to start at once starts
+        let (mut a, mut b) = pair();
+        a.exchange = Exchange::Rest(0);
+        talk(&mut a, &mut b, 1);
+        assert!(matches!(
+            a.exchange,
+            Exchange::Asked(_) | Exchange::Ready(_)
+        ));
+    }
 
     fn pair() -> (Ratchet, Ratchet) {
         let sk = crate::prims::random::<32>();
@@ -588,9 +669,17 @@ mod tests {
     #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn the_root_key_depends_on_the_ml_kem_secret() {
         let (rk, dh) = (crate::prims::random(), [2; 32]);
-        let step = |ss: Option<[u8; 32]>| kdf_rk(&rk, &dh, ss.map(Shared));
+        let (key, ct) = ([5; KEM_PUBLIC], [6; KEM_CIPHERTEXT]);
+        let step = |ss: Option<[u8; 32]>| kdf_rk(&rk, &dh, ss.map(|s| Shared::new(s, &key, &ct)));
         let all = [step(None), step(Some([3; 32])), step(Some([4; 32]))];
         assert!(all[0] != all[1] && all[1] != all[2] && all[0] != all[2]);
+        // and on the key and the ciphertext that made it
+        let (mut other_key, mut other_ct) = (key, ct);
+        (other_key[KEM_PUBLIC - 1], other_ct[0]) = (0, 0);
+        for (key, ct) in [(other_key, ct), (key, other_ct)] {
+            let other = kdf_rk(&rk, &dh, Some(Shared::new([3; 32], &key, &ct)));
+            assert!(other != all[1] && other != all[0]);
+        }
 
         let (mut a, mut b) = pair();
         talk(&mut a, &mut b, 2);
@@ -601,7 +690,7 @@ mod tests {
         let mut without = before.clone();
         without.exchange = Exchange::Answered {
             ct: Box::new(KemHalf::Ciphertext([0; KEM_CIPHERTEXT])),
-            ss: Shared([9; 32]),
+            ss: Shared::new([9; 32], &[0; KEM_PUBLIC], &[0; KEM_CIPHERTEXT]),
         };
         assert_eq!(without.decrypt(&m), Err(CryptoError::Decrypt));
         without.exchange = Exchange::Rest(0);

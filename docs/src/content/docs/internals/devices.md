@@ -50,24 +50,40 @@ removes the others (`engine/linking.rs`).
    the main device then receives, and the keys that seal what both say
    (`clos_crypto::link`).
 2. The new device, still a new profile, uses the same relay. The user types the
-   code there, and it writes to that address: first its keys, then, once it
-   knows the ID, that it asks to belong to it, and its name.
+   code there, and it writes to that address: first its keys, with an X25519
+   key and an ML-KEM key that it makes for this exchange, then, once it knows
+   the ID, that it asks to belong to it, and its name. The main device answers
+   the first with the ID, an X25519 key of its own and a secret for the ML-KEM
+   key. It answers one device for a code, always the same.
 3. Both devices show six digits, which the user compares: the code alone would
    let whoever read it answer for either device. The digits are a hash of the
-   ID, of the keys of the new device and of 32 random bytes from each device
-   (`clos_crypto::link::check`). The new device sends the hash of its bytes
-   with its keys, and the bytes themselves only once it has those of the main
-   device; the main device gives its own only after that hash, and holds the
-   new device to it. Neither can so choose its bytes to reach given digits:
-   someone between the two has one chance in a million.
+   ID, of the keys of the new device, of 32 random bytes from each device and
+   of the four keys of the exchange (`clos_crypto::link::check`). The new
+   device sends the hash of its bytes with its keys, and the bytes themselves
+   only once it has those of the main device; the main device gives its own
+   only after that hash, and holds the new device to it. Neither can so choose
+   its bytes to reach given digits: someone between the two has one chance in
+   a million, once for a code. The main device answers one device for a code
+   and shows its digits once; the new device refuses a code whose digits it
+   has shown, for as long as the code could serve.
 4. The user accepts it on the main device, which signs the new list, tells
    everyone it knows, and gives a copy of the profile: contacts, groups,
    messages and the keys of files, but none of its own keys. The copy goes
    through the relay as a file does. It has the latest messages that fit in
-   16 MiB.
+   16 MiB. Where it is and the key that opens it go to the new device under
+   the key that the four keys of the exchange give (`link::CopyKey`), then
+   under the keys of the code.
 5. Once the user has said on the new device that the digits match, it takes the
    copy, keeps its own keys, and starts again under the ID that these keys have
    as a device of that person.
+
+What each gives: the code, as long as nobody else has it, keeps the exchange
+to the two devices, against a quantum computer too, since its keys come from
+no key agreement. The digits do so when someone else has the code, and runs
+the relay: a device that the user did not compare is not added, the new
+device joins no other ID, and only the two devices that showed the same
+digits can read the copy or make one that the new device takes. That part
+rests on X25519 and ML-KEM together.
 
 To remove a device, the main one signs a list without it. The device learns it
 from that list and disconnects. Versions of the list follow the clock, so that

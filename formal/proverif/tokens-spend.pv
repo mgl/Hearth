@@ -1,0 +1,81 @@
+(* Upload tokens and entries: which ones the relay takes.
+
+   Code: crates/crypto/src/token.rs (Issuer::grant, Issuer::granted),
+   crates/server/src/tokens.rs (Tokens::of, Day::new, check, spend),
+   crates/server/src/members.rs (Members::grant, Members::check,
+   Members::spend),
+   crates/server/src/cluster/secret.rs (Secret::key, a key for each purpose).
+
+   The relay is honest here, and the attacker is everyone else: as many
+   clients as it likes, signed in, who ask the relay to evaluate whatever
+   they send, with the key of upload tokens or with that of entries. It
+   also has keys of its own, as a relay of its own would.
+
+   Properties:
+   - the relay takes a token only if it evaluated, with the key of that
+     purpose, the nonce of that very token, blinded or not: nobody makes a
+     token, and no evaluation serves for two nonces. The relay counts what
+     it evaluates for each identity: so many tokens at most are taken;
+   - what the key of upload tokens made is no entry, nor the reverse: the
+     keys are two (Tokens::new, Tokens::for_entries), and a relay alone
+     draws each at random.
+
+   Left out: that a token is taken once. The relay keeps the nonces that it
+   took today (Day::spent), which ProVerif does not follow (state that
+   grows); the test a_token_is_spent_once_and_the_day_it_was_granted holds
+   it. The group is symbolic: blinding and evaluating are one equation, and
+   products of elements are not modelled.
+
+   Mutants: m-one-key (one key for both purposes), m-no-mac (the relay takes
+   any nonce with anything beside it). *)
+
+type skey.
+type pkey.
+type blinding.
+type element.
+
+fun pub(skey): pkey.
+fun hashed(bitstring): element.
+fun evaluate(element, skey): element.
+fun mac(bitstring, element): bitstring.
+fun blind(bitstring, blinding): element.
+reduc forall n: bitstring, r: blinding, k: skey;
+  unblind(evaluate(blind(n, r), k), r) = evaluate(hashed(n), k).
+
+free kU: skey [private].           (* Tokens::new *)
+free kE: skey [private].           (* Tokens::for_entries *)  (*-m-one-key*)
+
+event EvaluatedUpload(element).
+event EvaluatedEntry(element).
+event TakenUpload(bitstring).
+event TakenEntry(bitstring).
+event Done.
+
+query n: bitstring, r: blinding;
+  event(TakenUpload(n)) ==> event(EvaluatedUpload(blind(n, r))) || event(EvaluatedUpload(hashed(n)));
+  event(TakenEntry(n)) ==> event(EvaluatedEntry(blind(n, r))) || event(EvaluatedEntry(hashed(n)));
+  event(Done).
+
+letfun ours(k: skey, n: bitstring, m: bitstring) = m = mac(n, evaluate(hashed(n), k)).  (*-m-no-mac*)
+(*+m-no-mac
+letfun ours(k: skey, n: bitstring, m: bitstring) = true.
+*)
+
+(* An honest client, whose entry the relay takes. *)
+let Member(k: skey) =
+  new n: bitstring; new r: blinding;
+  out(c, blind(n, r));
+  in(c, e: element);
+  out(c, (n, mac(n, unblind(e, r))));
+  if mac(n, unblind(e, r)) = mac(n, evaluate(hashed(n), k)) then event Done.
+
+process
+  (*+m-one-key
+  let kE = kU in
+  *)
+  out(c, (pub(kU), pub(kE)));
+  ( (! in(c, b: element); event EvaluatedUpload(b); out(c, evaluate(b, kU)))
+  | (! in(c, b: element); event EvaluatedEntry(b); out(c, evaluate(b, kE)))
+  | (! in(c, (n: bitstring, m: bitstring)); if ours(kU, n, m) then event TakenUpload(n))
+  | (! in(c, (n: bitstring, m: bitstring)); if ours(kE, n, m) then event TakenEntry(n))
+  | Member(kE) )

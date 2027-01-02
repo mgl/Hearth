@@ -1,0 +1,153 @@
+(* The list of devices over time: a device is taken off, and what it can
+   still say and read.
+
+   Code: crates/crypto/src/devices.rs (Root::sign, list_message,
+   SignedDevices::verify, Devices::update), crates/client/src/engine/
+   devices.rs (speaker, learn, owner, devices_of, devices_answer),
+   crates/client/src/engine/linking.rs (remove_device, sign_devices).
+
+   Alice's root signs a first list with her main device and a second one,
+   then a later list with the main device alone: the second device was
+   taken off. That device is Mallory's from the start: she has its keys,
+   and she is the relay too. Phase 0 is before the later list is signed,
+   phase 1 after.
+
+   Bob holds a list of Alice's, checked against her ID. A message may come
+   with a claim, a list, and the relay keeps one too. Bob takes such a
+   list if Alice's root signed it and if it is later than the one he holds
+   (Devices::update), then takes a message as Alice's if the device that
+   signed it is on the list he holds (owner). He writes to the devices of the list he holds, to each under
+   its own keys (the sessions of pqxdh.pv and ratchet.pv: here, one ML-KEM
+   key a device).
+
+   That a list is later is a relation on versions here: next(v) is later
+   than v, and Mallory makes next(v) of any v. That Bob never goes back to
+   an older list through any number of lists offered in any order is
+   proved apart, on the code of the rule (formal/aeneas/Clos/Crypto/
+   Devices.lean): ProVerif forgets the order of what happens within a phase.
+   Here Bob holds one list and is shown one other.
+
+   Properties, for Bob once he holds the later list:
+     1. he takes a message as Alice's only if her main device said it: the
+        device taken off no longer speaks for her, whatever list it shows;
+     2. what he writes to Alice stays secret from the device taken off.
+
+   Variant stale: Bob was never given the later list (the relay withholds
+   it, and the device taken off does not tell him). Expected: both fail.
+   The relay cannot take a list back, but it can keep one from arriving
+   for as long as nobody else tells Bob.
+   Variant stranger: Carol learns Alice's devices in phase 1, from the
+   relay alone, and holds no list before: she takes whatever list Alice
+   signed, the old one too. Expected: both fail.
+
+   Mutants: m-takes-older (Bob takes any list that Alice signed, older or
+   not), m-no-version (the signature of a list does not cover its version:
+   Mallory gives the old list a later one), m-unsigned (Bob does not check
+   who signed the claim).
+
+   Left out: the ID as a point of the curve and the ID of a device under
+   its root (devices.pv: here the ID is the root's public key, and a device
+   is its keys); groups, where the members who learn of the later list
+   change their sender keys and administrators the secret (groups.pv has
+   a member who leaves); what the device taken off already has, which it
+   keeps: the copy of the profile, and every message it was sent. *)
+
+free rA: sigkey [private].         (* Alice's root *)
+free d1: sigkey [private].         (* her main device *)
+free k1: kemsk [private].
+free d2: sigkey.                   (* the second device: Mallory has it *)
+free k2: kemsk.
+free after: bitstring [private].   (* what Bob writes once it is off *)
+const ctx_list, ctx_say, v1, nodevice, info_to: bitstring.
+fun next(bitstring): bitstring.
+(* Devices::update: newer.version > self.version *)
+fun later(bitstring, bitstring): bool
+  reduc forall v: bitstring; later(next(v), v) = true
+  otherwise forall v: bitstring, w: bitstring; later(v, w) = false.
+fun dev(verkey, kempk): bitstring [data].
+
+event Says(verkey, bitstring).
+event Heard(verkey, bitstring).
+event Wrote(bitstring).
+
+query k: verkey, x: bitstring;
+  event(Heard(k, x)) ==> event(Says(k, x)) && k = vk(d1);
+  attacker(after);
+  event(Heard(k, x));
+  event(Wrote(x)).
+
+(* list_message under the root's signature: the version, then the devices.
+   A list of one device has nodevice in the second place. *)
+letfun list(rk: sigkey, v: bitstring, a: bitstring, b: bitstring) =
+  sign(rk, (ctx_list, v, a, b)).          (*-m-no-version*)
+(*+m-no-version
+  sign(rk, (ctx_list, a, b)).
+*)
+letfun listed(r: verkey, v: bitstring, a: bitstring, b: bitstring, sig: bitstring) =
+  checksig(r, (ctx_list, v, a, b), sig).  (*-m-no-version*) (*-m-unsigned*)
+(*+m-no-version
+  checksig(r, (ctx_list, a, b), sig).
+*)
+(*+m-unsigned
+  true.
+*)
+
+(* the main device says what it is asked to, with the list of the phase *)
+let MainSays =
+  ! in(c, x: bitstring);
+    event Says(vk(d1), x);
+    out(c, sign(d1, (ctx_say, x))).
+
+(* Bob writes m to one device of the list he holds *)
+let WriteTo(d: bitstring, m: bitstring) =
+  let dev(sk: verkey, kk: kempk) = d in
+  new r: bitstring;
+  out(c, (kemct(kk, r), aead(hkdf(kemss(r), v2b(sk), info_to), nodevice, m))).
+
+(* Bob, or Carol, with the list (a, b): who speaks for Alice, and to whom
+   what is for her goes *)
+let Has(a: bitstring, b: bitstring) =
+  ( (* owner: a message of a device *)
+    in(c, (k: verkey, x: bitstring, s: bitstring));
+    let dev(=k, kk: kempk) = a in
+      (if checksig(k, (ctx_say, x), s) = true then event Heard(k, x))
+    else let dev(=k, kk: kempk) = b in
+      (if checksig(k, (ctx_say, x), s) = true then event Heard(k, x))
+  ) | (
+    (* devices_of: to each device of the list *)
+    event Wrote(after);
+    (WriteTo(a, after) | WriteTo(b, after))
+  ).
+
+(* Bob, holding the list (hv, ha, hb) of the ID r, is shown a claim, or
+   what the relay keeps (speaker, devices_answer, then learn) *)
+let Holds(r: verkey, hv: bitstring, ha: bitstring, hb: bitstring) =
+  Has(ha, hb)
+  | ( in(c, (v: bitstring, a: bitstring, b: bitstring, sig: bitstring));
+      if listed(r, v, a, b, sig) = true then
+      if later(v, hv) then  (*-m-takes-older*)
+      Has(a, b) ).
+
+(* Carol holds nothing: the first list that Alice signed is the one *)
+let Stranger(r: verkey) =
+  in(c, (v: bitstring, a: bitstring, b: bitstring, sig: bitstring));
+  if listed(r, v, a, b, sig) = true then
+  Has(a, b).
+
+process
+  let main = dev(vk(d1), kempub(k1)) in
+  let second = dev(vk(d2), kempub(k2)) in
+  let v2 = next(v1) in
+  out(c, (vk(rA), main, second));
+  ( MainSays
+  | (out(c, list(rA, v1, main, second));
+     phase 1;
+     out(c, list(rA, v2, main, nodevice)))
+  | (phase 1; Holds(vk(rA), v2, main, nodevice))      (*-stale*) (*-stranger*)
+(*+stale
+  | (phase 1; Holds(vk(rA), v1, main, second))
+*)
+(*+stranger
+  | (phase 1; Stranger(vk(rA)))
+*)
+  )

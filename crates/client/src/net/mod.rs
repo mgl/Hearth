@@ -84,6 +84,9 @@ pub enum NetEvent {
     },
     /// What we said there was refused.
     TurnedAway(ErrorCode),
+    /// A private relay gave entries that were not made with the key it told
+    /// the anonymous connection, which stays outside.
+    EntriesDoubted,
     Offline {
         retry_in_ms: Option<u64>,
         reason: String,
@@ -638,8 +641,9 @@ async fn drive<S: Link>(
             Ok(Some(ServerMsg::Replaced)) => break REPLACED.to_string(),
             Ok(Some(ServerMsg::Entry { key })) => {
                 if let Some(entries) = cfg.entries.clone() {
-                    let tx = tx.clone();
-                    let enter = rt::spawn(async move { entries.enter(key, tx).await });
+                    let (tx, events) = (tx.clone(), events.clone());
+                    let doubt = move || drop(events.send(NetEvent::EntriesDoubted));
+                    let enter = rt::spawn(async move { entries.enter(key, tx, doubt).await });
                     // one with an older key is of no use
                     let old: Option<rt::Task> = entering.replace(enter);
                     old.inspect(rt::Task::abort);
@@ -1180,6 +1184,41 @@ mod tests {
             assert!(
                 matches!(first, ClientMsg::Anonymous { entry: Some(t), .. } if issuer.granted(&t))
             );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn an_anonymous_session_says_when_entries_are_not_of_the_key_told() {
+            // on the clock of the test: longer than any wait of the entries
+            const LONG: Duration = Duration::from_secs(600);
+            let (signed, mut asked) = Net::fake();
+            let signed = Arc::new(signed);
+            let net = Arc::new(Net::anonymous(ProxySettings::default(), signed.clone()));
+            net.set_target(&relay("a"), None);
+            let cfg = net.target.lock().clone().unwrap();
+            let issuer = clos_crypto::token::Issuer::generate().unwrap();
+            let told = clos_crypto::token::Issuer::generate().unwrap().public();
+            let (_there, mut events, _run) = greeted(&net, cfg, ServerMsg::Entry { key: told });
+            for _ in 0..2 {
+                let next = tokio::time::timeout(LONG, asked.recv()).await;
+                let Ok(Some(ClientMsg::GetEntries { req, blinded })) = next else {
+                    panic!("no entry asked for");
+                };
+                let granted = issuer.grant(&blinded).unwrap();
+                let (evaluated, proof) = (granted.evaluated, granted.proof);
+                let tokens = ServerMsg::Tokens {
+                    req,
+                    evaluated,
+                    proof,
+                };
+                signed.answer(req, tokens);
+            }
+            loop {
+                match tokio::time::timeout(LONG, events.recv()).await {
+                    Ok(Some(NetEvent::EntriesDoubted)) => break,
+                    Ok(Some(NetEvent::Pins)) => {}
+                    other => panic!("{other:?}"),
+                }
+            }
         }
 
         #[tokio::test]

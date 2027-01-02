@@ -3,7 +3,8 @@
 use crate::backend;
 use crate::{CryptoError, Result};
 use clos_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
-use zeroize::Zeroize;
+use subtle::ConstantTimeEq;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const KEY_LEN: usize = 32;
 
@@ -30,6 +31,13 @@ impl MacKey {
     pub fn sign(&self, data: &[u8]) -> [u8; 32] {
         self.0.sign(data)
     }
+}
+
+/// Whether `a` and `b` are the same bytes, in a time that tells nothing of
+/// where they differ: for what is compared with a tag, a MAC or a hash that
+/// comes from a secret.
+pub fn same(a: &[u8], b: &[u8]) -> bool {
+    a.ct_eq(b).into()
 }
 
 /// HKDF-SHA256 extract-and-expand into `out`.
@@ -65,28 +73,23 @@ impl Aead {
 
 /// Single-use message key -> (AES key, nonce) and seal/open.
 pub fn seal_with_message_key(mk: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
-    let (mut key, nonce) = expand_message_key(mk);
+    let (key, nonce) = expand_message_key(mk);
     let mut buf = Vec::with_capacity(plaintext.len() + 16);
     buf.extend_from_slice(plaintext);
     Aead::new(&key).seal(nonce, aad, &mut buf);
-    key.zeroize();
     buf
 }
 
 pub fn open_with_message_key(mk: &[u8; 32], aad: &[u8], ct: &[u8]) -> Result<Vec<u8>> {
-    let (mut key, nonce) = expand_message_key(mk);
-    let r = Aead::new(&key).open_to_vec(nonce, aad, ct);
-    key.zeroize();
-    r
+    let (key, nonce) = expand_message_key(mk);
+    Aead::new(&key).open_to_vec(nonce, aad, ct)
 }
 
-fn expand_message_key(mk: &[u8; 32]) -> ([u8; 32], [u8; 12]) {
-    let mut okm = [0u8; 44];
-    hkdf(&[0u8; 32], mk, b"hearth-message-keys", &mut okm);
-    let key: [u8; 32] = okm[..32].try_into().unwrap();
-    let nonce: [u8; 12] = okm[32..].try_into().unwrap();
-    okm.zeroize();
-    (key, nonce)
+fn expand_message_key(mk: &[u8; 32]) -> (Zeroizing<[u8; 32]>, [u8; 12]) {
+    let mut okm = Zeroizing::new([0u8; 44]);
+    hkdf(&[0u8; 32], mk, b"hearth-message-keys", okm.as_mut());
+    let key = Zeroizing::new(*okm.first_chunk().unwrap());
+    (key, *okm.last_chunk().unwrap())
 }
 
 /// X25519 key pair whose secret can be persisted.
@@ -195,6 +198,17 @@ mod tests {
         let key = MacKey::new(&[7; 32]);
         for data in [&b"one"[..], b"two"] {
             assert_eq!(key.sign(data), hmac256(&[7; 32], data));
+        }
+    }
+
+    #[test]
+    fn the_same_bytes_are_the_same() {
+        assert!(same(b"", b"") && same(&[7; 32], &[7; 32]));
+        assert!(!same(&[7; 32], &[7; 31]) && !same(b"", b"a"));
+        for at in 0..32 {
+            let mut other = [7; 32];
+            other[at] ^= 0x80;
+            assert!(!same(&[7; 32], &other), "{at}");
         }
     }
 

@@ -1,0 +1,3 @@
+RESULT event(Granted(g,b,r,m,on)) ==> b = bot[] is true.
+RESULT event(Granted(g,b,r,m,on)) ==> r = helper && m ≠ bot[] is true.
+RESULT not event(Granted(g,b,r,m,on)) is false.

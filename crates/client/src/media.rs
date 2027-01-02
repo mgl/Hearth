@@ -697,7 +697,7 @@ mod tests {
         let theirs = key.given_to(1);
         let guess = OwnKey {
             secret: theirs.secret,
-            proofs: vec![theirs.proof.unwrap().key; 2],
+            proofs: vec![theirs.proof.as_ref().unwrap().key; 2],
         };
         let mut packet = Vec::new();
         let mut hear = |key: &OwnKey| {

@@ -15,8 +15,9 @@ HMAC-SHA-256, SHA-256 and AES-GCM nothing is assumed. `GroupKeyStore`, which
 finds the chain of a message in a hash map and replaces it when the message
 opened, is not translated either: `take` says what it does with a chain.
 
-The theorems are about messages whose number is not the last that 32 bits
-hold (`Room`). -/
+No message has the last number that 32 bits hold: the chain counts one past
+each message that it takes. One that claims that number is refused before
+anything changes (`last_refused`), so the theorems hold for every message. -/
 
 open Aeneas Aeneas.Std Result Clos clos_crypto
 
@@ -33,7 +34,7 @@ theorem kdf_ck_eq (k : Key) : ratchet.kdf_ck k = ok (nextKey k, msgKey k) := by
   unfold ratchet.kdf_ck
   simp [lift, prims.hmac256, nextKey, msgKey, Array.to_slice, Array.make]
 
-/-- `clos-group-v2`. -/
+/-- `hearth-group-v2`. -/
 def LABEL : List U8 :=
   [104#u8, 101#u8, 97#u8, 114#u8, 116#u8, 104#u8, 45#u8, 103#u8, 114#u8, 111#u8, 117#u8, 112#u8,
     45#u8, 118#u8, 50#u8]
@@ -187,35 +188,9 @@ theorem zero_spec (k : Key) :
   intro i hi
   simp [zeroize.Zeroize.Blanket.zeroize]
 
-theorem array_ne {N : Usize} (a b : Array U8 N) :
-    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a b = ok (decide (a ≠ b)) := by
-  have go : ∀ l m : List U8, l.length = m.length →
-      List.allM (fun (x, y) => do let b ← core.cmp.PartialEqU8.ne x y; ok (¬ b : Bool))
-        (List.zip l m) = ok (decide (l = m)) := by
-    intro l
-    induction l with
-    | nil =>
-      intro m h
-      cases m with
-      | nil => simp; rfl
-      | cons y m => simp at h
-    | cons x l ih =>
-      intro m h
-      cases m with
-      | nil => simp at h
-      | cons y m =>
-        have := ih m (by simpa using h)
-        by_cases hxy : x = y
-        · simp_all
-        · simp_all; rfl
-  have he : core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 a b = ok (decide (a = b)) := by
-    unfold core.array.equality.PartialEqArray.eq
-    rw [ite_eq_left (by simp)]
-    refine (go _ _ (by simp)).trans ?_
-    simp [Array.eq_iff]
-  unfold core.array.equality.PartialEqArray.ne
-  rw [he]
-  simp
+/-- The last number that 32 bits hold. -/
+theorem last_val : LAST.val = U32.max := by
+  unfold LAST; simp [core.num.U32.MAX, U32.max, U32.rMax, U32.numBits]
 
 /-- What the message `m` gives with the key `k`: what that key opens, without
 its padding, or that it opens nothing. -/
@@ -291,6 +266,7 @@ theorem kept_eq (q : Queue) (n : U32) (once : ((view q).map (·.1)).Nodup) :
 def Moves (c : RecvChain) (m : GroupMessage)
     (r : core.result.Result (alloc.vec.Vec U8) CryptoError) (c' : RecvChain) : Prop :=
   (r = .Err .BadSignature ∧ c' = c) ∨
+  (m.iteration.val = U32.max ∧ r = .Err .Malformed ∧ c' = c) ∨
   (m.iteration.val < c.iteration.val ∧ (∀ e ∈ view c.skipped, e.1 ≠ m.iteration.val) ∧
     r = .Err .Duplicate ∧ c' = c) ∨
   (m.iteration.val < c.iteration.val ∧ ∃ k, (m.iteration.val, k) ∈ view c.skipped ∧
@@ -332,19 +308,28 @@ theorem finish_eq (k : Key) (m : GroupMessage) (ad : alloc.vec.Vec U8)
       simp [ho, core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual], rfl⟩
 
-theorem step_spec (c : RecvChain) (me : Key) (t : Tagged) (g : Good c)
-    (room : t.message.iteration.val < U32.max) :
+theorem step_spec (c : RecvChain) (me : Key) (t : Tagged) (g : Good c) :
     ∃ r c', step c me t = ok (r, c') ∧ Good c' ∧ Moves c t.message r c' := by
   unfold step
   obtain ⟨d, hd⟩ := digest_eq t.message
   obtain ⟨tag, htag⟩ := tag_eq { key := c.reader_key, message := d } me
   obtain ⟨ad, had, hadv⟩ := aad_eq t.message.group t.message.sender t.message.chain_id
     t.message.iteration
-  simp only [hd, htag, bind_ok, array_ne, GroupMessage.aad, had]
-  by_cases htg : tag ≠ t.tag
-  · rw [ite_eq_left (by simpa using htg)]
+  simp only [hd, htag, bind_ok, lift, prims.same, GroupMessage.aad, had]
+  by_cases htg : (Array.to_slice tag).val = (Array.to_slice t.tag).val
+  swap
+  · rw [ite_eq_right (by simpa using htg)]
     exact ⟨_, _, rfl, g, Or.inl ⟨rfl, rfl⟩⟩
-  rw [ite_eq_right (by simpa using htg)]
+  rw [ite_eq_left (by simpa using htg)]
+  by_cases room : t.message.iteration = LAST
+  · rw [ite_eq_left room]
+    exact ⟨_, _, rfl, g, Or.inr (Or.inl ⟨by rw [room, last_val], rfl, rfl⟩)⟩
+  rw [ite_eq_right room]
+  replace room : t.message.iteration.val < U32.max := by
+    have h1 : t.message.iteration.val ≠ LAST.val := fun h => room (UScalar.eq_of_val_eq h)
+    have h2 : t.message.iteration.val ≤ U32.max := by scalar_tac
+    rw [last_val] at h1
+    omega
   by_cases hlt : t.message.iteration.val < c.iteration.val
   · rw [ite_eq_left (by scalar_tac)]
     rcases kept_eq c.skipped t.message.iteration g.once with ⟨hk, hno⟩ | ⟨k, q', hk, hin, hq'⟩
@@ -352,11 +337,12 @@ theorem step_spec (c : RecvChain) (me : Key) (t : Tagged) (g : Good c)
         core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
         core.convert.FromSame.from]
-      exact ⟨.Err .Duplicate, c, by simp, g, Or.inr (Or.inl ⟨hlt, hno, rfl, rfl⟩)⟩
+      exact ⟨.Err .Duplicate, c, by simp, g, Or.inr (Or.inr (Or.inl ⟨hlt, hno, rfl, rfl⟩))⟩
     · simp only [hk, bind_ok, uncurry_apply_pair, core.option.Option.ok_or,
         core.result.Result.Insts.CoreOpsTry.branch]
       obtain ⟨r, hr, hop⟩ := finish_eq k t.message ad hadv { c with skipped := q' }
-      refine ⟨r, _, hr, ⟨?_, ?_, ?_⟩, Or.inr (Or.inr (Or.inl ⟨hlt, k, hin, hop, rfl, rfl, hq'⟩))⟩
+      refine ⟨r, _, hr, ⟨?_, ?_, ?_⟩,
+        Or.inr (Or.inr (Or.inr (Or.inl ⟨hlt, k, hin, hop, rfl, rfl, hq'⟩)))⟩
       · intro e he
         rw [hq'] at he
         exact g.before e (List.mem_of_mem_filter he)
@@ -374,7 +360,7 @@ theorem step_spec (c : RecvChain) (me : Key) (t : Tagged) (g : Good c)
     simp only [hi, bind_ok]
     by_cases hfar : c.iteration.val + 2000 < t.message.iteration.val
     · rw [ite_eq_left (by simp only [MAX_FORWARD]; scalar_tac)]
-      exact ⟨_, _, rfl, g, Or.inr (Or.inr (Or.inr (Or.inl ⟨hfar, rfl, rfl⟩)))⟩
+      exact ⟨_, _, rfl, g, Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hfar, rfl, rfl⟩))))⟩
     · rw [ite_eq_right (by simp only [MAX_FORWARD]; scalar_tac)]
       obtain ⟨⟨a2, vd⟩, hloop, ha2, hvd⟩ := ok_of_spec
         (step_loop_spec { start := c.iteration, «end» := t.message.iteration } c.chain_key
@@ -391,8 +377,8 @@ theorem step_spec (c : RecvChain) (me : Key) (t : Tagged) (g : Good c)
         rcases List.mem_append.mp (mem_of_mem_last he) with h1 | h1
         · have := g.before e h1; omega
         · have := (keysFrom_mem h1).2; omega
-      refine ⟨r, _, hr, ⟨?_, ?_, ?_⟩, Or.inr (Or.inr (Or.inr (Or.inr
-        ⟨by omega, by omega, ha2 ▸ hop, by simpa using hi1v, ?_, hvd⟩)))⟩
+      refine ⟨r, _, hr, ⟨?_, ?_, ?_⟩, Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+        ⟨by omega, by omega, ha2 ▸ hop, by simpa using hi1v, ?_, hvd⟩))))⟩
       · intro e he
         have := hmem e he
         show e.1 < i1.val
@@ -428,8 +414,9 @@ theorem good_new (id iteration : U32) (key reader : Key) :
 /-- Once a message opened, its key is gone. -/
 theorem spent_of_ok {c c' : RecvChain} {m : GroupMessage} {pt : alloc.vec.Vec U8}
     (g : Good c) (h : Moves c m (.Ok pt) c') : Spent c' m.iteration.val := by
-  rcases h with ⟨h, _⟩ | ⟨_, _, h, _⟩ | ⟨hlt, k, _, _, hi, _, hq⟩ | ⟨_, h, _⟩ |
+  rcases h with ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨_, _, h, _⟩ | ⟨hlt, k, _, _, hi, _, hq⟩ | ⟨_, h, _⟩ |
     ⟨h1, h2, _, hi, _, hq⟩
+  · cases h
   · cases h
   · cases h
   · refine ⟨by rw [hi]; exact hlt, fun e he => ?_⟩
@@ -446,8 +433,9 @@ theorem spent_of_ok {c c' : RecvChain} {m : GroupMessage} {pt : alloc.vec.Vec U8
 theorem spent_stays {c c' : RecvChain} {m : GroupMessage}
     {r : core.result.Result (alloc.vec.Vec U8) CryptoError} {n : ℕ}
     (h : Moves c m r c') (s : Spent c n) : Spent c' n := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, k, _, _, hi, _, hq⟩ | ⟨_, _, rfl⟩ |
+  rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, k, _, _, hi, _, hq⟩ | ⟨_, _, rfl⟩ |
     ⟨h1, h2, _, hi, _, hq⟩
+  · exact s
   · exact s
   · exact s
   · refine ⟨by rw [hi]; exact s.1, fun e he => ?_⟩
@@ -463,14 +451,31 @@ theorem spent_stays {c c' : RecvChain} {m : GroupMessage}
 /-- A message whose key is gone is refused, and changes nothing. -/
 theorem spent_refused (c : RecvChain) (me : Key) (t : Tagged) (g : Good c)
     (s : Spent c t.message.iteration.val) : ∃ e, step c me t = ok (.Err e, c) := by
-  have hmax : c.iteration.val ≤ U32.max := by scalar_tac
-  obtain ⟨r, c', hstep, _, h⟩ := step_spec c me t g (by have := s.1; omega)
-  rcases h with ⟨rfl, rfl⟩ | ⟨_, _, rfl, rfl⟩ | ⟨_, k, hk, _⟩ | ⟨h, _⟩ | ⟨h, _⟩
+  obtain ⟨r, c', hstep, _, h⟩ := step_spec c me t g
+  rcases h with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, _, rfl, rfl⟩ | ⟨_, k, hk, _⟩ | ⟨h, _⟩ | ⟨h, _⟩
+  · exact ⟨_, hstep⟩
   · exact ⟨_, hstep⟩
   · exact ⟨_, hstep⟩
   · exact absurd rfl (s.2 _ hk)
   · have := s.1; omega
   · have := s.1; omega
+
+/-- A message that claims the last number that 32 bits hold opens nothing
+and changes nothing, by `step` itself: the chain never has to count past that
+number. -/
+theorem last_refused (c : RecvChain) (me : Key) (t : Tagged) (g : Good c)
+    (h : t.message.iteration.val = U32.max) : ∃ e, step c me t = ok (.Err e, c) := by
+  have hmax : c.iteration.val ≤ U32.max := by scalar_tac
+  obtain ⟨r, c', hstep, _, m⟩ := step_spec c me t g
+  rcases m with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, _, rfl, rfl⟩ | ⟨h1, _⟩ | ⟨_, rfl, rfl⟩ |
+    ⟨_, _, _, h1, _⟩
+  · exact ⟨_, hstep⟩
+  · exact ⟨_, hstep⟩
+  · exact ⟨_, hstep⟩
+  · omega
+  · exact ⟨_, hstep⟩
+  · have : c'.iteration.val ≤ U32.max := by scalar_tac
+    omega
 
 /-- What `GroupKeyStore::decrypt` does with the chain of a message, in the
 three lines that are not translated: `step` works on a copy, which takes the
@@ -490,27 +495,23 @@ def run (c : RecvChain) (me : Key) : List Tagged → Result (List (Option (alloc
     let (l, c) ← run c me ts
     ok (o :: l, c)
 
-/-- No message has the last number that 32 bits can hold. -/
-def Room (ts : List Tagged) : Prop := ∀ t ∈ ts, t.message.iteration.val < U32.max
-
-theorem take_spec (c : RecvChain) (me : Key) (t : Tagged) (g : Good c)
-    (room : t.message.iteration.val < U32.max) :
+theorem take_spec (c : RecvChain) (me : Key) (t : Tagged) (g : Good c) :
     ∃ o c', take c me t = ok (o, c') ∧ Good c' ∧
       (∀ n, Spent c n → Spent c' n) ∧ (o.isSome → Spent c' t.message.iteration.val) := by
-  obtain ⟨r, c', hstep, g', h⟩ := step_spec c me t g room
+  obtain ⟨r, c', hstep, g', h⟩ := step_spec c me t g
   cases r with
   | Ok pt =>
     exact ⟨some pt, c', by simp [take, hstep], g', fun n s => spent_stays h s,
       fun _ => spent_of_ok g h⟩
   | Err e => exact ⟨none, c, by simp [take, hstep], g, fun n s => s, by simp⟩
 
-theorem run_spec (ts : List Tagged) (c : RecvChain) (me : Key) (g : Good c) (room : Room ts) :
+theorem run_spec (ts : List Tagged) (c : RecvChain) (me : Key) (g : Good c) :
     ∃ l c', run c me ts = ok (l, c') ∧ Good c' ∧ ∀ n, Spent c n → Spent c' n := by
   induction ts generalizing c with
   | nil => exact ⟨[], c, rfl, g, fun n s => s⟩
   | cons t ts ih =>
-    obtain ⟨o, c1, h1, g1, s1, _⟩ := take_spec c me t g (room t (by simp))
-    obtain ⟨l, c2, h2, g2, s2⟩ := ih c1 g1 (fun t' ht' => room t' (List.mem_cons_of_mem _ ht'))
+    obtain ⟨o, c1, h1, g1, s1, _⟩ := take_spec c me t g
+    obtain ⟨l, c2, h2, g2, s2⟩ := ih c1 g1
     exact ⟨o :: l, c2, by simp [run, h1, h2], g2, fun n s => s2 n (s1 n s)⟩
 
 /-- Whatever messages come for a chain and in whatever order, none makes
@@ -518,15 +519,14 @@ theorem run_spec (ts : List Tagged) (c : RecvChain) (me : Key) (g : Good c) (roo
 no message with its number opens again, whatever came in between: each key
 is used once at most. -/
 theorem opened_once (c c1 : RecvChain) (me : Key) (t : Tagged) (pt : alloc.vec.Vec U8)
-    (g : Good c) (room : t.message.iteration.val < U32.max)
-    (h : take c me t = ok (some pt, c1)) (ts : List Tagged) (rooms : Room ts)
+    (g : Good c) (h : take c me t = ok (some pt, c1)) (ts : List Tagged)
     (again : Tagged) (same : again.message.iteration = t.message.iteration) :
     ∃ l c2, run c1 me ts = ok (l, c2) ∧ Good c2 ∧ c2.skipped.elems.val.length ≤ 500 ∧
       take c2 me again = ok (none, c2) := by
-  obtain ⟨o, c', h', g1, _, sp⟩ := take_spec c me t g room
+  obtain ⟨o, c', h', g1, _, sp⟩ := take_spec c me t g
   rw [h, Result.ok.injEq, Prod.mk.injEq] at h'
   obtain ⟨rfl, rfl⟩ := h'
-  obtain ⟨l, c2, hrun, g2, s2⟩ := run_spec ts c1 me g1 rooms
+  obtain ⟨l, c2, hrun, g2, s2⟩ := run_spec ts c1 me g1
   have spent := s2 _ (sp rfl)
   obtain ⟨e, he⟩ := spent_refused c2 me again g2 (same ▸ spent)
   exact ⟨l, c2, hrun, g2, g2.few, by simp [take, he]⟩
@@ -560,8 +560,9 @@ theorem key_of_number {k0 : Key} {first : ℕ} {c c' : RecvChain} {m : GroupMess
     {r : core.result.Result (alloc.vec.Vec U8) CryptoError}
     (f : From k0 first c) (h : Moves c m r c') :
     From k0 first c' ∧ (c' ≠ c → Opens (keyOf k0 first m.iteration.val) m r) := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, k, hk, hop, hi, hck, hq⟩ | ⟨_, _, rfl⟩ |
-    ⟨h1, h2, hop, hi, hck, hq⟩
+  rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, k, hk, hop, hi, hck, hq⟩ |
+    ⟨_, _, rfl⟩ | ⟨h1, h2, hop, hi, hck, hq⟩
+  · exact ⟨f, fun h => absurd rfl h⟩
   · exact ⟨f, fun h => absurd rfl h⟩
   · exact ⟨f, fun h => absurd rfl h⟩
   · refine ⟨⟨by rw [hi]; exact f.after, by rw [hck, hi]; exact f.key, fun e he => ?_⟩, fun _ => ?_⟩

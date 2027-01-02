@@ -1,0 +1,2 @@
+RESULT Observational equivalence cannot be proved.
+RESULT Observational equivalence cannot be proved.

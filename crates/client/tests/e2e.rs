@@ -532,10 +532,14 @@ async fn scenario(relays: Vec<clos_server::ServerHandle>) {
         text(p, "back by the link").await;
     }
 
-    // ---- both administrators go: the group is C's
-    for p in [&a, &b] {
-        p.h.send(Command::LeaveGroup(g));
-    }
+    // ---- both administrators go, one after the other: the group is C's
+    a.h.send(Command::LeaveGroup(g));
+    wait(&b, "the last to run it", |e| {
+        matches!(e, Event::Group(gv) if gv.id == g && gv.admins == [b.h.me] && gv.members.len() == 2)
+            .then_some(())
+    })
+    .await;
+    b.h.send(Command::LeaveGroup(g));
     wait(&c, "admin role", |e| {
         matches!(e, Event::Group(gv) if gv.id == g && gv.admins == [c.h.me] && gv.members == [c.h.me])
             .then_some(())

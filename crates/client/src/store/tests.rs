@@ -36,7 +36,7 @@ fn join(st: &mut State, name: &str, id: GroupId, secret: [u8; 32]) {
 }
 
 fn group_envelope(g: GroupId, secret: &[u8; 32], body: &[u8]) -> (GroupMessage, Vec<u8>) {
-    let gm = OwnSenderKey::generate().encrypt(g, [2; 32], body);
+    let gm = OwnSenderKey::generate().encrypt(g, [2; 32], body).unwrap();
     let sealed = SharedSeal::group(secret).seal(&postcard::to_allocvec(&gm).unwrap());
     (gm, sealed)
 }
@@ -1125,7 +1125,9 @@ fn a_member_over_their_share_of_a_group_loses_their_own() {
 fn so_much_waits_for_a_key_and_each_message_counts() {
     let mut st = State::new(0);
     let msg = |who: u8, len: usize| {
-        let mut msg = OwnSenderKey::generate().encrypt([who; 16], [who; 32], &[]);
+        let mut msg = OwnSenderKey::generate()
+            .encrypt([who; 16], [who; 32], &[])
+            .unwrap();
         msg.ciphertext = vec![0; len];
         PendingGroup {
             msg: tagged(msg, 0),
@@ -1146,7 +1148,9 @@ fn who_sends_too_much_ahead_of_their_key_loses_their_own() {
     let mut st = State::new(0);
     let msg = |who: u8, len: usize| PendingGroup {
         msg: tagged(
-            OwnSenderKey::generate().encrypt([1; 16], [who; 32], &vec![0; len]),
+            OwnSenderKey::generate()
+                .encrypt([1; 16], [who; 32], &vec![0; len])
+                .unwrap(),
             0,
         ),
         ts: 0,

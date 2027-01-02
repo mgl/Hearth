@@ -43,7 +43,7 @@ fuzz_target!(|steps: &[u8]| {
             }
             3 | 4 => {
                 let text = vec![sent.len() as u8; usize::from(arg)];
-                let message = own.encrypt(GROUP, SENDER, &text);
+                let message = own.encrypt(GROUP, SENDER, &text).expect("a new chain");
                 let tag = own.taggers(&message)(&READER).tag(&READER);
                 sent.push(Sent {
                     message: Tagged { message, tag },

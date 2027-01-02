@@ -1,6 +1,8 @@
 //! Tests of groups: what their members may change, and who leaves.
 
 use super::*;
+use crate::delta::GroupDelta;
+use crate::group::GroupEdit;
 
 #[tokio::test]
 async fn a_group_state_that_makes_no_sense_is_refused_or_repaired() {
@@ -39,8 +41,17 @@ async fn an_administrator_who_leaves_another_names_nobody() {
     });
     b.waiting(*PEER);
     b.e.command(Command::LeaveGroup(group));
+    // gives the role up, and says so before anything else
     let told = b.waiting(*PEER);
-    assert!(matches!(told[..], [DirectContent::GroupLeave { .. }]));
+    let [
+        DirectContent::GroupChanged(delta),
+        DirectContent::GroupLeave { .. },
+    ] = &told[..]
+    else {
+        panic!("{told:?}");
+    };
+    let active = delta.admins.iter().filter(|a| a.active);
+    assert_eq!(active.map(|a| a.id).collect::<Vec<_>>(), [*OTHER]);
 }
 
 #[tokio::test]
@@ -52,34 +63,104 @@ async fn the_last_administrator_who_leaves_names_another() {
     b.e.command(Command::LeaveGroup(group));
     let told = b.waiting(*PEER);
     let [
-        DirectContent::SenderKey(_),
+        DirectContent::GroupChanged(delta),
         DirectContent::GroupLeave { .. },
     ] = &told[..]
     else {
         panic!("{told:?}");
     };
-    let [GroupContent::Changed(delta)] = &b.told_in_group(*PEER, &before.secret, &told)[..] else {
-        panic!("not told");
-    };
     let s = delta.clone().apply(&before).unwrap();
-    assert_eq!(s.active().collect::<Vec<_>>(), [&me, &*PEER]);
+    assert_eq!(s.active().collect::<Vec<_>>(), [&*PEER]);
+    assert!(s.members.contains(&me), "the others take us off");
     assert!(b.e.st.groups.is_empty());
     b.waiting(*OTHER);
+}
 
-    // the other side of it, where they named nobody: it falls to us
-    for ours in [false, true] {
-        let mut state = group_of(&b, *PEER);
-        if ours {
-            state.members = vec![*PEER, me, *OTHER];
+#[tokio::test]
+async fn who_gives_the_role_up_and_leaves_is_taken_off() {
+    let mut b = Bench::new("admin-leaves");
+    let me = b.e.me();
+    let mut state = group_of(&b, *PEER);
+    state.set_admin(me, true);
+    for steps_down in [false, true] {
+        let gr = Group::new(state.clone(), *PEER, true);
+        b.e.st.groups.insert(*GROUP, gr);
+        if steps_down {
+            let mut theirs = Group::new(state.clone(), *PEER, true);
+            let (member, on) = (*PEER, false);
+            assert!(theirs.edit(&PEER, GroupEdit::Admin { member, on }));
+            let delta = GroupDelta::between(&state, &theirs.state).unwrap();
+            b.e.direct(*PEER, 0, DirectContent::GroupChanged(delta));
         }
-        let g = Group::new(state, *PEER, true);
-        b.e.st.groups.insert(group, g);
+        b.waiting(*OTHER);
+        let group = *GROUP;
         b.e.direct(*PEER, 0, DirectContent::GroupLeave { group });
-        let first = if ours { me } else { *OTHER };
-        assert_eq!(b.state().active().collect::<Vec<_>>(), [&first]);
-        assert_eq!(b.state().secret != *SECRET, ours, "ours to renew");
-        assert_eq!(b.waiting(*OTHER).len(), usize::from(ours));
+        // nobody says for an administrator that they left
+        assert_eq!(members(&b).contains(&PEER), !steps_down);
+        assert_eq!(b.state().rank(&PEER).is_some(), !steps_down);
+        assert_eq!(b.state().secret != *SECRET, steps_down, "ours to renew");
+        assert_eq!(b.waiting(*OTHER).len(), usize::from(steps_down));
     }
+}
+
+#[tokio::test]
+async fn what_someone_named_before_did_is_taken_from_them_alone() {
+    let mut b = Bench::new("earlier");
+    let me = b.e.me();
+    let mut state = group_of(&b, *PEER);
+    state.set_admin(*OTHER, true);
+    b.e.st
+        .groups
+        .insert(*GROUP, Group::new(state.clone(), *PEER, true));
+    let asked = |b: &mut Bench, whom| {
+        let told = b.waiting(whom);
+        told.iter()
+            .filter(|c| matches!(c, DirectContent::WhichGroup { .. }))
+            .count()
+    };
+    // the other one tells that the first left the role, and changed the
+    // group: nothing of it is taken
+    let mut theirs = state.clone();
+    theirs.admins[0].changes += 5;
+    theirs.admins[0].active = false;
+    theirs.admins[1].changes += 1;
+    theirs.name = "theirs".into();
+    b.e.direct(*OTHER, 0, DirectContent::GroupState(theirs.clone()));
+    assert_eq!(*b.state(), state);
+    assert_eq!((asked(&mut b, *PEER), asked(&mut b, *OTHER)), (1, 0));
+    // nor once more, and the first is not asked again so soon
+    theirs.admins[1].changes += 1;
+    b.e.direct(*OTHER, 0, DirectContent::GroupState(theirs));
+    assert_eq!(*b.state(), state);
+    assert_eq!(asked(&mut b, *PEER), 0);
+
+    // the first takes the role from the other, who changed the group
+    // meanwhile, and says that the first did too: the first is heard
+    let mut first = Group::new(state.clone(), *PEER, true);
+    let (member, on) = (*OTHER, false);
+    assert!(first.edit(&PEER, GroupEdit::Admin { member, on }));
+    let mut other = state.clone();
+    other.admins[0] = first.state.admins[0].clone();
+    other.admins[1].changes += 9;
+    other.name = "other".into();
+    b.e.direct(*OTHER, 0, DirectContent::GroupState(other));
+    assert_eq!(*b.state(), state);
+    b.e.direct(*PEER, 0, DirectContent::GroupState(first.state.clone()));
+    assert_eq!(*b.state(), first.state);
+    assert!(members(&b).contains(&me) && b.state().rank(&OTHER).is_none());
+
+    // a change made from one of the first, which comes before it, is taken
+    // once the first told theirs
+    let gr = Group::new(state.clone(), *PEER, true);
+    b.e.st.groups.insert(*GROUP, gr);
+    let mut first = Group::new(state.clone(), *PEER, true);
+    assert!(first.edit(&PEER, GroupEdit::Rename("first".into())));
+    let mut other = first.clone();
+    assert!(other.edit(&OTHER, GroupEdit::Rename("then".into())));
+    b.e.direct(*OTHER, 0, DirectContent::GroupState(other.state.clone()));
+    assert_eq!(b.state().name, "team");
+    b.e.direct(*PEER, 0, DirectContent::GroupState(first.state));
+    assert_eq!(*b.state(), other.state);
 }
 
 #[tokio::test]

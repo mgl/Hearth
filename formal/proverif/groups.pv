@@ -17,29 +17,45 @@
    where Alice's chain is. Dave joins after the second message: he gets
    Alice's chain as it is then.
 
+   A state lists who is gone (GroupState::gone), which is how it knows that
+   Carol comes back. Past a thousand the list is emptied, and the group counts
+   one more era (part_from): everyone then takes a new sender key
+   (group_changed in engine/groups.rs). In the variant era this happens while
+   Carol is out: Alice says m5 under the secret of that time and her new
+   chain, and Carol, who comes back as if she were new, is given that very
+   secret, and the new chain as it is by then.
+
    Properties:
      - what Alice says while Carol is out stays secret, also once she is back
        (m3, m4), and what she said before Dave joined too (m1, m2, as far as
        Dave is concerned: Carol was there and read them, so they are checked
        in a variant where Carol is honest, carol-honest);
      - Bob takes a message as Alice's only if she sent it: Carol knows
-       Alice's chain key, and the key that Alice gave her, not Bob's.
+       Alice's chain key, and the key that Alice gave her, not Bob's;
+     - era: m5 stays secret too, though Carol is given the secret that
+       sealed it.
 
    Mutants: m-no-tag (Bob does not look for his tag: Carol forges),
    m-shared-tag (all readers have the same key: Carol forges too),
+   m-tag-of-any (a tag does not say which message it is of: the relay, which
+   hands the tags out, puts one of Bob's on what Carol wrote),
    m-no-rotation (the group keeps its secret when Carol leaves),
    m-same-secret (the group keeps its secret when Carol comes back: with the
    chain she had, she reads what was said while she was out),
-   m-rewind (Dave gets the chain from its start; Carol honest).
+   m-rewind (Dave gets the chain from its start; Carol honest),
+   m-era-same-key (Alice keeps her sender key when the era changes: Carol
+   had it).
    (*@ m-rewind: carol-honest *)
+   (*@ m-era-same-key: era *)
 *)
 
 free gs1, gs2, gs3: key [private].   (* group secrets: before, while Carol is
                                         out, once she is back *)
-free m1, m2, m3, m4: bitstring [private].
+free m1, m2, m3, m4, m5: bitstring [private].
+free gs4: key [private].              (* the secret when the era changes *)
 free toBob, toCarol, toDave: channel [private].
 const group, alice, bob, carol, dave, info_key, info_hint, one, two, ctx_group,
-      i1, i2, i3, i4, bob_device, carol_device, dave_device: bitstring.
+      i1, i2, i3, i4, i5, bob_device, carol_device, dave_device: bitstring.
 
 event Sent(bitstring, bitstring).
 event Accepted(bitstring, bitstring).
@@ -49,6 +65,12 @@ query i: bitstring, m: bitstring;
   attacker(m2);
   attacker(m3);
   attacker(m4);
+  (*+era
+  attacker(m5);
+  *)
+  (*+m-era-same-key
+  attacker(m5);
+  *)
   event(Accepted(i, m)) ==> event(Sent(i, m));
   event(Accepted(i, m)).
 
@@ -63,7 +85,10 @@ letfun reader_key(rs: key, reader: bitstring) = hmac(rs, group).
 *)
 (* For each device of the reader: the relay sees them. *)
 letfun tag(rs: key, reader: bitstring, device: bitstring, ad: bitstring, ct: bitstring) =
-  hmac(reader_key(rs, reader), (device, hash((ad, ct)))).
+  hmac(reader_key(rs, reader), (device, hash((ad, ct)))).  (*-m-tag-of-any*)
+(*+m-tag-of-any
+  hmac(reader_key(rs, reader), device).
+*)
 
 (* OwnSenderKey::encrypt, then SharedSeal::seal around it. *)
 letfun group_message(gsec: key, ck: key, rs: key, i: bitstring, m: bitstring, nonce: bitstring) =
@@ -104,7 +129,18 @@ let Alice =
   (*+m-same-secret
   let gs3 = gs2 in
   *)
-  out(toCarol, (gs3, next(next(ck2)), reader_key(rs1, carol))).
+  out(toCarol, (gs3, next(next(ck2)), reader_key(rs1, carol))).  (*-era*) (*-m-era-same-key*)
+  (*+era
+  new ck5: key; new rs5: key; new n5: bitstring;
+  out(c, group_message(gs4, ck5, rs5, i5, m5, n5));
+  out(toCarol, (gs4, next(ck5), reader_key(rs5, carol))).
+  *)
+  (*+m-era-same-key
+  new n5: bitstring;
+  let ck5 = next(next(ck2)) in
+  out(c, group_message(gs4, ck5, rs1, i5, m5, n5));
+  out(toCarol, (gs4, next(ck5), reader_key(rs1, carol))).
+  *)
 
 (* Bob opens what comes in either group secret, at any position of the
    chain; GroupKeyStore::decrypt looks for his tag first. *)
@@ -119,14 +155,17 @@ let Bob =
     let (=group, =alice, i: bitstring, ct: bitstring) =
       open(hmac(gsec, info_key), (nonce, hmac(hmac(gsec, info_hint), nonce)), sealed) in
     let ad = (ctx_group, group, alice, i) in
-    if mine = hmac(rk, (bob_device, hash((ad, ct)))) then  (*-m-no-tag*)
+    if mine = hmac(rk, (bob_device, hash((ad, ct)))) then  (*-m-no-tag*) (*-m-tag-of-any*)
+    (*+m-tag-of-any
+    if mine = hmac(rk, bob_device) then
+    *)
     let m = open(mkey(ck), ad, ct) in
     event Accepted(i, m).
 
 process
   (  Alice | Bob
    (* Carol, malicious; and Dave, who joined late, too *)
-   | (in(toCarol, x: bitstring); out(c, x); in(toCarol, y: bitstring); out(c, y))  (*-carol-honest*) (*-m-rewind*)
+   | (in(toCarol, x: bitstring) [precise]; out(c, x); in(toCarol, y: bitstring) [precise]; out(c, y))  (*-carol-honest*) (*-m-rewind*)
 (*+carol-honest
    | (in(toCarol, x: bitstring); in(toCarol, y: bitstring); 0)
 *)

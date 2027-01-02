@@ -1,0 +1,186 @@
+(* Changes of a group: whose state a member takes.
+
+   Code: crates/client/src/engine/groups.rs (group_state, edit_group),
+   crates/client/src/engine/crowd.rs (tell_change, group_delta),
+   crates/client/src/group.rs (Group::receive, take, changed_by),
+   crates/client/src/content.rs (GroupState::respects, invites, hash),
+   crates/client/src/delta.rs (GroupDelta::between, apply),
+   crates/client/src/engine/receive.rs (said, group_message, group_content).
+
+   Nothing in a change is signed. An administrator makes a whole new state
+   and tells the members: whole, in the session with each of them
+   (DirectContent::GroupState); or as what changed since the state it was
+   made from (GroupDelta: the group, the hash of that state, the hash of the
+   new one, the administrators, and the fields that changed), in the session
+   (GroupChanged, when the secret changes) or as a message of the group under
+   the sender key of the administrator's device (GroupContent::Changed),
+   which a member takes as theirs by the tag that is for them (groups.pv).
+   A member takes a state from whoever the session or the tag names, if that
+   one is an administrator in the state the member has (respects), and files
+   it under the group that the state itself names (its id is a field of it,
+   and so under both hashes of a change).
+
+   A group here has two administrators at most: the first, who named the
+   second. Its state is st(group, first, changes of the first, second,
+   members, settings); settings stand for all that a change of the members
+   leaves as it is (name, roles, channels, bans, bots, secret). The second
+   administrator may not touch the first (respects): neither the role nor
+   the number of changes, so that what the first did is taken from the first
+   alone, and a state made from it waits until then (Group::take).
+
+   Alice is an honest administrator of two groups, g1 and g2, with Bob in
+   both; she names whoever the attacker says as second administrator, and
+   makes changes from any state. Mallory, the second administrator of both at
+   first, and Eve, a member, are malicious: the attacker has their sessions
+   with Bob, Alice's chain key for the group, and the reader keys that Alice
+   gave them. The relay is the attacker. Bob takes three changes in a row in
+   each group, each by any of the three ways.
+
+   Properties:
+     - Bob takes a state only from an administrator of the state he has;
+     - what he takes as made by Alice, in a group, she made, for that group:
+       nobody moves a state or a change to another group, nor applies a
+       change to a state it was not made from;
+     - once Bob has a state in which Alice is alone to run the group, he
+       takes hers only: Mallory, demoted, changes nothing for him, with
+       what she sent before or with anything new;
+     - Mallory, while she runs the group after Alice, gives Bob no state in
+       which Alice does not, nor one that tells of a change by Alice.
+
+   Not here, for ProVerif forgets the order of things: that a state which was
+   replaced does not come back (an old message delivered again, or an old
+   state told again), and which of two states wins. See Admins.lean and
+   Changes.lean. A member who has not heard that an administrator is one no
+   more still takes their changes, until the one who took the role tells:
+   Changes.lean says that this one then prevails.
+
+   Mutants: m-any-member (Bob does not look whether the sender runs the
+   group), m-first-state (he looks in the first state he had, not in the one
+   he has), m-no-tag (he does not check his tag on a change told as a group
+   message: Eve, who has Alice's chain, changes the group in her name),
+   m-any-base (a change is applied without its two hashes), m-no-id (the
+   state does not name its group), m-told-for-another (Bob takes from the
+   second administrator a state that counts another change of the first). *)
+
+type id.
+free alice, bob, mallory, eve, nobody: id.
+const g1, g2, whole, changed, one, bob_device, ctx_group, i0: bitstring.
+
+(* The session of two people (pqxdh.pv, ratchet.pv): a key that both have,
+   and the speaker that Engine::said finds for the device. *)
+fun session(id, id): key [private].
+
+fun st(bitstring, id, bitstring, id, bitstring, bitstring): bitstring [data].
+
+event Made(id, bitstring, bitstring).             (* by, group, state *)
+event Took(bitstring, id, bitstring, bitstring).  (* group, from, state he had, new *)
+event ByState.
+event ByChange.
+event ByGroupMessage.
+event Third.
+
+query g: bitstring, from: id, a1: id, a2: id, n: bitstring, m: bitstring,
+      r: bitstring, cur: bitstring, s: bitstring;
+  (* only an administrator of the state he has *)
+  event(Took(g, from, st(g, a1, n, a2, m, r), s)) ==> from = a1 || from = a2;
+  (* what is Alice's is hers, and of this group *)
+  event(Took(g, alice, cur, s)) ==> event(Made(alice, g, s));
+  (* alone to run it, she alone changes it *)
+  event(Took(g, from, st(g, alice, n, nobody, m, r), s)) ==> from = alice && event(Made(alice, g, s));
+  (* the second administrator leaves the first as she is *)
+  event(Took(g, mallory, st(g, alice, n, mallory, m, r), st(g, a1, cur, a2, s, r))) ==> a1 = alice && cur = n;
+  (* it runs to the end, each way *)
+  event(ByState);
+  event(ByChange);
+  event(ByGroupMessage);
+  event(Third).
+
+letfun mkey(ck: key) = hmac(ck, one).
+(* OwnSenderKey::reader_key *)
+letfun reader_key(rs: key, reader: id) = hmac(rs, (ctx_group, reader)).
+
+(* Alice: OwnSenderKey of her device for a group, and what she tells. *)
+let Alice(g: bitstring, ck: key, rs: key) =
+  (* a whole state, with whoever as second administrator *)
+  ( ! in(c, a2: id);
+      new n: bitstring; new m: bitstring; new r: bitstring;
+      let s = st(g, alice, n, a2, m, r) in
+      event Made(alice, g, s);
+      out(c, (s, aead(session(alice, bob), whole, s))) )
+  (* what changed since a state: the members, and who runs the group *)
+| ( ! in(c, (a2: id, st(=g, b1: id, bn: bitstring, b2: id, bm: bitstring, br: bitstring)));
+      new n: bitstring; new m: bitstring;
+      let old = st(g, b1, bn, b2, bm, br) in
+      let s = st(g, alice, n, a2, m, br) in
+      event Made(alice, g, s);
+      let delta = (g, hash(old), hash(s), alice, n, a2, m) in
+      (* GroupChanged, in the session *)
+      out(c, (s, aead(session(alice, bob), changed, delta)));
+      (* GroupContent::Changed, under her sender key, with Bob's tag *)
+      let ad = (ctx_group, g, alice, i0) in
+      let ct = aead(mkey(ck), ad, delta) in
+      out(c, (ct, hmac(reader_key(rs, bob), (bob_device, hash((ad, ct)))))) ).
+
+(* What Bob makes of a change, from the state he has. *)
+letfun apply(cur: bitstring, delta: bitstring) =
+  let st(g: bitstring, b1: id, bn: bitstring, b2: id, bm: bitstring, br: bitstring) = cur in
+  let (=g, from_hash: bitstring, to_hash: bitstring, a1: id, n: bitstring, a2: id, m: bitstring) = delta in
+  let s = st(g, a1, n, a2, m, br) in
+  if from_hash = hash(cur) && to_hash = hash(s) then  (*-m-any-base*)
+  s.
+
+(* One change, as Bob takes it: the state that follows `cur`. `first` is the
+   state he had at the start. *)
+let Bob(g: bitstring, first: bitstring, cur: bitstring, rk: key, ck: key, next: channel) =
+  let st(=g, c1: id, cn: bitstring, c2: id, cm: bitstring, cr: bitstring) = cur in
+  (*+m-first-state
+  let st(=g, c1: id, cn0: bitstring, c2: id, cm0: bitstring, cr0: bitstring) = first in
+  *)
+  in(c, (from: id, how: bitstring, x: bitstring, mine: key));
+  if from <> nobody then
+  let s =
+    if how = whole then (
+      let told = open(session(from, bob), whole, x) in
+      event ByState; told )
+    else if how = changed then (
+      let delta = open(session(from, bob), changed, x) in
+      event ByChange; apply(cur, delta) )
+    else (
+      (* GroupKeyStore::decrypt: the chain of Alice's device, and our tag *)
+      let ad = (ctx_group, g, from, i0) in
+      if from = alice then
+      if mine = hmac(rk, (bob_device, hash((ad, x)))) then  (*-m-no-tag*)
+      let delta = open(mkey(ck), ad, x) in
+      event ByGroupMessage; apply(cur, delta) ) in
+  (* GroupState::id says which group it is *)
+  let st(=g, a1: id, n: bitstring, a2: id, m: bitstring, r: bitstring) = s in  (*-m-no-id*)
+  (*+m-no-id
+  let st(g0: bitstring, a1: id, n: bitstring, a2: id, m: bitstring, r: bitstring) = s in
+  *)
+  (* respects: an administrator; the second leaves the first as it is *)
+  if from = c1 || (from = c2 && a1 = c1 && n = cn) then  (*-m-any-member*) (*-m-told-for-another*)
+  (*+m-told-for-another
+  if from = c1 || (from = c2 && ((a1 = c1 && n = cn) || n <> cn)) then
+  *)
+  event Took(g, from, cur, s);
+  out(next, s).
+
+let Member(g: bitstring, rk: key, ck: key) =
+  new n0: bitstring; new m0: bitstring; new r0: bitstring;
+  new second: channel; new third: channel; new done: channel;
+  let s0 = st(g, alice, n0, mallory, m0, r0) in
+  out(c, s0);
+  (   Bob(g, s0, s0, rk, ck, second)
+    | (in(second, s1: bitstring); Bob(g, s0, s1, rk, ck, third))
+    | (in(third, s2: bitstring); Bob(g, s0, s2, rk, ck, done))
+    | (in(done, s3: bitstring); event Third) ).
+
+process
+  new ck1: key; new rs1: key; new ck2: key; new rs2: key;
+  (* the members have the chains of Alice, and each their key of a reader *)
+  out(c, (ck1, ck2, reader_key(rs1, mallory), reader_key(rs1, eve),
+          reader_key(rs2, mallory), reader_key(rs2, eve)));
+  out(c, (session(mallory, bob), session(eve, bob)));
+  (   Alice(g1, ck1, rs1) | Alice(g2, ck2, rs2)
+    | Member(g1, reader_key(rs1, bob), ck1)
+    | Member(g2, reader_key(rs2, bob), ck2) )

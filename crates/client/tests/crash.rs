@@ -15,9 +15,10 @@ use std::process::{Child, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
 const ROLE: &str = "CLOS_CRASH_ROLE";
-/// Less than the 30 s of silence that end a connection: clients must notice
-/// before that the relay they knew is gone.
-const TIMEOUT: Duration = Duration::from_secs(20);
+/// The silence that ends a connection: clients must notice before that the
+/// relay they knew is gone. They do at their next keep-alive, after
+/// [`clos_proto::KEEP_ALIVE_SECS`] at most, and are back a little later.
+const TIMEOUT: Duration = Duration::from_secs(clos_proto::IDLE_SECS);
 
 fn random() -> u64 {
     use std::hash::{BuildHasher, Hasher};

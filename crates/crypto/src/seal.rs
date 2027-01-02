@@ -16,7 +16,7 @@
 //!   short tag, keyed and different for every envelope, lets the recipient
 //!   find the key without trying each.
 
-use crate::prims::{Aead, KemSecret, XKeyPair, encapsulate, hkdf, hmac256, random, sha256};
+use crate::prims::{Aead, KemSecret, XKeyPair, encapsulate, hkdf, hmac256, random, same, sha256};
 use crate::{CryptoError, Result};
 use clos_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
 use serde::{Deserialize, Serialize};
@@ -131,7 +131,10 @@ impl SharedSeal {
     /// 2^-64 chance, and [`SharedSeal::open`] then fails).
     pub fn matches(&self, sealed: &[u8]) -> bool {
         sealed.len() >= SHARED_OVERHEAD
-            && self.hint_of(&sealed[..NONCE]) == sealed[NONCE..NONCE + HINT]
+            && same(
+                &self.hint_of(&sealed[..NONCE]),
+                &sealed[NONCE..NONCE + HINT],
+            )
     }
 
     pub fn open(&self, sealed: &[u8]) -> Result<Vec<u8>> {

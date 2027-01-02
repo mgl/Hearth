@@ -1,0 +1,111 @@
+(* The links between the relays of a cluster.
+
+   Code: crates/server/src/cluster/link.rs (proof, check, connect,
+   SameCertificate), cluster/secret.rs (Secret::key), crates/server/src/tls.rs
+   (the certificate that the secret gives).
+
+   The relays of a cluster share one secret. It gives the certificate that
+   they all show, and the keys of two codes: the relay that connects checks
+   that the other shows that certificate, then sends its name and the code
+   of that name and of a value exported from the TLS session; the other
+   answers with its own code of the same, made with the other key. TLS is a
+   signed Diffie-Hellman exchange, as in relay-auth.pv.
+
+   The attacker is the network, with relays of its own and other secrets.
+
+   Properties:
+   1. a relay takes a connection for a link with the relay of a name only
+      if a relay that has the secret opened that very connection, under
+      that name;
+   2. a relay that connected takes the link as made only if a relay that
+      has the secret answered it.
+   With a link come all the rights of a relay: the others answer what it
+   asks about any identity (cluster/owner.rs), without a proof from that
+   identity. So a relay of the cluster, or whoever has the secret, passes
+   for any user to the others: the relays of a cluster are one relay. To a
+   user they are one too: they show the same certificate, so what a browser
+   signs to sign in (relay-auth.pv) is good at each of them.
+
+   Scenario cert-leaks: the key of the certificate is known, not the
+   secret. Whoever has it gets no link, neither to a relay that accepts
+   nor from one that connects: both codes are bound to the connection, and
+   the relay that accepts answers with one of its own.
+
+   Left out: what goes over a link. Two checks that the code makes are
+   needed by no property here, given the others: the name of the relay
+   under its code (it travels inside TLS), and the look at the certificate
+   by the relay that connects (the answer proves more).
+
+   Mutants: m-no-exporter (the code is of the name alone), m-no-answer (the
+   relay that accepts shows nothing but its certificate), both compared
+   with cert-leaks. *)
+(*@ m-no-exporter: cert-leaks *)
+(*@ m-no-answer: cert-leaks *)
+
+free shared: bitstring [private].   (* cluster.secret *)
+fun certificate(bitstring): sigkey.  (* Secret::key("native certificate") *)
+fun linkkey(bitstring): key.         (* Secret::key("link", 0) *)
+fun answerkey(bitstring): key.       (* Secret::key("link", 1) *)
+const ctx_tls, exporter_label, session_label, hello, welcome: bitstring.
+
+event Proved(bitstring, bitstring).
+event Linked(bitstring, bitstring).
+event Answered(bitstring).
+event Joined(bitstring).
+
+query node: bitstring, ex: bitstring;
+  event(Linked(node, ex)) ==> event(Proved(node, ex));
+  event(Joined(ex)) ==> event(Answered(ex));
+  event(Joined(ex)).
+
+letfun exporter(k: G, gx: G, gy: G, cert: verkey) = hkdf((gx, gy, cert), g2b(k), exporter_label).
+letfun session(k: G, gx: G, gy: G, cert: verkey) = hkdf((gx, gy, cert), g2b(k), session_label).
+letfun link_code(ex: key, node: bitstring) = hmac(linkkey(shared), (k2b(ex), node)).   (*-m-no-exporter*)
+(*+m-no-exporter
+letfun link_code(ex: key, node: bitstring) = hmac(linkkey(shared), node).
+*)
+letfun answer_code(ex: key, node: bitstring) = hmac(answerkey(shared), (k2b(ex), node)).
+
+(* link.rs, connect: the relay `node` *)
+let Connects(node: bitstring) =
+  ! new x: exponent;
+    out(c, exp(g, x));
+    in(c, (gy: G, certsig: bitstring));
+    let cert = vk(certificate(shared)) in
+    if checksig(cert, (ctx_tls, exp(g, x), gy, cert), certsig) = true then
+    let ex = exporter(exp(gy, x), exp(g, x), gy, cert) in
+    let sk = session(exp(gy, x), exp(g, x), gy, cert) in
+    event Proved(node, k2b(ex));
+    out(c, aead(sk, hello, (node, link_code(ex, node))));
+    in(c, answer: bitstring);
+    let shown = open(sk, welcome, answer) in
+    if shown = k2b(answer_code(ex, node)) then     (*-m-no-answer*)
+    event Joined(k2b(ex)).
+
+(* link.rs, accept and check *)
+let Accepts =
+  ! new y: exponent;
+    in(c, gx: G);
+    let cert = vk(certificate(shared)) in
+    out(c, (exp(g, y), sign(certificate(shared), (ctx_tls, gx, exp(g, y), cert))));
+    let ex = exporter(exp(gx, y), gx, exp(g, y), cert) in
+    let sk = session(exp(gx, y), gx, exp(g, y), cert) in
+    in(c, first: bitstring);
+    let (node: bitstring, shown: key) = open(sk, hello, first) in
+    if shown = link_code(ex, node) then
+    event Linked(node, k2b(ex));
+    event Answered(k2b(ex));
+    out(c, aead(sk, welcome, k2b(answer_code(ex, node)))).
+
+process
+  out(c, vk(certificate(shared)));
+  (*+cert-leaks
+  out(c, certificate(shared));
+  *)
+  (*+m-no-exporter
+  out(c, certificate(shared));
+  *)
+  (*+m-no-answer
+  out(c, certificate(shared));
+  *)
+  ( Accepts | ! in(c, node: bitstring); Connects(node) )

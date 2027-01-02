@@ -16,7 +16,7 @@
 //!
 //! ```text
 //! c  = SHA-256(both keys, their owner)
-//! t  = SHA-512("clos-id-v3", A, c), as a number below the order of the curve
+//! t  = SHA-512("hearth-id-v3", A, c), as a number below the order of the curve
 //! ID = A + t·G
 //! ```
 //!
@@ -41,10 +41,14 @@
 //! [`crate::devices`] has nonces of its own: what it signs tells nothing of
 //! `a`, as each signature is of its own public key too.
 //!
-//! A public key whose Ed25519 half is no point of the curve is the key of
-//! nobody: no signature is checked with it. [`id_of`] still gives it an ID,
-//! a plain hash, so that nothing has to tell such keys from those whose
-//! secret half is lost: it is the ID of someone who never signs.
+//! A public key whose Ed25519 half is no key is the key of nobody: no
+//! signature is checked with it. These are the bytes that RFC 8032 does not
+//! write for a point of the curve, and the eight points of small order, with
+//! which anyone could sign (`curve::point`). [`id_of`] still gives
+//! it an ID, a plain hash, so that nothing has to tell such keys from those
+//! whose secret half is lost: it is the ID of someone who never signs. So
+//! any 32 bytes may be an ID, and those that are no such point are the ID of
+//! nobody who signs.
 
 use crate::backend::{DsaSigner, Signer, dsa_verify, ed25519_verify};
 use crate::curve::{self, Scalar};
@@ -97,7 +101,8 @@ impl Identity {
 
     pub fn from_secret(s: &IdentitySecret) -> Result<Self> {
         let ed = Signer::from_seed(&ed_seed(&s.seed))?;
-        let dsa = DsaSigner::from_seed(&hmac256(&s.seed, b"hearth-identity-v2 ml-dsa-44"))?;
+        let dsa_seed = Zeroizing::new(hmac256(&s.seed, b"hearth-identity-v2 ml-dsa-44"));
+        let dsa = DsaSigner::from_seed(&dsa_seed)?;
         let key = Box::new(PublicKey {
             ed: ed.public(),
             dsa: dsa.public(),
@@ -198,7 +203,7 @@ fn tweak(ed: &[u8; 32], keys: &[u8; 32], owner: &[u8; 32]) -> Scalar {
 /// The ID of the keys that hash to `keys`, of which `ed` is the Ed25519 one,
 /// as those of `owner`.
 fn id_owned(ed: &[u8; 32], keys: &[u8; 32], owner: &[u8; 32]) -> IdentityKey {
-    // no point: nobody signs with these keys, whatever their ID
+    // no key: nobody signs with these, whatever their ID
     curve::moved(ed, &tweak(ed, keys, owner))
         .unwrap_or_else(|| sha256(&[NO_POINT_CONTEXT, ed, keys, owner]))
 }
@@ -311,6 +316,34 @@ mod tests {
         assert!(nobody != id.public && nobody != listed);
         key.owner = [1; 32];
         assert_ne!(id_of(&key), nobody);
+    }
+
+    /// The neutral point, with which anyone signs, and a point that RFC
+    /// 8032 writes otherwise: keys of nobody, like bytes that are no point.
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_point_that_is_no_key_signs_nothing() {
+        let id = Identity::generate();
+        let neutral: [u8; 32] = std::array::from_fn(|i| u8::from(i == 0));
+        // p + 3, where 3 is the y of a point
+        let mut above = [0xff; 32];
+        (above[0], above[31]) = (0xf0, 0x7f);
+        for ed in [neutral, above] {
+            let mut key = id.key().clone();
+            key.ed = ed;
+            let nobody = id_of(&key);
+            let plain = sha256(&[NO_POINT_CONTEXT, &ed, &hash_keys(&key), &key.owner]);
+            assert_eq!(nobody, plain, "a hash, not a point made from the key");
+            // what the neutral point signs for any message: R = r·G, S = r
+            let r = curve::scalar(&[b"r"]);
+            let mut sig = id.sign(b"msg");
+            let commitment = curve::SigningKey::new(&r, Zeroizing::new([0; 32])).public();
+            sig.0[..32].copy_from_slice(&commitment);
+            sig.0[32..64].copy_from_slice(&r.to_bytes());
+            let msg = signed_message(&nobody, b"msg");
+            assert!(ed25519_verify(&ed, &msg, sig.0.first_chunk().unwrap()).is_err());
+            assert_eq!(verify(&key, b"msg", &sig), Err(CryptoError::BadSignature));
+        }
     }
 
     #[test]

@@ -1,0 +1,107 @@
+(* Updates of the desktop app: what it installs.
+
+   Code: crates/crypto/src/release.rs (sign, verify, RELEASE_CONTEXT),
+   crates/client/src/update.rs (check, signed, find, version, ready,
+   Update::is_in, SUFFIX).
+
+   The project signs the list of the files of each release (SHA256SUMS):
+   a line for each system, with the hash of the file and its name, which
+   holds "clos", the version and the system; the line of another system
+   comes before that of the app here. The app takes the line of
+   its system, and the file whose hash it names, if the version is above
+   its own. The attacker is the network and whoever serves the files
+   (GitHub, a mirror, a proxy): it gives the app any list, signature and
+   file, and has every list that was ever signed. The release key also
+   signs other things than releases, which the attacker chooses (an
+   identity signs handshakes and device lists: here, anything under
+   another context).
+
+   Properties:
+   1. the app installs a file only if the project released that file, for
+      that system and as that version, and the version is above its own;
+   2. (expected false) the app installs only a release of the current
+      period. A list has no date: in phase 1, when the project has
+      released something newer, a mirror that answers with a list of phase
+      0 has an app that is older still install that release, with whatever
+      was repaired since. It cannot bring an app below its own version, and
+      it can also answer with the list that the app has already, which
+      then sees no update: the app cannot tell this from "nothing new".
+
+   Left out: the signature is one that nobody forges (signature.pv has
+   the two algorithms); the download and the installer (update/fetch.rs,
+   update/install.rs), which put the version before back when the new one
+   does not start; pre-releases, whose names `version` refuses, and the
+   order of versions with a part after "-" (Version, tested in update.rs:
+   an app before a release takes that release and those after it).
+
+   Mutants: m-no-sig, m-no-version (any version is an update), m-any-system
+   (the first line, whatever its system), m-no-hash (the file is not
+   compared with the list), m-no-context (releases are signed as anything
+   else is), m-any-name (a line of another program in the same list). *)
+
+free rk: sigkey [private].          (* CLOS_UPDATE_KEY names its public half *)
+const ctx_release: bitstring.
+const ctx_other: bitstring.
+const clos, relay, linux, windows: bitstring.
+
+(* a line of sha256sum: the hash, then "clos-VERSION-SYSTEM" *)
+fun line(bitstring, bitstring, nat, bitstring): bitstring [data].
+
+event Released(nat, bitstring, bitstring).
+event ReleasedLate(nat, bitstring, bitstring).
+event Installed(nat, nat, bitstring).
+event InstalledLate(nat, nat, bitstring).
+event Done.
+
+query cur: nat, v: nat, f: bitstring;
+  event(Installed(cur, v, f)) ==> event(Released(v, linux, f)) && v > cur;
+  event(InstalledLate(cur, v, f)) ==> (event(Released(v, linux, f)) || event(ReleasedLate(v, linux, f))) && v > cur;
+  event(InstalledLate(cur, v, f)) ==> event(ReleasedLate(v, linux, f));
+  event(Done).
+
+letfun message(list: bitstring) = (ctx_release, list).   (*-m-no-context*)
+(*+m-no-context
+letfun message(list: bitstring) = (ctx_other, list).
+*)
+
+(* The release workflow: any version, in any order (an older branch gets
+   repairs too). The server program is in the same list. *)
+let Project(late: bool) =
+  ! in(c, v: nat);
+    new fl: bitstring; new fw: bitstring; new fr: bitstring;
+    if late then event ReleasedLate(v, linux, fl) else event Released(v, linux, fl);
+    let list = (line(hash(fr), relay, v, linux), line(hash(fw), clos, v, windows), line(hash(fl), clos, v, linux)) in
+    out(c, (fl, fw, fr, list, sign(rk, message(list)))).
+
+(* Whatever else the key signs. *)
+let Elsewhere = ! in(c, m: bitstring); out(c, sign(rk, (ctx_other, m))).
+
+(* find: the first line that is ours. *)
+letfun ours(l: bitstring) =
+  let line(h, =clos, v, =linux) = l in (v, h).   (*-m-any-system*) (*-m-any-name*)
+(*+m-any-system
+  let line(h, =clos, v, system) = l in (v, h).
+*)
+(*+m-any-name
+  let line(h, name, v, =linux) = l in (v, h).
+*)
+
+(* check, ready: newer than this one, and the file that the list names. *)
+let Take(late: bool, cur: nat, v: nat, h: bitstring, file: bitstring) =
+  if v > cur then              (*-m-no-version*)
+  if hash(file) = h then       (*-m-no-hash*)
+  if late then event InstalledLate(cur, v, file) else (event Installed(cur, v, file); event Done).
+
+(* The app on Linux, at the version `cur`. *)
+let App(late: bool) =
+  ! in(c, (cur: nat, list: bitstring, sig: bitstring, file: bitstring));
+    if checksig(vk(rk), message(list), sig) = true then   (*-m-no-sig*)
+    let (l1: bitstring, l2: bitstring, l3: bitstring) = list in
+    let (v: nat, h: bitstring) = ours(l1) in ( Take(late, cur, v, h, file) )
+    else let (v: nat, h: bitstring) = ours(l2) in ( Take(late, cur, v, h, file) )
+    else let (v: nat, h: bitstring) = ours(l3) in ( Take(late, cur, v, h, file) ).
+
+process
+  out(c, vk(rk));
+  ( Project(false) | App(false) | Elsewhere
+  | phase 1; (Project(true) | App(true) | Elsewhere) )

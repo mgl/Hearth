@@ -38,7 +38,8 @@ The first release. Clos has:
   them. A right click offers what can be done with a person, a message or a
   picture. Once you compared your safety numbers, mark a contact as verified.
 - **Groups run by their admins**: name others, or remove someone after a
-  confirmation, from the menu beside each member.
+  confirmation, from the menu beside each member. An admin who leaves gives
+  the role up first, and the invite link changes when an admin loses the role.
 - **Statuses**: a few words beside your name, and who is online among your
   contacts and in your groups. Showing when you are online is off by default.
 - **Privacy choices**: who can send you a request, add you to a group or call
@@ -46,7 +47,8 @@ The first release. Clos has:
 - **Private relays**: whoever runs a relay can choose who uses it. People ask to
   join from their app, and an operator accepts, refuses or removes them, in the
   app or with a command. The relay reads nothing else from those it has not let
-  in.
+  in, and a device that its owner removes is out like a person. A request
+  shows a code of sixteen characters to compare, which nobody else can have.
 - **Several relays** in one app, side by side: a bar at the left goes from one
   to another, or a menu when you hide it, and messages and calls arrive from all
   of them. Each relay knows you under another identity, and can announce its name.
@@ -89,10 +91,14 @@ The first release. Clos has:
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
   you choose, and Clos reminds you when you have none or an old one. Each
-  version opens the profiles and backups of those before it.
+  version opens the profiles and backups of those before it. A device is added
+  with a code and six digits to compare on both: the copy of the profile is
+  for the two devices that show the same digits, and nobody else. A code whose
+  digits differed serves no more: the new device asks for another.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender
   keys and sealed envelopes. Encryption and signatures also hold against quantum
-  computers. The relay is not told who sends a message, who
+  computers: in a conversation, each new ML-KEM secret is tied to the exchange
+  that made it. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
 - **Relays that are easy to look after**: a relay tells its operator, on a phone
@@ -148,7 +154,8 @@ The first release. Clos has:
   command on macOS, one command or a package on Linux.
 - **Updates that install themselves**: signed, downloaded in the background,
   and put in place at the next start. A version that fails to start twice
-  gives its place back to the one before.
+  gives its place back to the one before. A version before a release, such as
+  `1.2.0-rc.1`, takes that release and those after it, never an older one.
 - **A log file** in the desktop app, to find out what went wrong. It holds
   nothing of what you write, to whom, or your keys, and is sent to nobody.
 - **A relay** configured by one file, that runs alone or with others as one

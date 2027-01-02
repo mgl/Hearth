@@ -1,0 +1,8 @@
+RESULT event(Took(g,from,st(g,a1,n,a2,m,r),s)) ==> from = a1 || from = a2 is false.
+RESULT event(Took(g,alice[],cur,s)) ==> event(Made(alice[],g,s)) is true.
+RESULT event(Took(g,from,st(g,alice[],n,nobody[],m,r),s)) ==> from = alice[] && event(Made(alice[],g,s)) is false.
+RESULT event(Took(g,mallory[],st(g,alice[],n,mallory[],m,r),st(g,a1,cur,a2,s,r))) ==> a1 = alice[] && cur = n is false.
+RESULT not event(ByState) is false.
+RESULT not event(ByChange) is false.
+RESULT not event(ByGroupMessage) is false.
+RESULT not event(Third) is false.

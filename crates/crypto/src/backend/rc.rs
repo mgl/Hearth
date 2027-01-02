@@ -1,5 +1,5 @@
 use super::DSA_SIGNATURE;
-use crate::{CryptoError, Result};
+use crate::{CryptoError, Result, curve};
 use aes_gcm::aead::AeadInOut;
 use aes_gcm::{Aes256Gcm, KeyInit};
 use clos_proto::DSA_PUBLIC;
@@ -108,7 +108,11 @@ impl Signer {
     }
 }
 
+/// Refuses what [`super::aws`] refuses: a key that RFC 8032 does not write
+/// so, besides what `verify_strict` refuses (a key or a point of a signature
+/// of small order, a point of a signature written in a second way).
 pub fn ed25519_verify(pk: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Result<()> {
+    curve::point(pk).ok_or(CryptoError::BadSignature)?;
     let vk = ed25519_dalek::VerifyingKey::from_bytes(pk).map_err(|_| CryptoError::BadSignature)?;
     vk.verify_strict(msg, &ed25519_dalek::Signature::from_bytes(sig))
         .map_err(|_| CryptoError::BadSignature)

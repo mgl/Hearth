@@ -14,7 +14,7 @@
 //! packet sent.
 
 use crate::identity::IdentityKey;
-use crate::prims::{Aead, MacKey, hkdf, random, sha256};
+use crate::prims::{Aead, MacKey, hkdf, random, same, sha256};
 use crate::replay::ReplayWindow;
 use crate::{CryptoError, Result};
 use clos_proto::media::{HEADER_LEN, MAX_PROOFS, MediaHeader, MediaKind, PROOF_LEN, Version};
@@ -72,6 +72,7 @@ impl Use {
 
 /// Our key of an epoch, and what proves to each of the others that a packet
 /// is ours. None are needed for a single other: it knows what it did not send.
+#[derive(zeroize::ZeroizeOnDrop)]
 pub struct OwnKey {
     pub secret: [u8; 32],
     pub proofs: Vec<[u8; 32]>,
@@ -102,19 +103,51 @@ impl OwnKey {
 }
 
 /// The key of a participant for an epoch, as one of the others gets it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
 pub struct MediaKey {
     pub secret: [u8; 32],
     pub proof: Option<ProofKey>,
 }
 
 /// Checks the proof at `place` among the `of` that end each packet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
 pub struct ProofKey {
     pub key: [u8; 32],
+    #[zeroize(skip)]
     pub place: u8,
+    #[zeroize(skip)]
     pub of: u8,
 }
+
+/// Whether it has a proof key, and no key.
+impl std::fmt::Debug for MediaKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MediaKey(.., {:?})", self.proof)
+    }
+}
+
+/// Its place, and no key.
+impl std::fmt::Debug for ProofKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ProofKey(.., {} of {})", self.place, self.of)
+    }
+}
+
+impl PartialEq for MediaKey {
+    fn eq(&self, other: &Self) -> bool {
+        same(&self.secret, &other.secret) && self.proof == other.proof
+    }
+}
+
+impl Eq for MediaKey {}
+
+impl PartialEq for ProofKey {
+    fn eq(&self, other: &Self) -> bool {
+        same(&self.key, &other.key) && (self.place, self.of) == (other.place, other.of)
+    }
+}
+
+impl Eq for ProofKey {}
 
 impl ProofKey {
     fn valid(&self) -> bool {
@@ -324,9 +357,7 @@ impl RecvKey {
         let (pkt, proofs) = pkt.split_at(end.ok_or(CryptoError::Malformed)?);
         let given = &proofs[p.at..][..PROOF_LEN];
         let ours = proof(&p.key, &sha256(&[pkt]));
-        // without a branch on where they differ
-        let differ = given.iter().zip(ours).fold(0, |d, (a, b)| d | (a ^ b));
-        if differ != 0 {
+        if !same(given, &ours) {
             return Err(CryptoError::BadSignature);
         }
         Ok(pkt)
@@ -422,6 +453,32 @@ mod tests {
     use super::*;
 
     /// A sender in a call with `n` others, and the receiver of each of them.
+    #[test]
+    fn what_is_printed_of_a_key_has_no_key() {
+        let own = OwnKey {
+            secret: [0xab; 32],
+            proofs: vec![[0xcd; 32]; 3],
+        };
+        let given = own.given_to(1);
+        let printed = format!("{given:?}");
+        assert_eq!(printed, "MediaKey(.., Some(ProofKey(.., 1 of 3)))");
+        assert_eq!(
+            format!("{:?}", OwnKey::new(1).given_to(0)),
+            "MediaKey(.., None)"
+        );
+        assert_eq!(given, own.given_to(1));
+        let mut other = given.clone();
+        other.secret[31] ^= 1;
+        assert_ne!(other, given);
+        let changes: [fn(&mut ProofKey); 3] = [|p| p.key[0] ^= 1, |p| p.place = 2, |p| p.of = 4];
+        for change in changes {
+            let mut other = given.clone();
+            change(other.proof.as_mut().unwrap());
+            assert_ne!(other, given);
+        }
+        assert_ne!(own.given_to(5), given, "with no proof");
+    }
+
     fn call(n: usize) -> (IdentityKey, OwnKey, Vec<MediaReceiver>) {
         let (sender, key) = (random(), OwnKey::new(n));
         let others = (0..n).map(|i| {

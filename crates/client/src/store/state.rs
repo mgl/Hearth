@@ -69,6 +69,11 @@ pub struct OwnGroupKey {
     pub key: OwnSenderKey,
     /// Devices, or people whose devices we do not know yet.
     pub sent_to: BTreeSet<IdentityKey>,
+    /// Someone who was given it is out of the group. It seals nothing more
+    /// once a member does not read what it seals: that member has the secret
+    /// of the group, which is all that the one who is out lacks
+    /// ([`crate::content::GroupState::all_read`]).
+    pub gone: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

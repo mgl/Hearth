@@ -1,0 +1,5 @@
+RESULT event(Known(m)) ==> event(SentKnown(m)) is true.
+RESULT event(KnownLate(m)) ==> event(SentKnownLate(m)) is true.
+RESULT event(Woken(a)) ==> event(Asked(a,m)) is false.
+RESULT event(Asked(a,m)) ==> event(SentKnown(m)) || event(SentKnownLate(m)) is true.
+RESULT not event(Done) is false.

@@ -18,12 +18,13 @@ use the relay stay, and nobody else comes in until you say so.
 1. They give the address of the relay to Clos, or open an invite link from
    someone there. Clos says that the relay is private.
 2. They write who they are and, if they like, how you know them. Clos shows
-   them a code of eight characters.
+   them a code of sixteen characters, in groups of four.
 3. You get the request, and accept or refuse it. They can close Clos
    meanwhile: they are let in as soon as you accept.
 
 A name proves nothing. When in doubt, ask the person for their code, by phone
-for example, and compare it with the one of the request.
+for example, and compare all of it with the one of the request: nobody can make
+a request with the code of someone else.
 
 If you set an address for [alerts](../operate/#be-told-of-problems), the relay
 also writes there when someone asks.
@@ -35,8 +36,8 @@ them](../../use/devices/) is enough.
 
 ```bash
 clos-server requests               # who asks to join
-clos-server accept 3FA9-C27B       # let them in
-clos-server refuse 3FA9-C27B       # or not; also removes someone who is in
+clos-server accept 3FA9-C27B-K0QM-7XTD  # let them in
+clos-server refuse 3FA9-C27B-K0QM-7XTD  # or not; also removes someone who is in
 clos-server refuse --all           # refuse all those who wait
 clos-server members                # who is in, and who was refused
 ```
@@ -50,7 +51,7 @@ Give these the same settings as the relay (`--config`, or `--data`), like its
 Let your own request in from the server, as an **operator**:
 
 ```bash
-clos-server accept 3FA9-C27B --operator
+clos-server accept 3FA9-C27B-K0QM-7XTD --operator
 ```
 
 Clos then tells you when someone asks to join. **Settings › Who uses the

@@ -1,0 +1,4 @@
+RESULT event(Installed(cur,v,f)) ==> event(Released(v,linux,f)) && v ≥ cur + 1 is false.
+RESULT event(InstalledLate(cur,v,f)) ==> (event(Released(v,linux,f)) || event(ReleasedLate(v,linux,f))) && v ≥ cur + 1 is false.
+RESULT event(InstalledLate(cur,v,f)) ==> event(ReleasedLate(v,linux,f)) is false.
+RESULT not event(Done) is false.

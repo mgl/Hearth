@@ -180,7 +180,7 @@ impl SessionStore {
         let to = &bundle.signed_prekey;
         let session = Session {
             seal: session_seal(&r.sk),
-            ratchet: Ratchet::init_initiator(r.sk, to.key, r.ad)?,
+            ratchet: Ratchet::init_initiator(*r.sk, to.key, r.ad)?,
             pending: Some(Box::new(Pending {
                 header: r.header,
                 key: to.key,
@@ -248,7 +248,7 @@ impl SessionStore {
         }
         let r = x3dh::respond(me, prekeys, &prekey)?;
         let seal = session_seal(&r.sk);
-        let mut ratchet = Ratchet::init_responder(r.sk, r.spk, r.ad);
+        let mut ratchet = Ratchet::init_responder(*r.sk, r.spk, r.ad);
         let plain = ratchet.decrypt(&msg)?;
         prekeys.consume(&prekey);
         let session = Session {

@@ -1,0 +1,5 @@
+RESULT not attacker(link[]) is false.
+RESULT not attacker(gsec[]) is false.
+RESULT event(LetIn(grp,x)) ==> x = dave[] is false.
+RESULT event(Took(grp,from,s)) ==> from = ann[] && event(Sent(ann[],grp,dave[],s)) is false.
+RESULT not event(Took(grp,from,s)) is false.

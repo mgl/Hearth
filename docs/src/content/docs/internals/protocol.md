@@ -30,9 +30,9 @@ protocols. Neither names the app.
 Each connection proves the key of its device:
 
 - **Desktop apps** pin the relay's Ed25519 certificate on first use, and sign a
-  value exported from the TLS session (`EXPORTER-clos-auth-v1`).
+  value exported from the TLS session (`EXPORTER-hearth-auth-v1`).
 - **Browsers** check the relay with the Web PKI or pinned certificate hashes,
-  and sign a nonce of the relay with what they checked (`clos-web-auth-v1`).
+  and sign a nonce of the relay with what they checked (`hearth-web-auth-v2`).
 
 A new connection of a device replaces the old one, which receives `Replaced`.
 

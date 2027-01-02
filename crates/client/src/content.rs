@@ -153,26 +153,26 @@ impl GroupState {
     }
 
     /// Whether `from`, an administrator of `old`, may have made this state
-    /// of it: those named before them are still administrators, unless one of
-    /// them changed the group since. One who is no longer can be named again.
+    /// of it: those named before them are as they were, but that one who is
+    /// no longer an administrator can be named again. What one of those did
+    /// since is taken from that one alone, and this state waits for it
+    /// ([`crate::group::Group::receive`]): nobody tells for another that they
+    /// changed the group, or left the role.
     pub fn respects(&self, old: &Self, from: &IdentityKey) -> bool {
         admins::respects(&self.admins, &old.admins, from)
     }
 
-    /// `who` left on their own. An administrator who does counts it as a
-    /// change of theirs, wherever it is noted, and a group left without any
-    /// has its first member for administrator.
+    /// `who` left on their own. An administrator gives the role up first, by
+    /// a change of their own ([`crate::group::GroupEdit::Admin`]): one who did
+    /// not stays, for nobody does it for them.
     pub fn depart(&mut self, who: &IdentityKey) -> bool {
+        if self.rank(who).is_some() {
+            return false;
+        }
         let before = self.members.len();
         self.members.retain(|m| m != who);
         self.holders.remove(who);
         self.bots.retain(|b| b.id != *who);
-        admins::leave(&mut self.admins, who);
-        if self.active().next().is_none()
-            && let Some(first) = self.heir(who)
-        {
-            self.set_admin(first, true);
-        }
         self.members.len() < before
     }
 
@@ -203,8 +203,8 @@ impl GroupState {
         person.or_else(|| others().next()).copied()
     }
 
-    /// Whether it changed anything. A bot alone with others takes the group
-    /// over as a person would: nobody is left to say what it reads.
+    /// Whether it changed anything. A bot that takes the group over is one no
+    /// more: nobody is left to say what it reads.
     pub fn set_admin(&mut self, id: IdentityKey, active: bool) -> bool {
         self.bots.retain(|b| !active || b.id != id);
         admins::set(&mut self.admins, id, active)
@@ -694,11 +694,14 @@ mod tests {
     }
 
     #[test]
-    fn those_named_before_go_only_by_their_own_doing() {
+    fn those_named_before_are_as_they_were_for_who_comes_after() {
         let old = state(&[admin(*ANN, 4, true), admin(*BOB, 1, true)]);
         let new = |ann: Admin| state(&[ann, admin(*BOB, 2, true)]);
         assert!(new(admin(*ANN, 4, true)).respects(&old, &BOB));
-        assert!(new(admin(*ANN, 5, false)).respects(&old, &BOB), "she left");
+        // what she did, she alone tells
+        assert!(!new(admin(*ANN, 5, true)).respects(&old, &BOB));
+        assert!(!new(admin(*ANN, 5, false)).respects(&old, &BOB));
+        assert!(!new(admin(*ANN, 3, true)).respects(&old, &BOB));
         assert!(!new(admin(*ANN, 4, false)).respects(&old, &BOB));
         assert!(!new(admin(*EVE, 9, true)).respects(&old, &BOB));
         assert!(!state(&[]).respects(&old, &BOB));
@@ -713,7 +716,8 @@ mod tests {
             admin(*EVE, 1, true),
             admin(*BOB, 1, true),
         ]);
-        assert!(demoted.respects(&old, &BOB), "by Ann, before Bob's change");
+        assert!(!demoted.respects(&old, &BOB), "Ann did, and Bob tells");
+        assert!(demoted.respects(&old, &ANN));
         let without = state(&[admin(*ANN, 4, false), admin(*BOB, 1, true)]);
         assert!(new(admin(*ANN, 4, true)).respects(&without, &BOB), "again");
         let alone = state(&[admin(*ANN, 5, true)]);
@@ -721,16 +725,16 @@ mod tests {
     }
 
     #[test]
-    fn a_group_always_has_an_administrator() {
-        let mut s = state(&[admin(*ANN, 4, true)]);
-        assert!(!s.depart(&[9; 32]) && s.admins == [admin(*ANN, 4, true)]);
-        assert!(s.depart(&EVE) && s.members == [*ANN, *BOB]);
-        assert!(s.depart(&ANN));
-        assert_eq!(s.admins, [admin(*ANN, 5, false), admin(*BOB, 0, true)]);
-        assert!(s.depart(&BOB) && s.members.is_empty());
+    fn nobody_leaves_for_an_administrator() {
         let mut s = state(&[admin(*ANN, 4, true), admin(*BOB, 1, true)]);
-        assert!(s.depart(&BOB) && s.admins[1] == admin(*BOB, 2, false));
-        assert_eq!(s.active().count(), 1);
+        let first = s.clone();
+        assert!(!s.depart(&[9; 32]) && !s.depart(&ANN) && !s.depart(&BOB));
+        assert_eq!(s, first);
+        assert!(s.depart(&EVE) && s.members == [*ANN, *BOB]);
+        // once he gave the role up
+        assert!(s.set_admin(*BOB, false));
+        assert!(s.depart(&BOB) && s.members == [*ANN]);
+        assert_eq!(s.admins, [admin(*ANN, 4, true), admin(*BOB, 1, false)]);
         assert!(
             !s.set_admin(*EVE, false) && s.admins.len() == 2,
             "never one"
@@ -744,11 +748,9 @@ mod tests {
         s.bots = [*BOB, *EVE].map(BotAccess::limited).to_vec();
         s.set_admin(*BOB, false);
         assert_eq!(bots(&s), [*BOB, *EVE]);
+        assert_eq!(s.heir(&ANN), Some(*BOB), "nobody else is there");
         assert!(s.depart(&BOB));
         assert_eq!(bots(&s), [*EVE]);
-        // nobody else is left
-        assert!(s.depart(&ANN));
-        assert!(s.active().eq([&*EVE]) && s.bots.is_empty());
 
         let mut s = state(&[admin(*ANN, 1, true)]);
         s.bots = [*BOB, *EVE].map(BotAccess::limited).to_vec();

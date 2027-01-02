@@ -212,6 +212,15 @@ impl GroupState {
         *hash.first_chunk().expect("it is longer")
     }
 
+    /// Whether every member reads what the sender keys of this name seal.
+    /// If not, some member has the secret of the group without these keys.
+    pub fn all_read(&self, key: &GroupId) -> bool {
+        let sealed = self.channels.iter().filter(|c| self.key_of(c) == *key);
+        let mut sealed = sealed.peekable();
+        // those of a channel that is gone seal nothing
+        sealed.peek().is_none() || sealed.all(|c| self.readers(c).count() == self.members.len())
+    }
+
     /// All the names of sender keys in this group.
     pub fn keys(&self) -> BTreeSet<GroupId> {
         let channels = self.channels.iter().map(|c| self.key_of(c));

@@ -157,7 +157,5 @@ pub(super) async fn enter<R: AsyncRead + Unpin>(
 
 /// Spend `token`: as of when it is good, if it is.
 pub(super) async fn check(shared: &Arc<Shared>, token: Token) -> Option<u64> {
-    let shared = shared.clone();
-    let check = move || shared.members.enter(token);
-    tokio::task::spawn_blocking(check).await.ok()?
+    crate::cluster::front::enter(shared, token).await
 }

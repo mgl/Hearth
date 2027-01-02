@@ -14,6 +14,8 @@ pub(super) struct Door {
     waiting: u32,
     /// What to say once connected: a request, its name and its note.
     asks: Option<(String, String)>,
+    /// The user was told that the relay's entries did not match its key.
+    doubted: bool,
 }
 
 impl Engine {
@@ -93,6 +95,19 @@ impl Engine {
                 "The relay did not take your request: %{error}",
                 error = format!("{code:?}")
             )),
+        }
+    }
+
+    /// The relay answered a request for entries with some that are not of the
+    /// key it had told our anonymous connection: it may look for whose that
+    /// connection is. Told once, however often it happens.
+    pub(super) fn entries_doubted(&mut self) {
+        if !std::mem::replace(&mut self.door.doubted, true) {
+            self.error(text!(
+                "This private relay gave two different keys for the same thing. Clos did not \
+                 go on: what you send waits. If you see this again, whoever runs the relay may \
+                 be trying to tell which connections are yours."
+            ));
         }
     }
 
@@ -188,6 +203,25 @@ mod tests {
             _ => None,
         };
         events.filter_map(door).collect()
+    }
+
+    #[tokio::test]
+    async fn entries_that_do_not_match_the_key_told_are_told_once() {
+        let mut b = Bench::new("doubted");
+        let errors = |b: &Bench| {
+            let events = std::iter::from_fn(|| b.events.try_recv().ok());
+            events.filter(|e| matches!(e, Event::Error(_))).count()
+        };
+        assert_eq!(errors(&b), 0);
+        // from the connection that signed in, or from the other
+        b.e.anon_event(NetEvent::EntriesDoubted);
+        assert_eq!(errors(&b), 1);
+        b.e.anon_event(NetEvent::EntriesDoubted);
+        b.e.net_event(NetEvent::EntriesDoubted);
+        assert_eq!(errors(&b), 0);
+        let mut b = Bench::new("doubted-signed-in");
+        b.e.net_event(NetEvent::EntriesDoubted);
+        assert_eq!(errors(&b), 1);
     }
 
     #[tokio::test]
