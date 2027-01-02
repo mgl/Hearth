@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn link_dialog(
         &self,
         dialog: Dialog,

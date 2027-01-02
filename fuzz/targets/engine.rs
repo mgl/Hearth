@@ -3,22 +3,22 @@
 //! groups, history and voice channels stay sound (`Bench::check`).
 #![no_main]
 
-use hearth_client::commands::{BotCommand, Kind, Opt};
-use hearth_client::fuzz::{
+use clos_client::commands::{BotCommand, Kind, Opt};
+use clos_client::fuzz::{
     Admin, Beat, Bench, BotAccess, Card, Change, DirectContent, FileRef, GroupContent, GroupDelta,
     GroupState, Message, Own, Part, Said, Wish,
 };
-use hearth_client::parts::{
+use clos_client::parts::{
     Act, ActOn, Answer, Button, Card as Around, Choice, Does, Field, Form, Look, Menu, Parts,
     Question, Row,
 };
-use hearth_client::{
+use clos_client::{
     Access, Audience, Callers, Channel, Command, ConvAlerts, ConvId, GroupId, GroupInvite,
     IdentityKey, Inviters, Pin, Presence, Preview, Privacy, Reply, Role, Sharing, Status, Tell,
 };
-use hearth_crypto::media::{MediaKey, ProofKey};
-use hearth_crypto::sender_key::OwnSenderKey;
-use hearth_proto::encode;
+use clos_crypto::media::{MediaKey, ProofKey};
+use clos_crypto::sender_key::OwnSenderKey;
+use clos_proto::encode;
 use libfuzzer_sys::{Corpus, fuzz_target};
 use std::cell::RefCell;
 use std::collections::HashMap;

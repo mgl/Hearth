@@ -19,7 +19,7 @@ use crate::limits::TokenBucket;
 use crate::members::Member;
 use anyhow::Result;
 use bytes::{BufMut, Bytes};
-use hearth_proto::{
+use clos_proto::{
     ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, Pass, PrekeyBundle, PublicKey,
     Recipient, Record, RecordSlot, SignedPrekey, Tag, WakeAddress, now_millis,
 };
@@ -823,12 +823,12 @@ impl Store {
         let mut threads = Vec::new();
         for share in shares {
             let (tx, ops) = mpsc::channel();
-            spawn("hearth-store", Box::new(move || work(share, &ops)))?;
+            spawn("clos-store", Box::new(move || work(share, &ops)))?;
             threads.push(tx);
         }
         let (sync, waiting) = mpsc::channel();
         let synced = kv.clone();
-        spawn("hearth-sync", Box::new(move || syncs(&synced, &waiting)))?;
+        spawn("clos-sync", Box::new(move || syncs(&synced, &waiting)))?;
         Ok(Self {
             kv,
             counts,
@@ -1080,7 +1080,7 @@ pub fn replace(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use hearth_proto::{DSA_PUBLIC, KEM_PUBLIC, SIGNATURE, Signature};
+    use clos_proto::{DSA_PUBLIC, KEM_PUBLIC, SIGNATURE, Signature};
 
     const A: IdentityKey = [1; 32];
     const B: IdentityKey = [2; 32];
@@ -1127,8 +1127,8 @@ pub(crate) mod tests {
     }
 
     pub fn temp_dir() -> std::path::PathBuf {
-        let name: [u8; 8] = hearth_crypto::prims::random();
-        std::env::temp_dir().join(format!("hearth-store-{}", crate::hex(&name)))
+        let name: [u8; 8] = clos_crypto::prims::random();
+        std::env::temp_dir().join(format!("clos-store-{}", crate::hex(&name)))
     }
 
     /// All of a store in one share, in memory.

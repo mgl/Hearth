@@ -17,7 +17,7 @@ const HEIGHT: f32 = 574.; // a wide picture, under the title bar
 
 /// The content of such a window.
 pub(super) struct Detached {
-    app: WeakEntity<HearthApp>,
+    app: WeakEntity<ClosApp>,
     of: Shown,
     focus: FocusHandle,
 }
@@ -52,12 +52,12 @@ fn options(title: SharedString, cx: &App) -> WindowOptions {
         }),
         window_decorations: Some(WindowDecorations::Client),
         window_min_size: Some(size(px(240.), px(160.))),
-        app_id: Some("app.hearth.Hearth".into()),
+        app_id: Some("app.clos.Clos".into()),
         ..TitleBar::window_options()
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Show a video in a window of its own, until that is closed.
     pub(super) fn detach(&mut self, of: Shown, cx: &mut Context<Self>) {
         if self.stage.detached.contains_key(&of) {

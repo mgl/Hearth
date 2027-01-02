@@ -1,7 +1,7 @@
 //! One app on two relays: a profile for each, open at once, with an identity
 //! of its own and the same settings.
 
-use hearth_client::*;
+use clos_client::*;
 use std::time::Duration;
 
 async fn wait<T>(h: &ClientHandle, what: &str, mut f: impl FnMut(Event) -> Option<T>) -> T {
@@ -17,8 +17,8 @@ async fn wait<T>(h: &ClientHandle, what: &str, mut f: impl FnMut(Event) -> Optio
         .unwrap_or_else(|_| panic!("timeout waiting for {what}"))
 }
 
-async fn relay(name: &str) -> hearth_server::ServerHandle {
-    hearth_server::start(hearth_server::Config {
+async fn relay(name: &str) -> clos_server::ServerHandle {
+    clos_server::start(clos_server::Config {
         name: name.into(),
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
@@ -59,7 +59,7 @@ async fn open(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_app_is_on_two_relays() {
     let relays = [relay("Chess club").await, relay("Family").await];
-    let root = std::env::temp_dir().join(format!("hearth-several-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("clos-several-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let all = Profiles::new(&root);
     let names = [String::new(), Profiles::fresh()];

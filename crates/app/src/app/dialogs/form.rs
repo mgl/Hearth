@@ -1,7 +1,7 @@
 //! The questions of a bot.
 
 use super::*;
-use hearth_client::parts::{ActOn, Form, MAX_VALUE};
+use clos_client::parts::{ActOn, Form, MAX_VALUE};
 
 enum Answer {
     Line(Entity<InputState>),
@@ -25,7 +25,7 @@ impl FormDialog {
         bot: IdentityKey,
         form: Form,
         window: &mut Window,
-        cx: &mut Context<HearthApp>,
+        cx: &mut Context<ClosApp>,
     ) -> Self {
         let answers = form.questions.iter().map(|q| {
             let (hint, value) = (q.hint.clone(), q.value.clone());
@@ -36,7 +36,7 @@ impl FormDialog {
                         .placeholder(hint)
                         .default_value(value)
                 })),
-                false => Answer::Line(HearthApp::text_input(hint, Some(value), window, cx)),
+                false => Answer::Line(ClosApp::text_input(hint, Some(value), window, cx)),
             }
         });
         Self {
@@ -57,7 +57,7 @@ impl FormDialog {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn form_dialog(
         &self,
         dialog: Dialog,

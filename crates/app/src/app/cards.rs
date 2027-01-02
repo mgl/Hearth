@@ -4,11 +4,11 @@
 
 use super::dialogs::{FormDialog, color_of_role};
 use super::*;
-use gpui::Anchor;
-use gpui_component::popover::Popover;
-use hearth_client::parts::{
+use clos_client::parts::{
     Act, ActOn, Answer, Button as Part, Card, Does, Field, Form, Look, Menu, Row,
 };
+use gpui::Anchor;
+use gpui_component::popover::Popover;
 use std::time::Duration;
 
 /// A bot that is on says at once that it got what we did.
@@ -91,7 +91,7 @@ fn shown(menu: &Menu, chosen: &BTreeSet<String>) -> String {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Do this with the parts of a message, or with a form that its bot asked
     /// for since.
     pub(super) fn act(
@@ -452,7 +452,7 @@ impl HearthApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_client::parts::Choice;
+    use clos_client::parts::Choice;
 
     #[test]
     fn a_menu_takes_no_more_than_it_may() {

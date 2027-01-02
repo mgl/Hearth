@@ -11,7 +11,7 @@
 //!    today. It has everything at once: the messages too.
 //! 3. Raise [`VERSION`], and add `n => known::<v<n>::State>()` to [`format`].
 //! 4. Record the new format: run
-//!    `HEARTH_BLESS=1 cargo test -p hearth-client --lib formats`. The tests
+//!    `CLOS_BLESS=1 cargo test -p clos-client --lib formats`. The tests
 //!    then make sure that it opens for good.
 //!
 //! Variants added at the end of an enum leave what was written readable: skip
@@ -21,7 +21,7 @@ use super::State;
 use super::history::{PageId, Pages};
 use crate::api::{ConvId, MessageView, MsgId};
 use anyhow::Result;
-use hearth_crypto::session::Shelf;
+use clos_crypto::session::Shelf;
 use serde::de::DeserializeOwned;
 use std::collections::VecDeque;
 

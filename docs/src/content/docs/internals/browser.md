@@ -13,7 +13,7 @@ WebGL2 without it.
 [Build from source](../../contribute/build/#browser-client) has the commands.
 The output is in `web/`: the page and its scripts, the wasm modules under
 `web/pkg/`, and a maximum-compression `.br` and `.gz` copy of each file, made
-by `hearth-web compress`.
+by `clos-web compress`.
 
 The parts that cannot be Rust are in TypeScript, in `web/src/`:
 
@@ -28,7 +28,7 @@ To check them alone, after a first build: `pnpm exec tsc -p web/src --noEmit`.
 
 ## Voice
 
-The browser runs the same `hearth-voice`
+The browser runs the same `clos-voice`
 crate as the desktop: libopus 1.6 compiled to wasm with SIMD, with DRED, LBRR
 and OSCE (LACE and NoLACE).
 
@@ -68,7 +68,7 @@ the others send.
 	<li>Relay</li>
 </ol>
 
-The server must allow it: `hearth-web serve` sends
+The server must allow it: `clos-web serve` sends
 `Permissions-Policy: camera=(self), display-capture=(self), microphone=(self)`.
 See [Video](../video/) for the rest.
 

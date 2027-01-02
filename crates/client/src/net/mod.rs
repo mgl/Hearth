@@ -29,9 +29,9 @@ use crate::rt::{self, MaybeSend, MaybeSync};
 use crate::transfer::Pace;
 use anyhow::{Context, Result, anyhow};
 use bytes::Bytes;
+use clos_crypto::Identity;
+use clos_proto::*;
 use entries::Entries;
-use hearth_crypto::Identity;
-use hearth_proto::*;
 pub use link::PathStats;
 use link::{ByteSink, ByteSource, Link};
 use parking_lot::{Mutex, RwLock};
@@ -64,7 +64,7 @@ pub enum NetEvent {
         /// The X25519 key of the signed prekey that the relay has for us.
         signed_prekey: Option<[u8; 32]>,
         /// The pass that it takes for ours.
-        pass: Option<hearth_proto::Pass>,
+        pass: Option<clos_proto::Pass>,
         max_file: u64,
         /// Seconds.
         keep_messages: u64,
@@ -99,9 +99,9 @@ pub enum NetEvent {
 #[derive(Debug, Default)]
 pub struct Waking {
     /// What an address must be made for; `None` if it wakes nobody.
-    pub key: Option<hearth_proto::WakeKey>,
+    pub key: Option<clos_proto::WakeKey>,
     /// The address that it has.
-    pub at: Option<Box<hearth_proto::WakeAddress>>,
+    pub at: Option<Box<clos_proto::WakeAddress>>,
 }
 
 /// Receives media datagrams (on the network task).
@@ -553,7 +553,7 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
             }
             net.down();
             net.pending.lock().clear();
-            let random = u16::from_be_bytes(hearth_crypto::prims::random());
+            let random = u16::from_be_bytes(clos_crypto::prims::random());
             let wait = (reason != REPLACED).then(|| retry.after(started.elapsed(), random));
             let _ = events.send(NetEvent::Offline {
                 retry_in_ms: wait,
@@ -1151,7 +1151,7 @@ mod tests {
             let net = Arc::new(Net::anonymous(ProxySettings::default(), signed.clone()));
             net.set_target(&relay("a"), None);
             let cfg = net.target.lock().clone().unwrap();
-            let issuer = hearth_crypto::token::Issuer::generate().unwrap();
+            let issuer = clos_crypto::token::Issuer::generate().unwrap();
             let key = issuer.public();
             let (mut there, mut events, _run) =
                 greeted(&net, cfg.clone(), ServerMsg::Entry { key });

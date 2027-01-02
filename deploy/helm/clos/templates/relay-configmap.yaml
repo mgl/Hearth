@@ -1,0 +1,12 @@
+{{- if .Values.relay.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "clos.fullname" . }}-relay
+  labels:
+    {{- include "clos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+data:
+  relay.toml: |
+    {{- .Values.relay.config | nindent 4 }}
+{{- end }}

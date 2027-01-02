@@ -1,7 +1,7 @@
 //! Dialogs about the profile: its passphrase, its backups.
 
 use super::*;
-use hearth_client::{BackupKey, DailyBackup};
+use clos_client::{BackupKey, DailyBackup};
 use std::path::PathBuf;
 
 /// What a passphrase is for.
@@ -36,7 +36,7 @@ fn secret(placeholder: Cow<'static, str>, window: &mut Window, cx: &mut App) -> 
     })
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Ask for a passphrase: that of the profile, or of backups to make.
     pub(in crate::app) fn open_passphrase(
         &mut self,

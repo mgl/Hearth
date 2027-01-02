@@ -3,10 +3,10 @@
 //! This is what people write bots against: a field is added, never renamed.
 //! Places and messages are given as text that the program sends back as it is.
 
-use hearth_client::commands::{self, BotCommand, Opt};
-use hearth_client::parts::{self, ActOn, Does};
-use hearth_client::{ConvId, IdentityKey, MsgId, identity_to_string, parse_identity};
-use hearth_proto::hex;
+use clos_client::commands::{self, BotCommand, Opt};
+use clos_client::parts::{self, ActOn, Does};
+use clos_client::{ConvId, IdentityKey, MsgId, identity_to_string, parse_identity};
+use clos_proto::hex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -771,7 +771,7 @@ mod tests {
     }
 
     /// Bots rely on these names: every kit is tested with what is recorded
-    /// here (`HEARTH_BLESS=1` to record it again).
+    /// here (`CLOS_BLESS=1` to record it again).
     #[test]
     fn what_programs_are_told() {
         let conv = ConvId::Group([0xab; 16]);
@@ -953,7 +953,7 @@ mod tests {
         ];
         let lines = all.map(|t| serde_json::to_string(&t).unwrap() + "\n");
         let file = folder().join("told.jsonl");
-        if std::env::var_os("HEARTH_BLESS").is_some() {
+        if std::env::var_os("CLOS_BLESS").is_some() {
             std::fs::write(&file, lines.concat()).unwrap();
         }
         let recorded = std::fs::read_to_string(&file).unwrap();

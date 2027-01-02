@@ -174,7 +174,7 @@ impl Render for ProxyForm {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn proxy_form(
         &self,
         button: bool,

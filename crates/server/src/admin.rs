@@ -1,4 +1,4 @@
-//! How the commands of the operator (`hearth-server status`, ...) speak to the
+//! How the commands of the operator (`clos-server status`, ...) speak to the
 //! relay that runs: over the machine's own network, with a secret that the
 //! relay writes in its data folder at each start. Who can read that folder has
 //! the keys of the relay anyway. Nothing is open to other machines.
@@ -10,8 +10,8 @@ use crate::health::{self, Status};
 use crate::store::{replace, write_private};
 use crate::{Shared, alerts, members};
 use anyhow::{Context, Result, bail};
-use hearth_crypto::prims::random;
-use hearth_proto::{Decision, Maintenance, MemberInfo, hex, short_code};
+use clos_crypto::prims::random;
+use clos_proto::{Decision, Maintenance, MemberInfo, hex, short_code};
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -115,7 +115,7 @@ fn find<'a>(all: &'a [MemberInfo], code: &str) -> Result<&'a MemberInfo> {
     let mut found = all.iter().filter(|m| plain(&short_code(&m.id)) == code);
     match (found.next(), found.next()) {
         (Some(m), None) => Ok(m),
-        (None, _) => bail!("nobody has this code: `hearth-server members` shows them"),
+        (None, _) => bail!("nobody has this code: `clos-server members` shows them"),
         _ => bail!("two people have this code: answer in the app"),
     }
 }
@@ -236,7 +236,7 @@ pub fn back_up(config: &Config, to: &Path) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_proto::Standing;
+    use clos_proto::Standing;
 
     #[test]
     fn a_code_names_one_person_however_it_is_typed() {

@@ -2,7 +2,7 @@
 //! port forwarder, where nothing answers over UDP. They must fall back to
 //! TLS/TCP, then message and call (with E2E media both ways) as usual.
 
-use hearth_client::*;
+use clos_client::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -11,7 +11,7 @@ fn tmp() -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    std::env::temp_dir().join(format!("hearth-tcp-{n:x}"))
+    std::env::temp_dir().join(format!("clos-tcp-{n:x}"))
 }
 
 fn start(server: &str) -> ClientHandle {
@@ -56,7 +56,7 @@ async fn tcp_only_forwarder(to: std::net::SocketAddr) -> std::net::SocketAddr {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn falls_back_to_tcp_when_udp_is_blocked() {
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })

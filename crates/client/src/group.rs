@@ -8,8 +8,8 @@ use crate::api::{ConvAlerts, MAX_BANNED, MAX_CHANNELS, MAX_MEMBERS, MAX_ROLES, M
 use crate::content::GroupState;
 use crate::delta::GroupDelta;
 use crate::rights::{Access, BotAccess, Channel, Role, RoleId, Room};
-use hearth_crypto::prims::random;
-use hearth_proto::IdentityKey;
+use clos_crypto::prims::random;
+use clos_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -24,7 +24,7 @@ const EARLY_MAX: usize = 16;
 /// States kept to apply to them what changed since ([`Group::changed_by`]).
 const BEFORE_MAX: usize = 3;
 /// Bytes of a group at most, for who joins gets all of it in one message
-/// ([`hearth_proto::MAX_PAYLOAD`]), beside the keys that may come with it.
+/// ([`clos_proto::MAX_PAYLOAD`]), beside the keys that may come with it.
 /// 1,000 members with three roles each, 100 channels and 500 bans fit.
 pub const STATE_MAX: usize = 118 << 10;
 

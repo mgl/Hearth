@@ -5,15 +5,15 @@
 //
 //   node scripts/web-bench.cjs URL [out-dir]
 //
-// URL serves web/ (`hearth-web serve`); no relay is needed. With out-dir
-// (or HEARTH_BENCH_DIR) the results go to <dir>/web.json for perf-report.cjs.
+// URL serves web/ (`clos-web serve`); no relay is needed. With out-dir
+// (or CLOS_BENCH_DIR) the results go to <dir>/web.json for perf-report.cjs.
 'use strict';
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 
 const url = process.argv[2];
-const outDir = process.argv[3] || process.env.HEARTH_BENCH_DIR;
+const outDir = process.argv[3] || process.env.CLOS_BENCH_DIR;
 if (!url) {
   console.error('usage: web-bench.cjs URL [out-dir]');
   process.exit(2);

@@ -4,11 +4,11 @@
 use super::settings::{card, row};
 use super::*;
 
-const SITE: &str = "https://mgl.github.io/Hearth/";
-const SOURCE: &str = "https://github.com/mgl/hearth";
+const SITE: &str = "https://mgl.github.io/clos/";
+const SOURCE: &str = "https://github.com/mgl/clos";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn about_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         v_flex()
             .gap_4()
@@ -35,7 +35,7 @@ impl HearthApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn updates_rows(&self, p: Pal, cx: &mut Context<Self>) -> Vec<Div> {
-        if !hearth_client::update::ENABLED {
+        if !clos_client::update::ENABLED {
             let help = t!("It was built from the source code, and never looks for a new one.");
             let see = Button::new("versions")
                 .label(t!("See the versions"))
@@ -65,7 +65,7 @@ impl HearthApp {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// The browser has them in its console.
     #[cfg(target_arch = "wasm32")]
     fn log_rows(&self, _: Pal, _: &mut Context<Self>) -> Vec<AnyElement> {
@@ -74,7 +74,7 @@ impl HearthApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn log_rows(&self, p: Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use hearth_client::logs;
+        use clos_client::logs;
         let Some(file) = logs::file() else {
             return Vec::new();
         };
@@ -142,7 +142,7 @@ fn update_state(p: Pal) -> Div {
     }
     let check = |label| button(label).on_click(|_, _, cx| updates::look_now(cx));
     match look {
-        // as soon as Hearth starts
+        // as soon as Clos starts
         Look::NotYet => row(t!("Not checked yet"), checked, check(t!("Check now")), p),
         Look::Now => row(
             t!("Looking for a new version…"),

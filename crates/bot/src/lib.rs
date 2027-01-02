@@ -1,4 +1,4 @@
-//! `hearth-bot`: a member of Clos whose words come from a program.
+//! `clos-bot`: a member of Clos whose words come from a program.
 //!
 //! The bot has an identity of its own and runs on its owner's machine, as an
 //! app without a window: the relay sees one more person, and reads nothing.

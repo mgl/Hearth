@@ -1,17 +1,17 @@
 # A single-host Clos deployment with its observability stack:
 #   relay ──OTLP──> OpenTelemetry Collector ──> Prometheus <── Grafana
-#   web (optional profile): the browser client, served by hearth-web
+#   web (optional profile): the browser client, served by clos-web
 #
 #   GRAFANA_ADMIN_PASSWORD=... docker compose up -d
 #   docker compose --profile web up -d     # also serve the web client
 #
 # Grafana (dashboard "Clos relay") and Prometheus listen on localhost only:
 # http://localhost:3000 and http://localhost:9090.
-name: hearth
+name: clos
 
 services:
   relay:
-    image: ${HEARTH_RELAY_IMAGE:-ghcr.io/mgl/hearth-relay:latest}
+    image: ${CLOS_RELAY_IMAGE:-ghcr.io/mgl/clos-relay:latest}
     restart: unless-stopped
     # a stable `instance` label on the metrics across container re-creations
     hostname: relay
@@ -20,19 +20,19 @@ services:
       - "7443:7443/tcp"
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=${HEARTH_ENVIRONMENT:-production}
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=${CLOS_ENVIRONMENT:-production}
       OTEL_METRIC_EXPORT_INTERVAL: "15000"
       # settings to change, from the shell or an .env file; any other one of
       # crates/server/relay.toml can be added here
-      HEARTH_NAME:
-      HEARTH_LOG_LEVEL:
-      HEARTH_MESSAGES_STORAGE:
-      HEARTH_FILES_MAX_SIZE:
-      HEARTH_FILES_STORAGE:
-      HEARTH_FILES_KEEP:
-      HEARTH_FILES_DAILY_UPLOAD:
-      HEARTH_ALERTS_URL:
-      HEARTH_ALERTS_FORMAT:
+      CLOS_NAME:
+      CLOS_LOG_LEVEL:
+      CLOS_MESSAGES_STORAGE:
+      CLOS_FILES_MAX_SIZE:
+      CLOS_FILES_STORAGE:
+      CLOS_FILES_KEEP:
+      CLOS_FILES_DAILY_UPLOAD:
+      CLOS_ALERTS_URL:
+      CLOS_ALERTS_FORMAT:
     volumes:
       - relay-data:/data
     read_only: true
@@ -42,13 +42,13 @@ services:
 
   web:
     profiles: [web]
-    image: ${HEARTH_WEB_IMAGE:-ghcr.io/mgl/hearth-web:latest}
+    image: ${CLOS_WEB_IMAGE:-ghcr.io/mgl/clos-web:latest}
     restart: unless-stopped
     ports:
-      - "${HEARTH_WEB_PORT:-8080}:8080"
+      - "${CLOS_WEB_PORT:-8080}:8080"
     environment:
       # host:port of the relay as browsers reach it; empty: <page host>:7443
-      HEARTH_WEB_RELAY: ${HEARTH_WEB_RELAY:-}
+      CLOS_WEB_RELAY: ${CLOS_WEB_RELAY:-}
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -73,7 +73,7 @@ services:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
-      - ../helm/hearth/rules/hearth-relay.rules.yaml:/etc/prometheus/rules/hearth-relay.rules.yaml:ro
+      - ../helm/clos/rules/clos-relay.rules.yaml:/etc/prometheus/rules/clos-relay.rules.yaml:ro
       - prometheus-data:/prometheus
 
   grafana:
@@ -86,10 +86,10 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/hearth-relay.json
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/clos-relay.json
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ../helm/hearth/dashboards:/var/lib/grafana/dashboards:ro
+      - ../helm/clos/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus]
 

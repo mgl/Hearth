@@ -8,9 +8,9 @@ use crate::app::{About, COMMAND_KEY, Kept, Left, Quit, Relays, ToRead, Was, ring
 use crate::i18n::say;
 use crate::tray::{self, Tray};
 use crate::{Launch, daily, updates};
+use clos_client::*;
 use gpui::*;
 use gpui_component::Root;
-use hearth_client::*;
 use rust_i18n::t;
 use std::time::Duration;
 

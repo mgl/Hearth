@@ -30,7 +30,7 @@ translate() {
     CARGO_TARGET_DIR="$root/target/charon" "$charon" cargo --preset=aeneas \
       --dest-file="$work/$crate.llbc" "$@")
   "$aeneas" -backend lean -split-files -loops-to-rec -no-progress-bar \
-    -namespace "hearth_$crate" -dest "$lean" -subdir "/Hearth/$module" "$work/$crate.llbc"
+    -namespace "clos_$crate" -dest "$lean" -subdir "/Clos/$module" "$work/$crate.llbc"
 }
 
 translate proto Proto \

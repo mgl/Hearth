@@ -156,7 +156,7 @@ impl ToRead for GroupView {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn notify_call(
         &mut self,
         call: CallId,

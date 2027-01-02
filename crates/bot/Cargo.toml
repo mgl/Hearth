@@ -1,5 +1,5 @@
 [package]
-name = "hearth-bot"
+name = "clos-bot"
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -10,14 +10,14 @@ description = "Runs a Clos bot: a script in any language, webhooks, or both."
 path = "src/lib.rs"
 
 [[bin]]
-name = "hearth-bot"
+name = "clos-bot"
 path = "src/main.rs"
 
 [dependencies]
 # without audio nor video: a bot needs no sound card nor graphics card
-hearth-client = { path = "../client", default-features = false }
-hearth-crypto.workspace = true
-hearth-proto.workspace = true
+clos-client = { path = "../client", default-features = false }
+clos-crypto.workspace = true
+clos-proto.workspace = true
 anyhow.workspace = true
 bytes.workspace = true
 clap.workspace = true
@@ -38,7 +38,7 @@ time = { version = "0.3", features = ["formatting"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [dev-dependencies]
-hearth-server = { path = "../server" }
+clos-server = { path = "../server" }
 
 [lints]
 workspace = true

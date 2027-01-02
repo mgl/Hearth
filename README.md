@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="crates/app/icons/hearth.svg" width="96" alt="">
+<img src="crates/app/icons/clos.svg" width="96" alt="">
 
 # Clos
 
@@ -9,10 +9,10 @@
 Channels, voice rooms and screen sharing, encrypted end to end.<br>
 No account, no ID to show, and the server can be yours.
 
-[Website](https://mgl.github.io/Hearth/) · [Quick start](https://mgl.github.io/Hearth/start/quick-start/) · [Documentation](https://mgl.github.io/Hearth/start/why/) · [Security](https://mgl.github.io/Hearth/security/overview/) · [Roadmap](ROADMAP.md)
+[Website](https://mgl.github.io/clos/) · [Quick start](https://mgl.github.io/clos/start/quick-start/) · [Documentation](https://mgl.github.io/clos/start/why/) · [Security](https://mgl.github.io/clos/security/overview/) · [Roadmap](ROADMAP.md)
 
-[![CI](https://github.com/mgl/hearth/actions/workflows/ci.yml/badge.svg)](https://github.com/mgl/hearth/actions/workflows/ci.yml)
-[![Coverage](https://codecov.io/gh/mgl/hearth/graph/badge.svg)](https://codecov.io/gh/mgl/hearth)
+[![CI](https://github.com/mgl/clos/actions/workflows/ci.yml/badge.svg)](https://github.com/mgl/clos/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/mgl/clos/graph/badge.svg)](https://codecov.io/gh/mgl/clos)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-111213)](LICENSE)
 
 <picture>
@@ -25,11 +25,11 @@ No account, no ID to show, and the server can be yours.
 ## Try it
 
 ```bash
-git clone https://github.com/mgl/hearth && hearth/scripts/demo.sh
+git clone https://github.com/mgl/clos && clos/scripts/demo.sh
 ```
 
 This starts a relay, a few simulated friends and the app, on Linux or macOS. You
-need [Rust and a few libraries](https://mgl.github.io/Hearth/contribute/build/#requirements),
+need [Rust and a few libraries](https://mgl.github.io/clos/contribute/build/#requirements),
 and about 20 minutes for the first build. There is no release to download yet.
 
 ## Why Clos
@@ -40,7 +40,7 @@ and about 20 minutes for the first build. There is no release to download yet.
   phone number, no scan of your face.
 - **Fast.** Written in Rust and drawn by the graphics card, without Electron.
 - **Calls that hold.** Noise suppression, camera and screen sharing, and a voice
-  that gets through [bad networks](https://mgl.github.io/Hearth/internals/bad-networks/).
+  that gets through [bad networks](https://mgl.github.io/clos/internals/bad-networks/).
 - **Room for your files.** 5 GB each, or as much as your relay allows.
 - **Self-hosted.** The relay is one small program, and never holds a key that
   opens your messages.
@@ -50,21 +50,21 @@ and about 20 minutes for the first build. There is no release to download yet.
 | | |
 |---|---|
 | **Desktop** | Windows 11, macOS 27 on Apple silicon, Linux on Wayland |
-| **Browser** | [Chrome, Edge and other recent Chromium, Firefox, Safari 26.4](https://mgl.github.io/Hearth/app/), with a relay that has a [certificate for browsers](https://mgl.github.io/Hearth/relay/browser/) |
-| **Android** | [A prototype](https://mgl.github.io/Hearth/contribute/build/#android-app), for messages and voice calls |
-| **Relay** | [Set up in five minutes](https://mgl.github.io/Hearth/start/relay/), or with [Docker, Kubernetes or a binary](https://mgl.github.io/Hearth/relay/deploy/), alone or several as one |
+| **Browser** | [Chrome, Edge and other recent Chromium, Firefox, Safari 26.4](https://mgl.github.io/clos/app/), with a relay that has a [certificate for browsers](https://mgl.github.io/clos/relay/browser/) |
+| **Android** | [A prototype](https://mgl.github.io/clos/contribute/build/#android-app), for messages and voice calls |
+| **Relay** | [Set up in five minutes](https://mgl.github.io/clos/start/relay/), or with [Docker, Kubernetes or a binary](https://mgl.github.io/clos/relay/deploy/), alone or several as one |
 
 ## Before you rely on it
 
 The cryptography has not been independently audited, and the relay sees some
 metadata, such as who receives messages and when: read the
-[known limits](https://mgl.github.io/Hearth/security/limits/). Report
+[known limits](https://mgl.github.io/clos/security/limits/). Report
 vulnerabilities [privately](SECURITY.md).
 
 ## Contribute
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[architecture](https://mgl.github.io/Hearth/internals/architecture/).
+[architecture](https://mgl.github.io/clos/internals/architecture/).
 
 ---
 

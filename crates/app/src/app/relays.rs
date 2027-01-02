@@ -27,7 +27,7 @@ const RELAY: f32 = 44.;
 
 /// Go to the relay at that place.
 #[derive(Clone, PartialEq, gpui::Action)]
-#[action(namespace = hearth, no_json)]
+#[action(namespace = clos, no_json)]
 struct SwitchRelay(usize);
 
 pub(super) fn bind_keys(cx: &mut App) {
@@ -41,7 +41,7 @@ pub(super) fn bind_keys(cx: &mut App) {
         ],
     };
     let keys = keys.into_iter().enumerate();
-    cx.bind_keys(keys.map(|(i, key)| KeyBinding::new(key, SwitchRelay(i), Some("HearthRelays"))));
+    cx.bind_keys(keys.map(|(i, key)| KeyBinding::new(key, SwitchRelay(i), Some("ClosRelays"))));
 }
 
 /// How a relay is doing, as its place in the rail shows it.
@@ -114,7 +114,7 @@ struct Space {
 }
 
 impl Space {
-    fn app<'a>(&self, cx: &'a App) -> Option<&'a Entity<HearthApp>> {
+    fn app<'a>(&self, cx: &'a App) -> Option<&'a Entity<ClosApp>> {
         self.boot.read(cx).app()
     }
 
@@ -334,7 +334,7 @@ impl Relays {
                 self.show(0, true, window, cx);
             }
             Err(e) => {
-                tracing::error!("hearth: could not start: {e:#}");
+                tracing::error!("clos: could not start: {e:#}");
                 let e = format!("{e:#}");
                 self.failed = Some(t!("Clos could not start: %{error}", error = e).into());
             }
@@ -382,7 +382,7 @@ impl Relays {
         });
     }
 
-    fn hear(app: &Entity<HearthApp>, window: &mut Window, cx: &mut Context<Self>) {
+    fn hear(app: &Entity<ClosApp>, window: &mut Window, cx: &mut Context<Self>) {
         cx.observe_in(app, window, |this, _, window, cx| this.look(window, cx))
             .detach();
         cx.subscribe_in(app, window, Self::asked).detach();
@@ -390,7 +390,7 @@ impl Relays {
 
     fn asked(
         &mut self,
-        app: &Entity<HearthApp>,
+        app: &Entity<ClosApp>,
         asked: &Asked,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1289,7 +1289,7 @@ impl Relays {
     }
 
     /// The relay where we are in a call.
-    fn in_call(&self, cx: &App) -> Option<(usize, Entity<HearthApp>)> {
+    fn in_call(&self, cx: &App) -> Option<(usize, Entity<ClosApp>)> {
         let calls = |(i, s): (usize, &Space)| {
             let app = s.app(cx)?;
             app.read(cx).call.is_some().then(|| (i, app.clone()))
@@ -1298,11 +1298,7 @@ impl Relays {
     }
 
     /// Do something with the call in progress, wherever it is.
-    fn call(
-        &self,
-        cx: &mut Context<Self>,
-        act: impl FnOnce(&mut HearthApp, &mut Context<HearthApp>),
-    ) {
+    fn call(&self, cx: &mut Context<Self>, act: impl FnOnce(&mut ClosApp, &mut Context<ClosApp>)) {
         if let Some((_, app)) = self.in_call(cx) {
             app.update(cx, act);
         }
@@ -1387,7 +1383,7 @@ impl Render for Relays {
                 .into_any_element(),
         };
         // the calls of the relays that are not on screen
-        let here = |a: &Entity<HearthApp>| app.as_ref() == Some(a);
+        let here = |a: &Entity<ClosApp>| app.as_ref() == Some(a);
         let call = self.in_call(cx).filter(|(_, a)| !here(a));
         let call = call.map(|(_, a)| {
             a.update(cx, |a, cx| {
@@ -1422,7 +1418,7 @@ impl Render for Relays {
             .pl(covered.left)
             .bg(p.bg)
             .text_color(p.fg)
-            .key_context("HearthRelays")
+            .key_context("ClosRelays")
             .on_action(
                 cx.listener(|this, SwitchRelay(i): &SwitchRelay, window, cx| {
                     this.choose(*i, window, cx)

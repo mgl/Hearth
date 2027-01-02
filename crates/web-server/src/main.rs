@@ -1,7 +1,7 @@
-//! `hearth-web`: precompress Clos's browser build, and serve it.
+//! `clos-web`: precompress Clos's browser build, and serve it.
 //!
-//!   hearth-web compress web/pkg web     # at build time (scripts/build-web.sh)
-//!   hearth-web serve --root web --relay relay.example.org:7443
+//!   clos-web compress web/pkg web     # at build time (scripts/build-web.sh)
+//!   clos-web serve --root web --relay relay.example.org:7443
 
 mod compress;
 mod serve;
@@ -32,17 +32,17 @@ enum Command {
     /// Serve the build over HTTP (put TLS in front of it).
     Serve {
         /// The build: web/ after scripts/build-web.sh.
-        #[arg(long, default_value = "web", env = "HEARTH_WEB_ROOT")]
+        #[arg(long, default_value = "web", env = "CLOS_WEB_ROOT")]
         root: PathBuf,
-        #[arg(long, default_value = "0.0.0.0:8080", env = "HEARTH_WEB_LISTEN")]
+        #[arg(long, default_value = "0.0.0.0:8080", env = "CLOS_WEB_LISTEN")]
         listen: std::net::SocketAddr,
         /// Relay the app connects to by default (host:port, optionally
         /// `#pins`); the URL's `?relay=` still overrides it. Empty or absent: the
         /// app uses this page's host, port 7443.
-        #[arg(long, env = "HEARTH_WEB_RELAY")]
+        #[arg(long, env = "CLOS_WEB_RELAY")]
         relay: Option<String>,
         /// Log format: `text` or `json`.
-        #[arg(long, default_value = "text", env = "HEARTH_LOG_FORMAT")]
+        #[arg(long, default_value = "text", env = "CLOS_LOG_FORMAT")]
         log_format: String,
     },
 }

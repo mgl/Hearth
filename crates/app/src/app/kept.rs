@@ -80,7 +80,7 @@ fn to_read<'a>(
         .collect()
 }
 
-impl HearthApp {
+impl ClosApp {
     /// The window is closed: what must be kept.
     pub(super) fn leave(&mut self, cx: &mut Context<Self>) -> (ClientHandle, Kept) {
         self._pumps.clear();

@@ -1,3 +1,3 @@
-module github.com/mgl/hearth/sdk/go
+module github.com/mgl/clos/sdk/go
 
 go 1.24

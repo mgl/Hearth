@@ -5,7 +5,7 @@
 
 #![expect(unsafe_code, reason = "a counting allocator")]
 
-use hearth_client::*;
+use clos_client::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -67,7 +67,7 @@ fn tmp(what: &str) -> PathBuf {
             .unwrap()
             .as_nanos(),
     );
-    std::env::temp_dir().join(format!("hearth-heap-{what}-{:x}", h.finish()))
+    std::env::temp_dir().join(format!("clos-heap-{what}-{:x}", h.finish()))
 }
 
 fn client(addr: &str, dir: &Path) -> ClientHandle {
@@ -138,12 +138,7 @@ async fn settled() -> isize {
 /// that is left is the relay's state, and whatever leaked. The relay must
 /// hold no message for them: they acknowledged all they received, even what
 /// came just before they stopped.
-async fn session(
-    server: &hearth_server::ServerHandle,
-    a_dir: &Path,
-    b_dir: &Path,
-    messages: usize,
-) {
+async fn session(server: &clos_server::ServerHandle, a_dir: &Path, b_dir: &Path, messages: usize) {
     let addr = &server.addr.to_string();
     let a = client(addr, a_dir);
     let b = client(addr, b_dir);
@@ -171,7 +166,7 @@ const ONCE: isize = 1024 * 1024;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_heap_does_not_grow() {
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })

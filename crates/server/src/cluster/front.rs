@@ -8,11 +8,11 @@ use crate::sessions::{Delivered, Session};
 use crate::store::{OTK_LOW_WATERMARK, Queued, StoredBundle, StoredRecord};
 use crate::{Shared, bucket};
 use bytes::Bytes;
+use clos_crypto::devices::verify_record;
+use clos_crypto::prims::random;
+use clos_crypto::token::Grant;
+use clos_proto::*;
 use futures_util::future::join_all;
-use hearth_crypto::devices::verify_record;
-use hearth_crypto::prims::random;
-use hearth_crypto::token::Grant;
-use hearth_proto::*;
 use opentelemetry::KeyValue;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -630,8 +630,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_latest_device_list_counts() {
-        use hearth_crypto::devices::{Device, Root, record_slot};
-        use hearth_crypto::identity::Identity;
+        use clos_crypto::devices::{Device, Root, record_slot};
+        use clos_crypto::identity::Identity;
 
         let relays = relays(3).await;
         let here = &relays[0].shared;

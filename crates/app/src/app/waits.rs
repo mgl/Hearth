@@ -3,8 +3,8 @@
 //! it has lasted a second ([`is_slow`]).
 
 use super::*;
+use clos_client::{GroupProgress, GroupStep, Make};
 use gpui_component::progress::Progress;
-use hearth_client::{GroupProgress, GroupStep, Make};
 
 /// Since when, or what of it is done.
 #[derive(Default)]
@@ -46,13 +46,13 @@ pub(super) async fn picture_of(
     #[cfg(not(target_arch = "wasm32"))]
     return on.spawn(async move { Make::Picture.of(&image) }).await;
     #[cfg(target_arch = "wasm32")]
-    match hearth_client::make_aside(Make::Picture, vec![image]).await {
+    match clos_client::make_aside(Make::Picture, vec![image]).await {
         Ok(mut made) => made.pop().unwrap_or_else(|| Err(String::new())),
         Err(e) => Err(e.to_string()),
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// The open dialog stays until what it asked is done
     /// ([`Self::dialog_done`]), or fails ([`Self::dialog_failed`]).
     pub(super) fn dialog_waits(&mut self, cx: &mut Context<Self>) {

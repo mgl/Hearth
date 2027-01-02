@@ -157,7 +157,7 @@ export class Trial {
     });
   }
 
-  /** Tell the bot anything `hearth-bot` can. */
+  /** Tell the bot anything `clos-bot` can. */
   async tell(...events: Json[]): Promise<Did[]> {
     this.#did = [];
     this.#told = events;

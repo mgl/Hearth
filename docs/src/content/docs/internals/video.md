@@ -67,7 +67,7 @@ and gets another one.
   to decode HEVC or H.264, it reads that codec no more for ten minutes, then
   again, as the app does with the graphics card.
 
-The videos of messages are read by `hearth_client::player`: containers and
+The videos of messages are read by `clos_client::player`: containers and
 sounds with [Symphonia](https://github.com/pdeljanov/Symphonia), in Rust, AV1
 with rav1d, and H.264 with [OpenH264](https://github.com/cisco/openh264), in
 C++, only once someone clicks on the file.
@@ -132,7 +132,7 @@ the app; turned off, only Rust does. See [Security](../../security/overview/).
 To see what a card does, and how long it takes:
 
 ```bash
-cargo run --release -p hearth-video --features hardware --example card
+cargo run --release -p clos-video --features hardware --example card
 ```
 
 ## Size and rate
@@ -241,7 +241,7 @@ To see what is heard of the other programs, while this one plays a tone that
 must not be:
 
 ```bash
-cargo run -p hearth-video --features capture --example sound
+cargo run -p clos-video --features capture --example sound
 ```
 
 ## Measured
@@ -258,7 +258,7 @@ The test `voice_over_weak_networks_beside_a_camera` runs a call with a moving
 | Uplink 2 Mb/s, then 300 kb/s | stops after the change | 10.4 % concealed over the change, then p50 50 ms |
 
 ```bash
-cargo test --release -p hearth-client --test weak_network beside_a_camera -- --nocapture
+cargo test --release -p clos-client --test weak_network beside_a_camera -- --nocapture
 ```
 
 ## Known limits

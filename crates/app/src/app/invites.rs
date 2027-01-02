@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl HearthApp {
+impl ClosApp {
     /// The link a friend pastes to add us and, if they have no relay yet, to
     /// join ours.
     pub(super) fn invite_link(&self) -> String {

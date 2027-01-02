@@ -11,7 +11,7 @@ pub(in crate::app) struct AddContactDialog {
     error: Option<SharedString>,
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Add a contact or join a group, perhaps from a link.
     pub(in crate::app) fn open_add_contact(
         &mut self,
@@ -26,7 +26,7 @@ impl HearthApp {
         };
         let dialog = AddContactDialog {
             id: Self::text_input(
-                t!("%{link}, or an ID", link = hearth_client::page("invite/#…")),
+                t!("%{link}, or an ID", link = clos_client::page("invite/#…")),
                 link,
                 window,
                 cx,

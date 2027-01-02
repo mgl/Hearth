@@ -1,5 +1,5 @@
 [package]
-name = "hearth-voice"
+name = "clos-voice"
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -11,7 +11,7 @@ description = "Voice pipeline shared by the desktop and browser clients: libopus
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-hearth-proto.workspace = true
+clos-proto.workspace = true
 web-time = "1.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

@@ -23,7 +23,7 @@ env:
   CARGO_INCREMENTAL: "0"
   # the address of the website when it has its own domain; empty otherwise.
   # Invite links lead there (crates/client/src/api/links.rs).
-  HEARTH_SITE: ${{ vars.HEARTH_SITE }}
+  CLOS_SITE: ${{ vars.CLOS_SITE }}
   # no debug info in dev and test builds: smaller caches, faster links
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -49,7 +49,7 @@ jobs:
       - name: Clippy (browser build)
         run: >-
           scripts/ci-run.sh cargo clippy --locked --target wasm32-unknown-unknown
-          -p hearth-app -p hearth-client-web -p hearth-voice --lib -- -D warnings
+          -p clos-app -p clos-client-web -p clos-voice --lib -- -D warnings
       - name: Docs
         env:
           RUSTDOCFLAGS: -D warnings
@@ -59,13 +59,13 @@ jobs:
       - name: Helm chart
         run: |
           all="web.enabled=true,web.ingress.enabled=true,web.ingress.host=chat.example.org,grafana.dashboards.enabled=true,prometheusRule.enabled=true,networkPolicy.enabled=true,relay.opentelemetry.endpoint=http://otel:4317"
-          helm lint deploy/helm/hearth
-          helm lint deploy/helm/hearth --set "$all"
-          helm template test deploy/helm/hearth > /dev/null
-          helm template test deploy/helm/hearth --set "$all" > /dev/null
+          helm lint deploy/helm/clos
+          helm lint deploy/helm/clos --set "$all"
+          helm template test deploy/helm/clos > /dev/null
+          helm template test deploy/helm/clos --set "$all" > /dev/null
           all="$all,relay.replicas=3,relay.bucket.endpoint=https://s3.example.org,relay.bucket.name=files,relay.bucket.key=id,relay.bucket.secretName=bucket"
-          helm lint deploy/helm/hearth --set "$all"
-          helm template test deploy/helm/hearth --set "$all" > /dev/null
+          helm lint deploy/helm/clos --set "$all"
+          helm template test deploy/helm/clos --set "$all" > /dev/null
 
   deny:
     name: Dependencies (advisories, licenses, sources)
@@ -107,7 +107,7 @@ jobs:
         run: >-
           scripts/ci-run.sh cargo build --workspace --profile ci --locked --bins
           --example card --example scene --example sound
-          --features hearth-server/otel
+          --features clos-server/otel
       # unit, integration, regression (wire format, known answers), end to end
       # (relay + clients over QUIC and over TLS/TCP). `--tests`: without it,
       # cargo also links every example, which Clippy checks. It leaves out
@@ -115,7 +115,7 @@ jobs:
       - name: Tests
         run: >-
           scripts/ci-run.sh cargo test --workspace --tests --profile ci --locked
-          --features hearth-server/otel -- --skip voice_over_weak_networks
+          --features clos-server/otel -- --skip voice_over_weak_networks
       # what bots are written with, each in its language: the runner has Go
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: runner.os == 'Linux'
@@ -126,7 +126,7 @@ jobs:
       - name: Kits for bots
         if: runner.os == 'Linux'
         env:
-          CARGO_ARGS: --workspace --profile ci --features hearth-server/otel
+          CARGO_ARGS: --workspace --profile ci --features clos-server/otel
         run: |
           python3 -m venv target/kits
           target/kits/bin/pip install -q -r sdk/python/requirements-test.txt -r sdk/discord/requirements.txt
@@ -143,34 +143,34 @@ jobs:
       - name: Network benchmark (emulated weak links)
         if: runner.os == 'Linux'
         env:
-          HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
+          CLOS_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: >-
           scripts/ci-run.sh cargo test --workspace --profile ci --locked
-          --features hearth-server/otel --test weak_network -- --nocapture --test-threads 1
+          --features clos-server/otel --test weak_network -- --nocapture --test-threads 1
       - name: CPU benchmarks (voice pipeline, capture chain)
         if: runner.os == 'Linux'
         env:
-          HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
+          CLOS_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: >-
           scripts/ci-run.sh cargo test --workspace --profile ci --locked
-          --features hearth-server/otel --test realtime -- --ignored --nocapture
+          --features clos-server/otel --test realtime -- --ignored --nocapture
       # instruction counts, which do not depend on the runner's speed
       - name: Micro-benchmarks (encryption, framing, jitter buffer)
         if: runner.os == 'Linux'
         env:
-          HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
+          CLOS_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: |
           sudo apt-get install -y -qq --no-install-recommends valgrind
-          scripts/ci-run.sh cargo bench --workspace --profile ci --locked --features hearth-server/otel --bench micro
+          scripts/ci-run.sh cargo bench --workspace --profile ci --locked --features clos-server/otel --bench micro
       - name: Stress tests of the relay
         if: runner.os == 'Linux'
         env:
-          HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
+          CLOS_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: |
           # as the guide asks of a relay's host: without it, packets are lost
           # when clients arrive together, and some wait for seconds
           sudo sysctl -w net.core.rmem_max=8388608 net.core.wmem_max=8388608
-          scripts/ci-run.sh cargo build --workspace --profile ci --locked --features hearth-server/otel --example stress
+          scripts/ci-run.sh cargo build --workspace --profile ci --locked --features clos-server/otel --example stress
           scripts/ci-run.sh scripts/relay-stress.sh target/ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Linux'
@@ -193,7 +193,7 @@ jobs:
       - name: Build
         run: >-
           scripts/ci-run.sh cargo build --profile ci --locked
-          -p hearth-app -p hearth-server -p hearth-web -p hearth-bot --features hearth-server/otel
+          -p clos-app -p clos-server -p clos-web -p clos-bot --features clos-server/otel
       - name: Package
         run: |
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
@@ -221,7 +221,7 @@ jobs:
       - name: Tests with coverage
         run: >-
           scripts/ci-run.sh cargo llvm-cov --no-report --workspace --tests --locked
-          --features hearth-server/otel -- --skip voice_over_weak_networks
+          --features clos-server/otel -- --skip voice_over_weak_networks
       - name: Report, checked against perf/coverage.json
         run: |
           set -o pipefail
@@ -277,7 +277,7 @@ jobs:
         run: scripts/ci-run.sh scripts/web-e2e.sh target/web-e2e
       - name: Load benchmark
         run: |
-          target/debug/hearth-web serve --root web --listen 127.0.0.1:8090 &
+          target/debug/clos-web serve --root web --listen 127.0.0.1:8090 &
           sleep 2
           scripts/ci-run.sh node scripts/web-bench.cjs "http://127.0.0.1:8090/?relay=127.0.0.1:9" target/perf
       - name: Package
@@ -351,7 +351,7 @@ jobs:
           name: web-dist
           path: target/dist
       - name: Unpack the browser build
-        run: tar -xzf target/dist/hearth-web-client-*.tar.gz --strip-components=1 -C web
+        run: tar -xzf target/dist/clos-web-client-*.tar.gz --strip-components=1 -C web
       # binaries built here with the Rust cache, packaged by the Dockerfile
       # (BINARIES=prebuilt); the release workflow cross-compiles in Docker
       - uses: ./.github/actions/setup
@@ -359,9 +359,9 @@ jobs:
           cache-key: images
       - name: Relay and web server binaries
         run: |
-          scripts/ci-run.sh cargo build --profile ci --locked -p hearth-server -p hearth-web --features hearth-server/otel
+          scripts/ci-run.sh cargo build --profile ci --locked -p clos-server -p clos-web --features clos-server/otel
           mkdir -p dist/linux-amd64
-          cp target/ci/hearth-server target/ci/hearth-web dist/linux-amd64/
+          cp target/ci/clos-server target/ci/clos-web dist/linux-amd64/
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Relay image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -370,7 +370,7 @@ jobs:
           target: relay
           build-args: BINARIES=prebuilt
           load: true
-          tags: hearth-relay:ci
+          tags: clos-relay:ci
       - name: Web image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -378,18 +378,18 @@ jobs:
           target: web
           build-args: BINARIES=prebuilt
           load: true
-          tags: hearth-web:ci
+          tags: clos-web:ci
       - name: Smoke test
-        run: scripts/ci-run.sh scripts/image-smoke.sh hearth-relay:ci hearth-web:ci
+        run: scripts/ci-run.sh scripts/image-smoke.sh clos-relay:ci clos-web:ci
       - name: Observability stack configuration
         working-directory: deploy/compose
         env:
           GRAFANA_ADMIN_PASSWORD: ci
         run: |
           docker compose --profile web config --quiet
-          docker run --rm -v "$PWD/../helm/hearth/rules:/r:ro" --entrypoint promtool \
-            prom/prometheus:v3.17.0 check rules /r/hearth-relay.rules.yaml
-          python3 -m json.tool ../helm/hearth/dashboards/hearth-relay.json > /dev/null
+          docker run --rm -v "$PWD/../helm/clos/rules:/r:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 check rules /r/clos-relay.rules.yaml
+          python3 -m json.tool ../helm/clos/dashboards/clos-relay.json > /dev/null
 
   perf:
     name: Performance gates

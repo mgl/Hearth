@@ -12,6 +12,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$root/target}
 if [[ ${1:-} == build ]]; then
   exec cargo build --quiet --locked --manifest-path "$root/Cargo.toml" \
-    -p hearth-crypto --example release-key
+    -p clos-crypto --example release-key
 fi
 exec "$CARGO_TARGET_DIR/debug/examples/release-key" "$@"

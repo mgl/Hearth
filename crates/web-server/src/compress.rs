@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn picks_text_and_wasm_only() {
-        assert!(compressible(Path::new("a/hearth_app_bg.wasm")));
+        assert!(compressible(Path::new("a/clos_app_bg.wasm")));
         assert!(compressible(Path::new("index.html")));
         assert!(!compressible(Path::new("index.html.br")));
         assert!(!compressible(Path::new("logo.png")));

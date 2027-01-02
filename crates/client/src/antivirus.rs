@@ -118,7 +118,7 @@ mod system {
 /// it that file before: its address holds the fingerprint of the file.
 pub fn virus_total(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    let hash = hearth_proto::hex(&Sha256::digest(data));
+    let hash = clos_proto::hex(&Sha256::digest(data));
     format!("https://www.virustotal.com/gui/file/{hash}")
 }
 
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_file_that_nobody_can_look_at_is_told() {
-        let dir = std::env::temp_dir().join(format!("hearth-scan-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-scan-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let at = dir.join("a");
         assert_eq!(scan(&at, "a"), Answer::Missed(Why::NoAnswer), "not there");

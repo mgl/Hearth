@@ -35,7 +35,7 @@ pub async fn unused() -> Option<Duration> {
             }
             *HEARD.lock() = Heard::Nothing;
         };
-        let thread = std::thread::Builder::new().name("hearth-idle".into());
+        let thread = std::thread::Builder::new().name("clos-idle".into());
         thread.spawn(listen).is_ok()
     });
     let _ = *LISTENS;

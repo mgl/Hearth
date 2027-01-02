@@ -5,7 +5,7 @@ description: What is proved of the protocols, in ProVerif, and of the code, in L
 
 The protocols are modelled in [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/)
 and proved against an attacker who holds the network, the relay included
-([formal/README.md](https://github.com/mgl/hearth/blob/main/formal/README.md)):
+([formal/README.md](https://github.com/mgl/clos/blob/main/formal/README.md)):
 
 - **Signatures and IDs**: nobody signs for an ID as long as Ed25519 or ML-DSA
   holds, and an ID names one public key, for an attacker who computes on the

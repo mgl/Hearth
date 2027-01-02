@@ -1,8 +1,8 @@
 //! `bot.toml`: who the bot is, whom it obeys, what it runs.
 
 use anyhow::{Context, Result, bail, ensure};
-use hearth_client::commands::is_command;
-use hearth_client::{IdentityKey, Invite, Relay};
+use clos_client::commands::is_command;
+use clos_client::{IdentityKey, Invite, Relay};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -133,7 +133,7 @@ mod tests {
     use super::*;
 
     fn id() -> String {
-        hearth_client::identity_to_string(&[7; 32])
+        clos_client::identity_to_string(&[7; 32])
     }
 
     fn parse(text: &str) -> Result<Config, String> {
@@ -145,8 +145,8 @@ mod tests {
 
     #[test]
     fn the_example_is_right_once_filled_in() {
-        let link = format!("hearth://add/{}?relay=relay.example.org:7443", id());
-        let text = SAMPLE.replace("hearth://add/...", &link);
+        let link = format!("clos://add/{}?relay=relay.example.org:7443", id());
+        let text = SAMPLE.replace("clos://add/...", &link);
         let c = parse(&text).unwrap();
         assert_eq!(c.owners, [[7; 32]]);
         assert_eq!(c.relay.addr, "relay.example.org:7443");
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn a_file_is_read_from_its_folder() {
-        let dir = std::env::temp_dir().join(format!("hearth-bot-config-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-bot-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bot.toml");
         std::fs::write(&path, format!("open = true\nrelay = 'r:1'\n{LEAST}")).unwrap();

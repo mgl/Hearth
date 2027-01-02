@@ -4,7 +4,7 @@
 use crate::config::{Webhook, Webhooks};
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use hearth_crypto::prims::sha256;
+use clos_crypto::prims::sha256;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Body, Incoming};
 use hyper::service::service_fn;

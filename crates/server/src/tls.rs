@@ -22,8 +22,8 @@ use crate::cut;
 use crate::ids::Ids;
 use crate::store::replace;
 use anyhow::{Context, Result, ensure};
-use hearth_crypto::prims::hkdf;
-use hearth_proto::{ALPN, IDLE_SECS, RELAY_KEEP_ALIVE_SECS, TCP_ALPN, WebBinding, hex};
+use clos_crypto::prims::hkdf;
+use clos_proto::{ALPN, IDLE_SECS, RELAY_KEEP_ALIVE_SECS, TCP_ALPN, WebBinding, hex};
 use parking_lot::RwLock;
 use rustls::SignatureScheme;
 use rustls::crypto::CryptoProvider;
@@ -207,7 +207,7 @@ impl std::fmt::Debug for Certs {
 }
 
 fn now_secs() -> i64 {
-    (hearth_proto::now_millis() / 1000) as i64
+    (clos_proto::now_millis() / 1000) as i64
 }
 
 impl Certs {
@@ -554,7 +554,7 @@ pub fn transport() -> quinn::TransportConfig {
     let mut t = quinn::TransportConfig::default();
     t.max_idle_timeout(Some(Duration::from_secs(IDLE_SECS).try_into().unwrap()))
         .keep_alive_interval(Some(Duration::from_secs(RELAY_KEEP_ALIVE_SECS)))
-        .mtu_discovery_config(Some(hearth_proto::quic::mtu_discovery()))
+        .mtu_discovery_config(Some(clos_proto::quic::mtu_discovery()))
         // native: 1 control stream; HTTP/3: CONNECT + control, plus the
         // peer's H3 control and QPACK unidirectional streams
         .max_concurrent_bidi_streams(4u32.into())
@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn browser_certs_respect_the_web_limit_and_rotate() {
-        let dir = std::env::temp_dir().join(format!("hearth-tls-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-tls-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let certs = Certs::new(Some(&dir), &Browsers::default(), None).unwrap();
         let h = certs.web_hashes();
@@ -598,7 +598,7 @@ mod tests {
     fn the_shared_key_signs_the_same_way_each_time() {
         use p256::ecdsa::{DerSignature, signature::Verifier};
         use rcgen::SigningKey;
-        let secret = Secret::new(&hearth_crypto::prims::random::<32>()).unwrap();
+        let secret = Secret::new(&clos_crypto::prims::random::<32>()).unwrap();
         let key = SharedKey::new(&secret, 1).unwrap();
         let sig = key.sign(b"message").unwrap();
         assert_eq!(key.sign(b"message").unwrap(), sig);
@@ -609,7 +609,7 @@ mod tests {
     #[test]
     fn the_relays_of_a_cluster_have_the_same_certificates() {
         let secret = |s: [u8; 32]| Some(Secret::new(&s).unwrap());
-        let shared: [u8; 32] = hearth_crypto::prims::random();
+        let shared: [u8; 32] = clos_crypto::prims::random();
         let certs = |s| Certs::new(None, &Browsers::default(), secret(s)).unwrap();
         let (a, b) = (certs(shared), certs(shared));
         assert_eq!(a.native_der, b.native_der);
@@ -621,13 +621,13 @@ mod tests {
             c.rotate_at(later).unwrap();
             assert_eq!(c.web_hashes()[0], next);
         }
-        let other = certs(hearth_crypto::prims::random());
+        let other = certs(clos_crypto::prims::random());
         assert_ne!(other.native_der, a.native_der);
         assert_ne!(other.web_hashes(), a.web_hashes());
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hearth-tls-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-tls-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

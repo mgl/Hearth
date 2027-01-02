@@ -18,7 +18,7 @@ The image below comes with the first release. Until then, build it on the server
 first, which takes about 20 minutes more:
 
 ```bash
-docker build --target relay -t ghcr.io/mgl/hearth-relay https://github.com/mgl/hearth.git
+docker build --target relay -t ghcr.io/mgl/clos-relay https://github.com/mgl/clos.git
 ```
 :::
 
@@ -33,13 +33,13 @@ docker build --target relay -t ghcr.io/mgl/hearth-relay https://github.com/mgl/h
    curl -fsSL https://get.docker.com | sudo sh
    ```
 
-3. **Start the relay**. `HEARTH_NAME` is what your friends see at the top of the
+3. **Start the relay**. `CLOS_NAME` is what your friends see at the top of the
    app:
 
    ```bash
-   sudo docker run -d --name hearth-relay --restart unless-stopped \
-     -p 7443:7443/udp -p 7443:7443/tcp -v hearth-relay:/data \
-     -e HEARTH_NAME="Friday games" ghcr.io/mgl/hearth-relay:latest
+   sudo docker run -d --name clos-relay --restart unless-stopped \
+     -p 7443:7443/udp -p 7443:7443/tcp -v clos-relay:/data \
+     -e CLOS_NAME="Friday games" ghcr.io/mgl/clos-relay:latest
    ```
 
 4. **In Clos**, type your name, choose **I have no link**, and give the address
@@ -50,7 +50,7 @@ docker build --target relay -t ghcr.io/mgl/hearth-relay https://github.com/mgl/h
    left, and send them the link. It brings them to your relay and adds you.
 
 That is all. The relay starts again by itself with the server, and keeps what it
-needs in the volume `hearth-relay`: do not delete it, or the apps refuse the relay
+needs in the volume `clos-relay`: do not delete it, or the apps refuse the relay
 until each person accepts it again.
 
 ## For friends in a browser
@@ -63,21 +63,21 @@ or Ubuntu, with your own name in place of `relay.example.org`:
 ```bash
 sudo apt install certbot
 sudo certbot certonly --standalone -d relay.example.org --deploy-hook \
-  'install -D -o 65532 -m 400 -t /etc/hearth "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem"'
+  'install -D -o 65532 -m 400 -t /etc/clos "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem"'
 ```
 
 The last part gives the relay a copy that it can read, now and at each renewal.
 Then start the relay again with it:
 
 ```bash
-sudo docker rm -f hearth-relay
-sudo docker run -d --name hearth-relay --restart unless-stopped \
-  -p 7443:7443/udp -p 7443:7443/tcp -v hearth-relay:/data \
-  -v /etc/hearth:/etc/hearth:ro \
-  -e HEARTH_BROWSERS_CERTIFICATE=/etc/hearth/fullchain.pem \
-  -e HEARTH_BROWSERS_KEY=/etc/hearth/privkey.pem \
-  -e HEARTH_BROWSERS_HOSTS=relay.example.org \
-  -e HEARTH_NAME="Friday games" ghcr.io/mgl/hearth-relay:latest
+sudo docker rm -f clos-relay
+sudo docker run -d --name clos-relay --restart unless-stopped \
+  -p 7443:7443/udp -p 7443:7443/tcp -v clos-relay:/data \
+  -v /etc/clos:/etc/clos:ro \
+  -e CLOS_BROWSERS_CERTIFICATE=/etc/clos/fullchain.pem \
+  -e CLOS_BROWSERS_KEY=/etc/clos/privkey.pem \
+  -e CLOS_BROWSERS_HOSTS=relay.example.org \
+  -e CLOS_NAME="Friday games" ghcr.io/mgl/clos-relay:latest
 ```
 
 Use `relay.example.org:7443` in Clos before you invite anyone: an invite link
@@ -96,7 +96,7 @@ address. Two things can stand in the way:
 
 ## If nobody gets in
 
-`sudo docker logs hearth-relay` says what the relay does.
+`sudo docker logs clos-relay` says what the relay does.
 
 | What you see | What to check |
 |---|---|

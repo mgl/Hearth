@@ -30,7 +30,7 @@ fuzzing also run every week, for longer.
 ## Running the tests
 
 ```bash
-cargo test --workspace --tests --features hearth-server/otel -- --skip voice_over_weak_networks
+cargo test --workspace --tests --features clos-server/otel -- --skip voice_over_weak_networks
 ```
 
 `voice_over_weak_networks` takes a minute; see [Weak networks](../benchmarks/#weak-networks).
@@ -75,8 +75,8 @@ scripts/web-e2e.sh
 After an intended change of the first two, record them again and review the diff:
 
 ```bash
-HEARTH_BLESS=1 cargo test -p hearth-proto --test wire_format
-HEARTH_BLESS=1 cargo test -p hearth-crypto --test known_answers
+CLOS_BLESS=1 cargo test -p clos-proto --test wire_format
+CLOS_BLESS=1 cargo test -p clos-crypto --test known_answers
 ```
 
 ## Coverage
@@ -84,9 +84,9 @@ HEARTH_BLESS=1 cargo test -p hearth-crypto --test known_answers
 CI measures the coverage of each crate with
 [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov), and fails below the
 floors of
-[perf/coverage.json](https://github.com/mgl/hearth/blob/main/perf/coverage.json).
-The interface (`hearth-app`) has no floor: the browser test covers it.
-[Codecov](https://app.codecov.io/gh/mgl/hearth) shows the rest line by line, and
+[perf/coverage.json](https://github.com/mgl/clos/blob/main/perf/coverage.json).
+The interface (`clos-app`) has no floor: the browser test covers it.
+[Codecov](https://app.codecov.io/gh/mgl/clos) shows the rest line by line, and
 never blocks a change.
 
 ```bash
@@ -107,5 +107,5 @@ checks the Helm chart, the alert rules and the dashboard.
 ## By hand
 
 - `scripts/demo.sh` opens the app on a profile with contacts and messages.
-- `cargo run -p hearth-client --example devices -- <relay> <dir>` talks through
+- `cargo run -p clos-client --example devices -- <relay> <dir>` talks through
   each microphone and speaker in turn.

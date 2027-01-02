@@ -14,7 +14,7 @@ fn default_name() -> Cow<'static, str> {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Whether we are the device that adds and removes the others.
     fn is_main(&self) -> bool {
         self.own_devices.iter().any(|d| d.main && d.this)

@@ -14,7 +14,7 @@ use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 /// A profile exists as soon as it has this file.
-const STATE: &str = "state.hearth";
+const STATE: &str = "state.clos";
 /// The order of the profiles, beside the first.
 const ORDER: &str = "relays.list";
 
@@ -444,11 +444,11 @@ impl Write {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::prims::random;
+    use clos_crypto::prims::random;
 
     #[test]
     fn a_profile_opens_again_though_a_program_that_starts_has_its_files() {
-        let dir = std::env::temp_dir().join(format!("hearth-lock-{}", hex(&random())));
+        let dir = std::env::temp_dir().join(format!("clos-lock-{}", hex(&random())));
         let (s, _) = Storage::open(&dir, None, 0).unwrap();
         let copy = s.lock.0.try_clone().unwrap();
         assert!(in_use(&dir));

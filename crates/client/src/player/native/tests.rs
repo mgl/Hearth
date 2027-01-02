@@ -1,6 +1,6 @@
 use super::*;
-use hearth_video::hardware::DecodeFilm;
-use hearth_video::picture::{I420, Planes};
+use clos_video::hardware::DecodeFilm;
+use clos_video::picture::{I420, Planes};
 use std::cmp::Reverse;
 use std::sync::atomic::{AtomicU32, Ordering};
 

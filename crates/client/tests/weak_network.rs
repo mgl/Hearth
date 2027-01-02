@@ -6,17 +6,17 @@
 //! encoder would; the callee measures one-way latency and delivery and plays
 //! the stream through the real jitter buffer (FEC, DRED, concealment).
 //!
-//! `cargo test --release -p hearth-client --test weak_network -- --nocapture`
-//! prints one line per scenario; `HEARTH_SCENARIO=<part of a name>` runs only
-//! the matching ones, `HEARTH_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms
-//! packets (no adaptation) for comparison, `HEARTH_HARSH=1` adds very bad
-//! networks beyond what the client is built for. `HEARTH_BENCH_DIR=<dir>` also
+//! `cargo test --release -p clos-client --test weak_network -- --nocapture`
+//! prints one line per scenario; `CLOS_SCENARIO=<part of a name>` runs only
+//! the matching ones, `CLOS_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms
+//! packets (no adaptation) for comparison, `CLOS_HARSH=1` adds very bad
+//! networks beyond what the client is built for. `CLOS_BENCH_DIR=<dir>` also
 //! writes the results to `<dir>/network.json`, which `scripts/perf-report.cjs`
 //! checks against `perf/baseline.json` in CI.
 
-use hearth_client::*;
-use hearth_voice::pipeline::{Mixer, VoiceEncoder};
-use hearth_voice::{FRAME, RATE};
+use clos_client::*;
+use clos_voice::pipeline::{Mixer, VoiceEncoder};
+use clos_voice::{FRAME, RATE};
 use parking_lot::Mutex;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -194,7 +194,7 @@ fn tmp() -> PathBuf {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(Instant::now().elapsed().as_nanos());
-    std::env::temp_dir().join(format!("hearth-weak-{:x}", h.finish()))
+    std::env::temp_dir().join(format!("clos-weak-{:x}", h.finish()))
 }
 
 fn client(server: &str) -> (ClientHandle, PathBuf) {
@@ -329,15 +329,15 @@ impl Report {
     }
 }
 
-/// `HEARTH_FIXED_RATE=1`: ignore rate adaptation and always send 48 kb/s in
+/// `CLOS_FIXED_RATE=1`: ignore rate adaptation and always send 48 kb/s in
 /// 20 ms packets, for comparison.
 fn fixed_rate() -> bool {
-    std::env::var_os("HEARTH_FIXED_RATE").is_some()
+    std::env::var_os("CLOS_FIXED_RATE").is_some()
 }
 
 /// A 1:1 call through the emulator, set up and ready for media.
 struct Call {
-    _server: hearth_server::ServerHandle,
+    _server: clos_server::ServerHandle,
     a: ClientHandle,
     b: ClientHandle,
     dirs: [PathBuf; 2],
@@ -353,7 +353,7 @@ impl Call {
     /// The caller on `caller_up`, the callee behind `callee_down` (clean
     /// otherwise).
     async fn start(caller_up: Path, callee_down: Option<Path>) -> Self {
-        let server = hearth_server::start(hearth_server::Config {
+        let server = clos_server::start(clos_server::Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             ..Default::default()
         })
@@ -661,19 +661,19 @@ async fn voice_over_weak_networks() {
     ];
     // Beyond what the client is built for: measured for the study in
     // docs/reference/bad-networks.md, not gated.
-    if std::env::var_os("HEARTH_HARSH").is_some() {
+    if std::env::var_os("CLOS_HARSH").is_some() {
         scenarios.extend(harsh());
     }
     // one at a time: timings must not depend on the other scenarios' load
     let mut reports = Vec::new();
-    let only = std::env::var("HEARTH_SCENARIO").ok();
+    let only = std::env::var("CLOS_SCENARIO").ok();
     for (name, up, down) in scenarios {
         if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
             continue;
         }
         reports.push((name, call(name, up, down).await));
     }
-    if let Some(dir) = std::env::var_os("HEARTH_BENCH_DIR")
+    if let Some(dir) = std::env::var_os("CLOS_BENCH_DIR")
         && !fixed_rate()
     {
         let rows: Vec<String> = reports.iter().map(|(n, r)| r.json(n)).collect();
@@ -771,7 +771,7 @@ async fn voice_over_weak_networks_beside_a_camera() {
             8.0,
         ),
     ];
-    let only = std::env::var("HEARTH_SCENARIO").ok();
+    let only = std::env::var("CLOS_SCENARIO").ok();
     let mut failed = Vec::new();
     for ((name, up, down), pictures) in scenarios {
         // a second of video is in the queue when the link narrows
@@ -823,12 +823,12 @@ struct Got {
 /// is poor before the camera starts.
 #[cfg(feature = "video")]
 async fn with_a_poor_connection(poor: Path, before: bool) -> (f64, [Got; 2]) {
-    use hearth_voice::pipeline::{Packet, Tune, VoiceVersions};
-    let config = hearth_server::Config {
+    use clos_voice::pipeline::{Packet, Tune, VoiceVersions};
+    let config = clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     };
-    let server = hearth_server::start(config).await.unwrap();
+    let server = clos_server::start(config).await.unwrap();
     let up = Path {
         delay_ms: poor.delay_ms,
         ..CLEAN
@@ -926,7 +926,7 @@ async fn with_a_poor_connection(poor: Path, before: bool) -> (f64, [Got; 2]) {
                     late.push(start.elapsed().as_millis() as u64 - sent);
                     bytes += opus.len();
                     packets += 1;
-                    frames += hearth_voice::codec::packet_frames(opus);
+                    frames += clos_voice::codec::packet_frames(opus);
                 }
                 mixer.push(0, counter, opus.to_vec());
             }

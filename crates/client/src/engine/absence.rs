@@ -154,9 +154,9 @@ impl Engine {
 mod tests {
     use super::super::bench::{Bench, PEER};
     use super::*;
-    use hearth_proto::media::{MediaKind, Version};
-    use hearth_video::packet::Control;
-    use hearth_video::packet::Sent;
+    use clos_proto::media::{MediaKind, Version};
+    use clos_video::packet::Control;
+    use clos_video::packet::Sent;
 
     const MIN: u64 = 60;
 

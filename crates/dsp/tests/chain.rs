@@ -1,6 +1,6 @@
 //! Objective checks of the capture chain on synthetic signals.
 
-use hearth_dsp::{CaptureProcessor, DENOISE_DELAY, Denoiser, FRAME, Networks, Settings};
+use clos_dsp::{CaptureProcessor, DENOISE_DELAY, Denoiser, FRAME, Networks, Settings};
 
 const SR: f32 = 48_000.;
 

@@ -1,11 +1,11 @@
-// Package hearthbot writes bots for Clos.
+// Package closbot writes bots for Clos.
 //
 //	func main() {
-//		bot := hearthbot.New()
+//		bot := closbot.New()
 //		type Hello struct {
-//			Who *hearthbot.Person `about:"Whom to greet"`
+//			Who *closbot.Person `about:"Whom to greet"`
 //		}
-//		hearthbot.Command(bot, "hello", "Say hello", func(m *hearthbot.Message, o Hello) error {
+//		closbot.Command(bot, "hello", "Say hello", func(m *closbot.Message, o Hello) error {
 //			who := m.Author
 //			if o.Who != nil {
 //				who = *o.Who
@@ -16,10 +16,10 @@
 //		log.Fatal(bot.Run())
 //	}
 //
-// hearth-bot starts the program and speaks for it. Each event has its own
+// clos-bot starts the program and speaks for it. Each event has its own
 // goroutine, and what a handler returns goes to the log. The standard output is
 // taken: use the log package, which writes to the standard error.
-package hearthbot
+package closbot
 
 import (
 	"bufio"
@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-// hearth-bot stops a program that takes 5 s to end.
+// clos-bot stops a program that takes 5 s to end.
 const toEnd = 3 * time.Second
 
 // Failed says why something that the bot asked could not be done.
@@ -124,7 +124,7 @@ func Command[O any](b *Bot, name, about string, run func(*Message, O) error) {
 	}
 	all, err := optionsOf(reflect.TypeFor[O]())
 	if err != nil {
-		panic(fmt.Sprintf("hearthbot: /%s: %v", name, err))
+		panic(fmt.Sprintf("closbot: /%s: %v", name, err))
 	}
 	if len(all) != 0 {
 		made["options"] = all
@@ -249,7 +249,7 @@ func (b *Bot) ask(what any) (string, error) {
 	tag := b.tag
 	if b.stopped {
 		// it is still read, but nothing answers
-		wait <- answer{err: &Failed{Why: "hearth-bot stopped"}}
+		wait <- answer{err: &Failed{Why: "clos-bot stopped"}}
 	} else {
 		b.waits[tag] = wait
 	}
@@ -376,7 +376,7 @@ func (b *Bot) message(e *told) *Message {
 	return m
 }
 
-// tell the bot one line of hearth-bot.
+// tell the bot one line of clos-bot.
 func (b *Bot) tell(line []byte) error {
 	var e told
 	if err := json.Unmarshal(line, &e); err != nil {
@@ -523,7 +523,7 @@ func (b *Bot) answered(e *told, failed *Failed) {
 	b.mu.Unlock()
 	switch {
 	case !ok:
-		log.Print("hearth-bot: ", e.Why)
+		log.Print("clos-bot: ", e.Why)
 	case failed != nil:
 		wait <- answer{err: failed}
 	default:
@@ -555,7 +555,7 @@ func (b *Bot) start(run func() error) {
 	}()
 }
 
-// Run talks with hearth-bot until it stops.
+// Run talks with clos-bot until it stops.
 func (b *Bot) Run() error { return b.serve(os.Stdin, os.Stdout) }
 
 func (b *Bot) serve(in io.Reader, out io.Writer) error {
@@ -582,12 +582,12 @@ func (b *Bot) serve(in io.Reader, out io.Writer) error {
 	b.mu.Lock()
 	b.stopped = true
 	for tag, wait := range b.waits {
-		wait <- answer{err: &Failed{Why: "hearth-bot stopped"}}
+		wait <- answer{err: &Failed{Why: "clos-bot stopped"}}
 		delete(b.waits, tag)
 	}
 	for _, all := range b.saves {
 		for _, saved := range all {
-			saved <- &Failed{"save_file", "hearth-bot stopped"}
+			saved <- &Failed{"save_file", "clos-bot stopped"}
 		}
 	}
 	clear(b.saves)

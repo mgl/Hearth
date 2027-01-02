@@ -23,7 +23,7 @@ use crate::prims::{
     KemSecret, XKeyPair, encapsulate, hkdf, hmac256, open_with_message_key, seal_with_message_key,
 };
 use crate::{CryptoError, Result};
-use hearth_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
+use clos_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 use std::collections::VecDeque;

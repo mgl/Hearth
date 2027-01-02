@@ -4,8 +4,8 @@
 //!
 //! `cargo run --example sound --features capture -- [id of a window]`
 
+use clos_video::capture;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use hearth_video::capture;
 use std::error::Error;
 use std::f32::consts::TAU;
 use std::sync::mpsc::{self, RecvTimeoutError};

@@ -6,7 +6,7 @@ use std::time::Duration;
 /// A pause that long saves what is being written.
 const PAUSE: Duration = Duration::from_secs(1);
 
-impl HearthApp {
+impl ClosApp {
     /// The composer changed: say that we type, and keep it soon.
     pub(super) fn writing(&mut self, cx: &mut Context<Self>) {
         let Some(conv) = self.current.filter(|_| !self.editing()) else {

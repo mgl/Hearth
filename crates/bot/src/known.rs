@@ -5,9 +5,9 @@ use crate::talk::{
     Act, ActRef, Attached, Channel, Command as Order, Do, Given, Group, Member, Message, Place,
     Reaction, Ref, Told, Who,
 };
-use hearth_client::commands::{self, BotCommand, Called};
-use hearth_client::parts::{self, ActOn, Answer, Form};
-use hearth_client::{
+use clos_client::commands::{self, BotCommand, Called};
+use clos_client::parts::{self, ActOn, Answer, Form};
+use clos_client::{
     Command, ContactView, ConvId, GroupId, GroupView, IdentityKey, MessageView, MsgId, Snapshot,
     identity_to_string,
 };
@@ -267,7 +267,7 @@ impl Known {
             channel: m.channel.clone(),
             text: m.body.clone(),
             command: self.called(&m.body, group).filter(|_| !m.forwarded),
-            mentioned: !hearth_client::mentions::mentions(&m.body, &self.config.name).is_empty(),
+            mentioned: !clos_client::mentions::mentions(&m.body, &self.config.name).is_empty(),
             reply_to: reply,
             file,
             reactions: reactions.collect(),
@@ -578,7 +578,7 @@ pub fn reference(m: &MessageView) -> Ref {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use hearth_client::{BotView, CallEnd, ChannelView, ConvAlerts, MessageStatus, Person};
+    use clos_client::{BotView, CallEnd, ChannelView, ConvAlerts, MessageStatus, Person};
     use serde_json::json;
     use std::path::Path;
 
@@ -988,7 +988,7 @@ pub mod tests {
     #[test]
     fn roles_are_given_by_name_and_who_has_them_is_told_alone() {
         let mut k = known("");
-        let role = |id, name: &str, by_bots| hearth_client::Role {
+        let role = |id, name: &str, by_bots| clos_client::Role {
             id,
             name: name.into(),
             color: 0,

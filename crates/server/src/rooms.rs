@@ -13,10 +13,10 @@ use crate::health::{LOSSY, Late};
 use crate::networks::Network;
 use crate::outbox::Outbox;
 use bytes::Bytes;
+use clos_proto::media::{MediaKind, Version};
+use clos_proto::rate::{MAX_DOWNLINK, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE, SOUND_ONLY};
+use clos_proto::{ErrorCode, LightVoice, MemberId, RoomId, ServerMsg};
 use downlink::{Caps, DownlinkRate, Pace};
-use hearth_proto::media::{MediaKind, Version};
-use hearth_proto::rate::{MAX_DOWNLINK, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE, SOUND_ONLY};
-use hearth_proto::{ErrorCode, LightVoice, MemberId, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -241,7 +241,7 @@ impl Room {
         let video = pictures || kind == Some(MediaKind::Sound);
         let version = Version::of(&data).unwrap_or_default();
         // one timestamped copy, shared by every member
-        let data = Bytes::from(hearth_proto::media::stamp(now as u32, &data));
+        let data = Bytes::from(clos_proto::media::stamp(now as u32, &data));
         let (mut sent, mut paced) = (0, 0);
         let members = self.members.read();
         // one who lost its place
@@ -622,8 +622,8 @@ mod tests {
     use super::downlink::{MAX_VIDEOS, MIN_QUEUE, QUEUE_MS};
     use super::*;
     use crate::outbox::Waiting;
-    use hearth_proto::MAX_ROOM_SIZE;
-    use hearth_proto::media::kind_byte;
+    use clos_proto::MAX_ROOM_SIZE;
+    use clos_proto::media::kind_byte;
     use std::time::Duration;
 
     fn rooms() -> Rooms {
@@ -636,11 +636,11 @@ mod tests {
 
     /// A member over an in-memory TLS/TCP session, the peer's end of that
     /// session, and what the relay sends it on its control channel.
-    fn member(conn_id: u64) -> (Member, hearth_proto::tcp::TcpSession, Waiting) {
+    fn member(conn_id: u64) -> (Member, clos_proto::tcp::TcpSession, Waiting) {
         let (a, b) = tokio::io::duplex(1 << 20);
         let idle = Duration::from_secs(60);
-        let (relay_end, ..) = hearth_proto::tcp::start(a, 1 << 20, idle);
-        let (peer_end, ..) = hearth_proto::tcp::start(b, 1 << 20, idle);
+        let (relay_end, ..) = clos_proto::tcp::start(a, 1 << 20, idle);
+        let (peer_end, ..) = clos_proto::tcp::start(b, 1 << 20, idle);
         let (tx, rx) = crate::outbox::sized(64, crate::limits::OUTBOX_BYTES);
         let m = Member {
             conn_id,
@@ -914,7 +914,7 @@ mod tests {
         for (p, kinds) in [(&pb, vec![3]), (&pc, vec![2, 4, 3])] {
             for kind in kinds {
                 let d = p.recv_datagram().await.unwrap();
-                assert_eq!(hearth_proto::media::unstamp(&d).unwrap().1[0], kind);
+                assert_eq!(clos_proto::media::unstamp(&d).unwrap().1[0], kind);
             }
         }
         // again only once there is some margin
@@ -985,7 +985,7 @@ mod tests {
             for _ in 0..3 {
                 let d = tokio::time::timeout(Duration::from_secs(5), p.recv_datagram());
                 let d = d.await.unwrap().unwrap();
-                assert_eq!(hearth_proto::media::unstamp(&d).unwrap().1, voice);
+                assert_eq!(clos_proto::media::unstamp(&d).unwrap().1, voice);
             }
         }
         {
@@ -1173,11 +1173,11 @@ mod tests {
             packet[0] = kind_byte(kind, version);
             r.forward(1, packet.into()).0
         };
-        let heard = async |p: &hearth_proto::tcp::TcpSession, n: usize| {
+        let heard = async |p: &clos_proto::tcp::TcpSession, n: usize| {
             let mut kinds = vec![];
             for _ in 0..n {
                 let d = p.recv_datagram().await.unwrap();
-                kinds.push(hearth_proto::media::unstamp(&d).unwrap().1[0]);
+                kinds.push(clos_proto::media::unstamp(&d).unwrap().1[0]);
             }
             kinds
         };
@@ -1509,7 +1509,7 @@ mod tests {
         assert_eq!(r.forward_remote(Bytes::from_static(b"opus")), (1, 0));
         let d = tokio::time::timeout(Duration::from_secs(5), pa.recv_datagram());
         let d = d.await.unwrap().unwrap();
-        assert_eq!(hearth_proto::media::unstamp(&d).unwrap().1, b"opus");
+        assert_eq!(clos_proto::media::unstamp(&d).unwrap().1, b"opus");
         rooms.drop_relay(0, 1);
         assert_eq!(peers(&mut ra), [[1, 8]]);
         rooms.leave(&r, 1);

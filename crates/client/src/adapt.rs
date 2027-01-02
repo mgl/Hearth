@@ -6,7 +6,7 @@ use crate::congestion::{self, Delivered, MAX_WIRE, RateControl, Sample, Tuning};
 use crate::media::MediaShared;
 use crate::net::{Net, PathStats};
 use crate::rt;
-use hearth_proto::ClientMsg;
+use clos_proto::ClientMsg;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -303,8 +303,8 @@ fn or_dash(ms: Option<u32>) -> String {
 mod tests {
     use super::*;
     use crate::congestion::START_WIRE;
-    use hearth_crypto::media::{MediaSender, OwnKey};
-    use hearth_crypto::prims::random;
+    use clos_crypto::media::{MediaSender, OwnKey};
+    use clos_crypto::prims::random;
     use std::time::Duration;
 
     #[test]
@@ -441,7 +441,7 @@ mod tests {
             };
             let relay_ms = (at.as_millis() as u32).wrapping_sub(late);
             talker.seal(&[0; 30], &mut packet);
-            let d = hearth_proto::media::stamp(relay_ms, &packet);
+            let d = clos_proto::media::stamp(relay_ms, &packet);
             call.media.on_datagram(d.into());
             while let Ok(m) = call.sent.try_recv() {
                 if let ClientMsg::DownlinkBudget { bps } = m {

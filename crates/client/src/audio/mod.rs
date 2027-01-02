@@ -1,5 +1,5 @@
 //! Real-time voice. The codec pipeline (libopus 1.6 with DRED/OSCE, jitter
-//! buffer, mixer) is `hearth_voice`, the same code on every platform; this
+//! buffer, mixer) is `clos_voice`, the same code on every platform; this
 //! module only connects it to the sound card:
 //!
 //! - desktop: cpal callbacks, an encoder thread and a mixer thread;
@@ -9,7 +9,7 @@
 //!   wasm codec, so the page's thread only seals and sends.
 
 use crate::text::{Text, text};
-use hearth_proto::IdentityKey;
+use clos_proto::IdentityKey;
 
 #[cfg(native_audio)]
 mod native;

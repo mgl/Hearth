@@ -8,15 +8,15 @@ what=$1 out=$2
 shift 2
 
 if [[ $what == bindings ]]; then
-  cargo build --locked -p hearth-mobile --bins --example desk --features bindgen
-  cargo rustc --locked -p hearth-mobile --lib --crate-type cdylib --features bindgen
-  lib=target/debug/libhearth_mobile.so
+  cargo build --locked -p clos-mobile --bins --example desk --features bindgen
+  cargo rustc --locked -p clos-mobile --lib --crate-type cdylib --features bindgen
+  lib=target/debug/libclos_mobile.so
   [[ $(uname) == Darwin ]] && lib=${lib%.so}.dylib
   target/debug/uniffi-bindgen generate --library "$lib" --language kotlin --no-format --out-dir "$out"
   exit
 fi
 
-ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:?set it to the folder of the Android SDK}/ndk/${HEARTH_NDK:-}}
+ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:?set it to the folder of the Android SDK}/ndk/${CLOS_NDK:-}}
 [[ -d $ndk/toolchains ]] || { echo "no Android NDK in $ndk" >&2; exit 1; }
 bin=$(echo "$ndk"/toolchains/llvm/prebuilt/*/bin)
 # minSdk in android/app/build.gradle.kts
@@ -24,7 +24,7 @@ api=29
 # what the build of libopus asks for
 export ANDROID_NDK_HOME=$ndk ANDROID_PLATFORM=android-$api
 # those of an earlier build for other phones
-rm -f "$out"/*/libhearth_mobile.so
+rm -f "$out"/*/libclos_mobile.so
 for abi in "$@"; do
   case $abi in
     arm64-v8a) target=aarch64-linux-android ;;
@@ -35,7 +35,7 @@ for abi in "$@"; do
   var=${target//-/_}
   export "CC_$var=$bin/$target$api-clang" "CXX_$var=$bin/$target$api-clang++" "AR_$var=$bin/llvm-ar"
   export "CARGO_TARGET_$(tr '[:lower:]' '[:upper:]' <<<"$var")_LINKER=$bin/$target$api-clang"
-  cargo rustc --locked --release -p hearth-mobile --lib --crate-type cdylib --target "$target"
+  cargo rustc --locked --release -p clos-mobile --lib --crate-type cdylib --target "$target"
   mkdir -p "$out/$abi"
-  cp "target/$target/release/libhearth_mobile.so" "$out/$abi/"
+  cp "target/$target/release/libclos_mobile.so" "$out/$abi/"
 done

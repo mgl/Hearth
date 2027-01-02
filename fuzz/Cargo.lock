@@ -304,6 +304,151 @@ dependencies = [
 ]
 
 [[package]]
+name = "clos-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "async-channel",
+ "base64 0.23.1",
+ "bytes",
+ "clos-crypto",
+ "clos-proto",
+ "clos-video",
+ "dirs",
+ "futures-channel",
+ "futures-util",
+ "gloo-timers",
+ "hmac",
+ "http",
+ "hyper-util",
+ "idna",
+ "image",
+ "imagesize",
+ "js-sys",
+ "libc",
+ "log",
+ "md-5",
+ "md4",
+ "objc2-cf-network",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "parking_lot 0.13.0",
+ "postcard",
+ "quinn",
+ "rustls",
+ "serde",
+ "serde-big-array",
+ "serde_bytes",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-script",
+ "unicode-segmentation",
+ "ureq",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wayland-client",
+ "wayland-protocols",
+ "web-sys",
+ "web-time",
+ "web-transport-quinn",
+ "windows-sys 0.101.0",
+ "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "clos-crypto"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "aws-lc-rs",
+ "bs58",
+ "clos-proto",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "getrandom 0.4.4",
+ "hkdf",
+ "hmac",
+ "ml-dsa",
+ "ml-kem",
+ "postcard",
+ "serde",
+ "serde-big-array",
+ "serde_bytes",
+ "sha2",
+ "thiserror",
+ "voprf",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "clos-fuzz"
+version = "0.0.0"
+dependencies = [
+ "arbitrary",
+ "clos-client",
+ "clos-crypto",
+ "clos-proto",
+ "clos-video",
+ "clos-voice",
+ "libfuzzer-sys",
+ "tokio",
+]
+
+[[package]]
+name = "clos-proto"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "libc",
+ "postcard",
+ "quinn",
+ "quinn-proto",
+ "serde",
+ "serde-big-array",
+ "serde_bytes",
+ "socket2",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "web-time",
+]
+
+[[package]]
+name = "clos-video"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "clos-proto",
+ "libaom-sys",
+ "postcard",
+ "serde",
+ "turbo-dom-rav1d",
+ "web-time",
+]
+
+[[package]]
+name = "clos-voice"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "clos-proto",
+ "js-sys",
+ "libm",
+ "opusic-sys",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -908,151 +1053,6 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
-
-[[package]]
-name = "hearth-client"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "async-channel",
- "base64 0.23.1",
- "bytes",
- "dirs",
- "futures-channel",
- "futures-util",
- "gloo-timers",
- "hearth-crypto",
- "hearth-proto",
- "hearth-video",
- "hmac",
- "http",
- "hyper-util",
- "idna",
- "image",
- "imagesize",
- "js-sys",
- "libc",
- "log",
- "md-5",
- "md4",
- "objc2-cf-network",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "parking_lot 0.13.0",
- "postcard",
- "quinn",
- "rustls",
- "serde",
- "serde-big-array",
- "serde_bytes",
- "sha2",
- "thiserror",
- "tokio",
- "tokio-rustls",
- "tracing",
- "tracing-subscriber",
- "unicode-script",
- "unicode-segmentation",
- "ureq",
- "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wayland-client",
- "wayland-protocols",
- "web-sys",
- "web-time",
- "web-transport-quinn",
- "windows-sys 0.101.0",
- "zbus",
- "zeroize",
-]
-
-[[package]]
-name = "hearth-crypto"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "aws-lc-rs",
- "bs58",
- "curve25519-dalek",
- "ed25519-dalek",
- "getrandom 0.4.4",
- "hearth-proto",
- "hkdf",
- "hmac",
- "ml-dsa",
- "ml-kem",
- "postcard",
- "serde",
- "serde-big-array",
- "serde_bytes",
- "sha2",
- "thiserror",
- "voprf",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "hearth-fuzz"
-version = "0.0.0"
-dependencies = [
- "arbitrary",
- "hearth-client",
- "hearth-crypto",
- "hearth-proto",
- "hearth-video",
- "hearth-voice",
- "libfuzzer-sys",
- "tokio",
-]
-
-[[package]]
-name = "hearth-proto"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "libc",
- "postcard",
- "quinn",
- "quinn-proto",
- "serde",
- "serde-big-array",
- "serde_bytes",
- "socket2",
- "thiserror",
- "tokio",
- "tokio-util",
- "web-time",
-]
-
-[[package]]
-name = "hearth-video"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "hearth-proto",
- "libaom-sys",
- "postcard",
- "serde",
- "turbo-dom-rav1d",
- "web-time",
-]
-
-[[package]]
-name = "hearth-voice"
-version = "0.1.0"
-dependencies = [
- "cc",
- "hearth-proto",
- "js-sys",
- "libm",
- "opusic-sys",
- "wasm-bindgen",
- "web-sys",
- "web-time",
-]
 
 [[package]]
 name = "heck"

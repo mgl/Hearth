@@ -1,7 +1,7 @@
 //! A private relay, as the apps of those who run it and of those who ask to
 //! join see it.
 
-use hearth_client::*;
+use clos_client::*;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -49,7 +49,7 @@ async fn members(h: &ClientHandle, count: usize) -> Vec<MemberInfo> {
 }
 
 /// Who has this name there: the relay knows a device, not the person.
-fn named(relay: &hearth_server::ServerHandle, name: &str) -> IdentityKey {
+fn named(relay: &clos_server::ServerHandle, name: &str) -> IdentityKey {
     let all = relay.members();
     all.iter().find(|m| m.name == name).expect("there").id
 }
@@ -77,13 +77,13 @@ async fn writes(from: &ClientHandle, to: &ClientHandle, text: &str) {
 }
 
 fn dir(what: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hearth-private-{what}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("clos-private-{what}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
 
-async fn relay() -> hearth_server::ServerHandle {
-    hearth_server::start(hearth_server::Config {
+async fn relay() -> clos_server::ServerHandle {
+    clos_server::start(clos_server::Config {
         name: "Chess club".into(),
         private: true,
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -93,7 +93,7 @@ async fn relay() -> hearth_server::ServerHandle {
     .unwrap()
 }
 
-fn open(relay: &hearth_server::ServerHandle, dir: PathBuf) -> ClientHandle {
+fn open(relay: &clos_server::ServerHandle, dir: PathBuf) -> ClientHandle {
     let config = ClientConfig {
         server: Some(relay.addr.to_string()),
         data_dir: dir,

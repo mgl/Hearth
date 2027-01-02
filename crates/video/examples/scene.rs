@@ -2,7 +2,7 @@
 //! of `src/hardware` are made of them:
 //!
 //! ```text
-//! cargo run -p hearth-video --features hardware --example scene > scene.yuv
+//! cargo run -p clos-video --features hardware --example scene > scene.yuv
 //! ffmpeg -f rawvideo -s 1280x720 -r 30 -i scene.yuv -c:v libx264 \
 //!     -force_key_frames 0,0.2 -bf 0 -crf 24 -color_range tv -colorspace bt709 \
 //!     -x264-params aud=1:repeat-headers=1:scenecut=0 -bsf:v filter_units=remove_types=6 \
@@ -14,7 +14,7 @@
 //! take `-bf 2 -crf 26`, a key frame at 0.24 s with `-r 25`, and
 //! `b-adapt=0:open-gop=0` (`b-pyramid=0` too for `libx265`).
 
-use hearth_video::hardware::{FRAMES, scene};
+use clos_video::hardware::{FRAMES, scene};
 use std::io::Write;
 
 fn main() -> std::io::Result<()> {

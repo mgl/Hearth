@@ -33,7 +33,7 @@ pub fn sound(_: Option<&str>, to: Listener) -> Result<Sound, String> {
     let (on, over) = mpsc::channel::<()>();
     let (ready, ready_rx) = mpsc::channel();
     thread::Builder::new()
-        .name("hearth-sound".into())
+        .name("clos-sound".into())
         .spawn(move || match start(to) {
             Ok(stream) => {
                 let _ = ready.send(Ok(()));
@@ -97,7 +97,7 @@ fn start(to: Listener) -> Result<Retained<SCStream>, String> {
         SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &config, None)
     };
     let output = Output::new(to);
-    let queue = DispatchQueue::new("hearth-sound", None);
+    let queue = DispatchQueue::new("clos-sound", None);
     let (tx, started) = mpsc::channel();
     let handler = RcBlock::new(move |e: *mut NSError| {
         // SAFETY: null, or an object valid during the call
@@ -122,7 +122,7 @@ fn start(to: Listener) -> Result<Retained<SCStream>, String> {
 define_class!(
     // SAFETY: NSObject asks nothing of its subclasses, and this has no Drop
     #[unsafe(super(NSObject))]
-    #[name = "HearthSoundOutput"]
+    #[name = "ClosSoundOutput"]
     #[ivars = Mutex<Listener>]
     struct Output;
 

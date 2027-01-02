@@ -1,6 +1,6 @@
 //! The files last sent or opened, in memory.
 
-use hearth_proto::BlobId;
+use clos_proto::BlobId;
 use std::collections::VecDeque;
 use std::sync::Arc;
 

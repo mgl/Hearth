@@ -12,7 +12,7 @@ Clients hold every key. A relay routes what they encrypt.
 | **Voice** | Dedicated threads | An AudioWorklet and a Web Worker |
 | **To the relay** | QUIC, or TLS over TCP | WebTransport, or a WebSocket |
 
-The relay (`hearth-server`) listens on one port, UDP and TCP. It authenticates
+The relay (`clos-server`) listens on one port, UDP and TCP. It authenticates
 devices, keeps queues, prekeys and files, and forwards calls. What it learns is
 in [known limits](../../security/limits/).
 
@@ -20,19 +20,19 @@ in [known limits](../../security/limits/).
 
 | Crate | Role |
 |---|---|
-| `hearth-proto` | Wire protocol: `ClientMsg` and `ServerMsg` as length-prefixed postcard frames, the media datagram layout, the TLS/TCP record format, and send-rate control shared by clients and relay. |
-| `hearth-crypto` | Identities, hybrid signatures, PQXDH, Double Ratchet, Sender Keys, call media encryption, safety numbers. aws-lc-rs on desktop; RustCrypto and dalek in the browser, with identical outputs. The points of the curve that IDs are come from curve25519-dalek on both. |
-| `hearth-server` | The relay. |
-| `hearth-dsp` | Desktop microphone processing: high-pass, AEC3 echo cancellation, DeepFilterNet3 noise suppression, AGC2. |
-| `hearth-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
-| `hearth-video` | Video of calls: which codec, AV1 (libaom, rav1d), the codecs of graphics cards, frames in packets and back, sizes and rates, capture of cameras and screens. |
-| `hearth-client` | Client core: the engine actor, networking, encrypted storage, calls, audio I/O and video. Everything except the UI. |
-| `hearth-bot` | [Bots](../../bots/create/): the client core without an interface, driven by a program over JSON lines, and by webhooks. |
+| `clos-proto` | Wire protocol: `ClientMsg` and `ServerMsg` as length-prefixed postcard frames, the media datagram layout, the TLS/TCP record format, and send-rate control shared by clients and relay. |
+| `clos-crypto` | Identities, hybrid signatures, PQXDH, Double Ratchet, Sender Keys, call media encryption, safety numbers. aws-lc-rs on desktop; RustCrypto and dalek in the browser, with identical outputs. The points of the curve that IDs are come from curve25519-dalek on both. |
+| `clos-server` | The relay. |
+| `clos-dsp` | Desktop microphone processing: high-pass, AEC3 echo cancellation, DeepFilterNet3 noise suppression, AGC2. |
+| `clos-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
+| `clos-video` | Video of calls: which codec, AV1 (libaom, rav1d), the codecs of graphics cards, frames in packets and back, sizes and rates, capture of cameras and screens. |
+| `clos-client` | Client core: the engine actor, networking, encrypted storage, calls, audio I/O and video. Everything except the UI. |
+| `clos-bot` | [Bots](../../bots/create/): the client core without an interface, driven by a program over JSON lines, and by webhooks. |
 | `sdk/` | What bots are written with, in Python, TypeScript, Go and Rust. `sdk/protocol/` has what each must understand and say. |
-| `hearth-client-web` | The client core, and the browser's video codec, built as a wasm module for two Web Workers. |
-| `hearth-app` | The GPUI interface, for the desktop app and the browser build. |
-| `hearth-mobile` | The client core as the Android app sees it: what the screens show, kept up to date from the core's events, with Kotlin bindings made by UniFFI. |
-| `hearth-web` | Precompresses and serves the browser build. |
+| `clos-client-web` | The client core, and the browser's video codec, built as a wasm module for two Web Workers. |
+| `clos-app` | The GPUI interface, for the desktop app and the browser build. |
+| `clos-mobile` | The client core as the Android app sees it: what the screens show, kept up to date from the core's events, with Kotlin bindings made by UniFFI. |
+| `clos-web` | Precompresses and serves the browser build. |
 
 ## Where to look
 

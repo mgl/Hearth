@@ -3,8 +3,8 @@
 
 use super::settings::{card, wide};
 use super::*;
+use clos_client::{ConvAlerts, Tell};
 use gpui_component::menu::PopupMenu;
-use hearth_client::{ConvAlerts, Tell};
 
 const LEVELS: [Tell; 3] = [Tell::All, Tell::Mentions, Tell::Nothing];
 
@@ -35,7 +35,7 @@ fn everyone_turned(own: ConvAlerts, general: bool) -> ConvAlerts {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     fn own_alerts(&self, conv: &ConvId) -> ConvAlerts {
         let own = match conv {
             ConvId::Direct(p) => self.contacts.get(p).map(|c| c.alerts),

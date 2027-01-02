@@ -3,7 +3,7 @@ title: Inside the relay
 description: What the relay stores, what survives a crash, and how several relays make one.
 ---
 
-`hearth-server` is a single Tokio process, or [several](#several-relays):
+`clos-server` is a single Tokio process, or [several](#several-relays):
 
 - It listens on one UDP port (QUIC and WebTransport) and
   on the same TCP port number (TLS fallback).
@@ -15,7 +15,7 @@ description: What the relay stores, what survives a crash, and how several relay
   chunk. The object is `<day>/<id>`, and the id starts with that day, so there is
   no list to keep: one relay deletes each day that is over.
 - Metrics and traces go out over OTLP (`otel` feature), as totals only. See
-  [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md).
+  [deploy/README.md](https://github.com/mgl/clos/blob/main/deploy/README.md).
 
 ## A private relay
 

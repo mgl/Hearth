@@ -1,13 +1,13 @@
 {
-  "name": "hearth-bot",
+  "name": "clos-bot",
   "version": "0.1.0",
   "description": "Write bots for Clos.",
   "license": "Apache-2.0",
-  "keywords": ["bot", "chat", "hearth", "end-to-end-encryption"],
-  "homepage": "https://mgl.github.io/Hearth/bots/create/",
+  "keywords": ["bot", "chat", "clos", "end-to-end-encryption"],
+  "homepage": "https://mgl.github.io/clos/bots/create/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mgl/Hearth.git",
+    "url": "git+https://github.com/mgl/clos.git",
     "directory": "sdk/typescript"
   },
   "type": "module",

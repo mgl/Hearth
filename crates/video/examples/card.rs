@@ -1,13 +1,13 @@
 //! What this machine's graphics card does with videos, and how fast:
-//! `cargo run --release -p hearth-video --features hardware --example card`.
+//! `cargo run --release -p clos-video --features hardware --example card`.
 
-use hearth_video::codec::{self, Config, Decoder};
-use hearth_video::hardware::{
+use clos_video::codec::{self, Config, Decoder};
+use clos_video::hardware::{
     Film, Open, OpenDecoder, OpenFilm, check, check_decoder, check_film, decoders, encoders,
     film_decoders, start,
 };
-use hearth_video::picture::I420;
-use hearth_video::{Codec, Source};
+use clos_video::picture::I420;
+use clos_video::{Codec, Source};
 use std::time::{Duration, Instant};
 
 const FRAMES: u32 = 60;

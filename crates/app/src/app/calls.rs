@@ -97,7 +97,7 @@ pub(super) fn volume_slider(percent: u8, cx: &mut App) -> Entity<SliderState> {
     })
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Enter a call; from another one, once the user agrees to leave it.
     pub(super) fn enters(
         &self,
@@ -258,7 +258,7 @@ impl HearthApp {
     }
 
     fn call_controls(&self, call: &CallView, cx: &mut Context<Self>) -> Div {
-        let context = Some("HearthApp");
+        let context = Some("ClosApp");
         let button = |id, icon| Button::new(id).icon(icon).flex_1();
         // in red while others do not hear us, or we do not hear them
         let cut = |b: Button, off: bool| {

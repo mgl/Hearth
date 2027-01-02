@@ -445,7 +445,7 @@ mod tests {
             "file:///etc/passwd",
             "ms-msdt:/id",
             "https://",
-            "hearth://a",
+            "clos://a",
             "a",
             "http://a b/",
         ] {
@@ -469,7 +469,7 @@ mod tests {
             ("setup.exe::$DATA", "exe", None),
             ("notes.txt:setup.exe", "exe", None),
             ("run.sh", "sh", None),
-            ("Hearth.AppImage", "appimage", None),
+            ("Clos.AppImage", "appimage", None),
             ("table.xlsm", "xlsm", None),
         ] {
             let passes_for = passes_for.map(String::from);

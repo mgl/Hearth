@@ -100,7 +100,7 @@ pub fn camera(wanted: Option<&str>, format: Format, to: Arc<Slot>) -> Result<Cap
     let (on, over) = mpsc::channel::<()>();
     let (ready, ready_rx) = mpsc::channel();
     thread::Builder::new()
-        .name("hearth-camera".into())
+        .name("clos-camera".into())
         .spawn(move || {
             let camera = match start(wanted.as_deref(), format, to.clone()) {
                 Ok(s) => s,
@@ -166,7 +166,7 @@ fn start(wanted: Option<&str>, f: Format, to: Arc<Slot>) -> Result<Camera, Strin
         NSDictionary::from_slices(&[&*key.cast::<NSString>()], &[&*kind])
     };
     let pictures = Pictures::new(to);
-    let queue = DispatchQueue::new("hearth-camera", None);
+    let queue = DispatchQueue::new("clos-camera", None);
     // SAFETY: plain calls, in the order the system wants; formats and
     // rates are those that the camera gives, others would be an exception
     unsafe {
@@ -245,7 +245,7 @@ type To = Mutex<(Arc<Slot>, Vec<u8>)>;
 define_class!(
     // SAFETY: NSObject asks nothing of its subclasses, and this has no Drop
     #[unsafe(super(NSObject))]
-    #[name = "HearthCameraPictures"]
+    #[name = "ClosCameraPictures"]
     #[ivars = To]
     struct Pictures;
 

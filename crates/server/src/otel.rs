@@ -5,7 +5,7 @@
 //! `OTEL_EXPORTER_OTLP_ENDPOINT` (e.g. `http://otel-collector:4317`),
 //! `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_COMPRESSION` (`gzip`),
 //! the per-signal `OTEL_EXPORTER_OTLP_{TRACES,METRICS}_*` variants,
-//! `OTEL_SERVICE_NAME` (default `hearth-relay`), `OTEL_RESOURCE_ATTRIBUTES`,
+//! `OTEL_SERVICE_NAME` (default `clos-relay`), `OTEL_RESOURCE_ATTRIBUTES`,
 //! `OTEL_METRIC_EXPORT_INTERVAL` and `OTEL_SDK_DISABLED`.
 
 use anyhow::Context;
@@ -38,7 +38,7 @@ fn resource(env: &impl Fn(&str) -> Option<String>) -> Resource {
     let mut resource = Resource::builder()
         .with_attribute(KeyValue::new("service.version", env!("CARGO_PKG_VERSION")));
     if env("OTEL_SERVICE_NAME").is_none() {
-        resource = resource.with_service_name("hearth-relay");
+        resource = resource.with_service_name("clos-relay");
     }
     // Prometheus turns `service.instance.id` into the `instance` label:
     // fall back on the host name (the container's, under Docker).
@@ -87,7 +87,7 @@ impl Otel {
     /// The tracer behind the `tracing` bridge (`tracing-opentelemetry`).
     pub fn tracer(&self) -> Tracer {
         use opentelemetry::trace::TracerProvider as _;
-        self.traces.tracer("hearth-relay")
+        self.traces.tracer("clos-relay")
     }
 
     /// Export what is still buffered.
@@ -141,7 +141,7 @@ mod tests {
         let get =
             |r: &Resource, k: &'static str| r.get(&Key::from_static_str(k)).map(|v| v.to_string());
         let r = resource(&env(&[("HOSTNAME", "relay-0")]));
-        assert_eq!(get(&r, "service.name").as_deref(), Some("hearth-relay"));
+        assert_eq!(get(&r, "service.name").as_deref(), Some("clos-relay"));
         assert_eq!(get(&r, "service.instance.id").as_deref(), Some("relay-0"));
         assert_eq!(
             get(&r, "service.version").as_deref(),
@@ -153,7 +153,7 @@ mod tests {
             ("OTEL_SERVICE_NAME", "x"),
             ("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=y"),
         ]));
-        assert_ne!(get(&r, "service.name").as_deref(), Some("hearth-relay"));
+        assert_ne!(get(&r, "service.name").as_deref(), Some("clos-relay"));
         assert_eq!(get(&r, "service.instance.id"), None);
     }
 }

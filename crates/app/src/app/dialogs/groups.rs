@@ -41,7 +41,7 @@ fn overrules(admins: &[IdentityKey], me: &IdentityKey, id: &IdentityKey) -> bool
     me != id && rank(me).is_some_and(|mine| rank(id).is_none_or(|r| r > mine))
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(in crate::app) fn open_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = NewGroupDialog {
             name: Self::text_input(t!("Group name"), None, window, cx),

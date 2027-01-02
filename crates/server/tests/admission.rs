@@ -5,10 +5,10 @@ mod common;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
-fn config(per_ip: usize) -> hearth_server::Config {
-    hearth_server::Config {
+fn config(per_ip: usize) -> clos_server::Config {
+    clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
-        connections: hearth_server::config::Connections {
+        connections: clos_server::config::Connections {
             max: 100,
             per_ip,
             new_per_ip: 100,
@@ -23,7 +23,7 @@ fn config(per_ip: usize) -> hearth_server::Config {
 #[tokio::test]
 async fn admitted_connections_wait_for_their_hello() {
     tokio::time::timeout(Duration::from_secs(30), async {
-        let server = hearth_server::start(config(4)).await.unwrap();
+        let server = clos_server::start(config(4)).await.unwrap();
         let q = common::quic(server.addr).await.expect("QUIC refused");
         // over TLS/TCP: the relay keeps the connection, waiting for the hello
         let mut t = common::tcp(server.addr).await.expect("TLS/TCP refused");
@@ -43,7 +43,7 @@ async fn admitted_connections_wait_for_their_hello() {
 #[tokio::test]
 async fn connections_over_the_per_address_limit_are_refused() {
     tokio::time::timeout(Duration::from_secs(30), async {
-        let server = hearth_server::start(config(0)).await.unwrap();
+        let server = clos_server::start(config(0)).await.unwrap();
         let q = common::quic(server.addr).await;
         assert!(q.is_err(), "QUIC admitted over the limit");
         // over TCP, closed before TLS
@@ -62,7 +62,7 @@ async fn connections_over_the_per_address_limit_are_refused() {
 #[tokio::test]
 async fn a_closed_connection_frees_only_its_own_place() {
     tokio::time::timeout(Duration::from_secs(30), async {
-        let server = hearth_server::start(config(2)).await.unwrap();
+        let server = clos_server::start(config(2)).await.unwrap();
         let first = common::quic(server.addr).await.expect("first");
         let second = common::quic(server.addr).await.expect("second");
         first.close(0u32.into(), b"");

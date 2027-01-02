@@ -4,7 +4,7 @@
 //!   release-key sign <file>   writes <file>.sig, with the keys PRIVATE and
 //!                             PUBLIC of the environment
 
-use hearth_crypto::release;
+use clos_crypto::release;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

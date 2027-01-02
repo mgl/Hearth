@@ -2,16 +2,16 @@
 
 mod common;
 
+use clos_proto::*;
+use clos_server::{Config, ServerHandle, config::Bucket};
 use common::{Peer, known};
-use hearth_proto::*;
-use hearth_server::{Config, ServerHandle, config::Bucket};
 use std::time::{Duration, Instant};
 
 /// A relay whose files go to the bucket `fake`.
 async fn relay(fake: &common::s3::Fake, name: &str) -> ServerHandle {
     let (endpoint, secret) = fake.access();
-    let dir = format!("hearth-slow-{name}-{}", std::process::id());
-    hearth_server::start(Config {
+    let dir = format!("clos-slow-{name}-{}", std::process::id());
+    clos_server::start(Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         data: Some(std::env::temp_dir().join(dir)),
         bucket: Bucket {

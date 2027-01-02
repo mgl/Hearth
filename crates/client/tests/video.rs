@@ -2,7 +2,7 @@
 //! pictures instead of a camera and a screen, through the real codec.
 #![cfg(feature = "video")]
 
-use hearth_client::*;
+use clos_client::*;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ const SCREEN: [u8; 3] = [30, 60, 160];
 fn start(server: &str) -> ClientHandle {
     use std::hash::{BuildHasher, Hasher};
     let n = std::collections::hash_map::RandomState::new().build_hasher();
-    let dir: PathBuf = std::env::temp_dir().join(format!("hearth-video-{:x}", n.finish()));
+    let dir: PathBuf = std::env::temp_dir().join(format!("clos-video-{:x}", n.finish()));
     start_in_runtime(ClientConfig {
         server: Some(server.into()),
         data_dir: dir,
@@ -80,8 +80,8 @@ async fn see(h: &ClientHandle, of: Shown, color: [u8; 3], count: usize, width: u
 /// The sound of a screen: a tone, whole.
 #[cfg(feature = "audio")]
 async fn hear(h: &ClientHandle, of: &ClientHandle) {
-    let mut mixer = hearth_voice::pipeline::Mixer::<u8>::new(|_| 5).unwrap();
-    let mut out = [0f32; hearth_voice::FRAME];
+    let mut mixer = clos_voice::pipeline::Mixer::<u8>::new(|_| 5).unwrap();
+    let mut out = [0f32; clos_voice::FRAME];
     let mut heard = 0;
     h.take_sound_frames();
     let mut tick = tokio::time::interval(Duration::from_millis(20));
@@ -93,7 +93,7 @@ async fn hear(h: &ClientHandle, of: &ClientHandle) {
         }
         mixer.mix(&mut out, false);
         // that of a sine of 0.25
-        let loud = hearth_voice::pipeline::rms(&out);
+        let loud = clos_voice::pipeline::rms(&out);
         heard += u32::from((0.15..0.2).contains(&loud));
         if heard == 50 {
             return;
@@ -105,10 +105,10 @@ async fn hear(h: &ClientHandle, of: &ClientHandle) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_group_sees_a_camera_and_a_screen() {
     let _ = tracing_subscriber::fmt()
-        .with_env_filter("hearth_client=debug,hearth_server=debug")
+        .with_env_filter("clos_client=debug,clos_server=debug")
         .with_test_writer()
         .try_init();
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })

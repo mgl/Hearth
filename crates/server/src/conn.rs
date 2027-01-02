@@ -16,10 +16,10 @@ use crate::sessions::Session as SignedIn;
 use crate::telemetry::{self, METRICS, rejected};
 use crate::wire::Wire;
 use auth::{Who, authenticate};
+use clos_proto::frame::write_frame;
+use clos_proto::rate::MAX_VIDEO;
+use clos_proto::*;
 use control::{Client, Control};
-use hearth_proto::frame::write_frame;
-use hearth_proto::rate::MAX_VIDEO;
-use hearth_proto::*;
 use opentelemetry::KeyValue;
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -94,7 +94,7 @@ fn exporter(conn: &quinn::Connection) -> Option<[u8; 32]> {
 }
 
 /// A client whose network blocks UDP: the same protocol over one TLS/TCP
-/// stream ([`hearth_proto::tcp`]), carried by a WebSocket for browsers.
+/// stream ([`clos_proto::tcp`]), carried by a WebSocket for browsers.
 pub async fn handle_tcp(
     shared: Arc<Shared>,
     tls: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
@@ -117,7 +117,7 @@ pub async fn handle_tcp(
         .filter(|_| !web);
     let (session, send, recv) = if web {
         match tokio::time::timeout(HELLO_TIMEOUT, crate::websocket::accept(tls)).await {
-            Ok(Ok(ws)) => hearth_proto::tcp::start(ws, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE),
+            Ok(Ok(ws)) => clos_proto::tcp::start(ws, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE),
             _ => {
                 rejected("websocket", "websocket");
                 tracing::debug!(%remote, "websocket handshake failed");
@@ -125,7 +125,7 @@ pub async fn handle_tcp(
             }
         }
     } else {
-        hearth_proto::tcp::start(tls, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE)
+        clos_proto::tcp::start(tls, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE)
     };
     let wire = Wire::Tcp(session);
     let transport = if web { "websocket" } else { "tcp" };

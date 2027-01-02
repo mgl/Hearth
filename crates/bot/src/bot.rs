@@ -6,7 +6,7 @@ use crate::script::{Line, Said, Script};
 use crate::talk::{Asked, Place, Ref, Told};
 use crate::webhooks::{self, Post};
 use anyhow::{Context, Result, bail, ensure};
-use hearth_client::{
+use clos_client::{
     AlertSettings, ClientConfig, ClientHandle, Command, ConnState, ConvId, DoorView, Event,
     IdentityKey, Invite, MessageStatus, MessageView, MsgId, Outside, Preferences, Privacy,
     Snapshot, make_picture, start_in_runtime,
@@ -367,7 +367,7 @@ impl Bot {
             }),
             Some(Outside::Waiting) => tracing::warn!(
                 "the relay is private: whoever runs it has to accept this bot, in the app or with \
-                 `hearth-server requests`"
+                 `clos-server requests`"
             ),
             Some(Outside::Refused) => tracing::error!("the relay refused this bot"),
             Some(Outside::Crowded) => {
@@ -439,8 +439,8 @@ fn json(told: &Told) -> String {
 mod tests {
     use super::*;
     use crate::known::tests::{contact, games, message};
-    use hearth_client::commands::BotCommand;
-    use hearth_client::{Query, Text};
+    use clos_client::commands::BotCommand;
+    use clos_client::{Query, Text};
     use serde_json::{Value, json};
     use tokio::time::timeout;
 
@@ -481,7 +481,7 @@ mod tests {
 
     impl Alone {
         async fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("hearth-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("clos-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let config = "name = 'Dice'\ndata = 'd'\nrelay = '127.0.0.1:9'\nopen = true\n\
@@ -608,7 +608,7 @@ mod tests {
     async fn the_program_is_told_of_messages_and_files() {
         let mut a = Alone::new("messages").await;
         let (conv, id) = (ConvId::Direct(ANN), [3; 16]);
-        let call = Some(hearth_client::CallEnd::Missed);
+        let call = Some(clos_client::CallEnd::Missed);
         a.bot.event(Event::Message(MessageView {
             call,
             ..message(1, conv, None, "")
@@ -620,8 +620,8 @@ mod tests {
             conv,
             channel: None,
             from: ANN,
-            on: hearth_client::parts::ActOn::new(id),
-            act: hearth_client::parts::Act::Press("again".into()),
+            on: clos_client::parts::ActOn::new(id),
+            act: clos_client::parts::Act::Press("again".into()),
         });
         let told = a.told(4).await;
         let events: Vec<_> = told.iter().map(|t| t["event"].as_str().unwrap()).collect();
@@ -632,7 +632,7 @@ mod tests {
 
     #[test]
     fn a_profile_becomes_that_of_the_bot() {
-        let dir = std::env::temp_dir().join(format!("hearth-set-up-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-set-up-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _in = runtime.enter();
@@ -650,7 +650,7 @@ mod tests {
                 }
             }
         });
-        let ann = hearth_client::identity_to_string(&ANN);
+        let ann = clos_client::identity_to_string(&ANN);
         let config = |more: &str| {
             let text = format!(
                 "name = 'Dice'\ndata = 'd'\nrelay = 'r.example:1'\nrun = ['x']\n\

@@ -1,8 +1,8 @@
-name = "hearth"
-defaultTargets = ["Hearth"]
+name = "clos"
+defaultTargets = ["Clos"]
 
 [[lean_lib]]
-name = "Hearth"
+name = "Clos"
 
 # the version that scripts/aeneas.sh translates with; Lake takes its compiled
 # files from the release of that tag

@@ -2,9 +2,9 @@
 //! folder that the user chose, in the place of the one before.
 
 use crate::background;
+use clos_client::{Command, join_backups, now_millis, write_backup};
 use gpui::*;
 use gpui_component::{WindowExt, notification::Notification};
-use hearth_client::{Command, join_backups, now_millis, write_backup};
 use rust_i18n::t;
 use std::path::PathBuf;
 use std::time::Duration;

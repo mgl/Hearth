@@ -1,4 +1,4 @@
-//! The passphrase that the environment gives (`HEARTH_PASSPHRASE`). The app
+//! The passphrase that the environment gives (`CLOS_PASSPHRASE`). The app
 //! takes it out at once: what it starts later, a browser for a link or a
 //! program that helps to install, inherits the environment, and has no use
 //! for it. Only the app started again gets it, by name.
@@ -6,7 +6,7 @@
 use std::process::Command;
 use std::sync::OnceLock;
 
-const NAME: &str = "HEARTH_PASSPHRASE";
+const NAME: &str = "CLOS_PASSPHRASE";
 
 /// What [`take_passphrase`] found.
 static TAKEN: OnceLock<Option<String>> = OnceLock::new();
@@ -38,7 +38,7 @@ pub(crate) fn app(program: impl AsRef<std::ffi::OsStr>) -> Command {
 mod tests {
     use super::*;
 
-    const CHILD: &str = "HEARTH_TEST_TAKES_PASSPHRASE";
+    const CHILD: &str = "CLOS_TEST_TAKES_PASSPHRASE";
 
     /// The environment of a program is not for a test to change while others
     /// run: this one runs alone in a program of its own, started with a
@@ -48,7 +48,7 @@ mod tests {
         let name = "environment::tests::\
                     the_passphrase_leaves_the_environment_and_goes_to_the_app_started_again";
         if std::env::var_os(CHILD).is_none() {
-            assert_eq!(app("hearth").get_envs().count(), 0, "none was given");
+            assert_eq!(app("clos").get_envs().count(), 0, "none was given");
             for (given, taken) in [("secret", "secret"), ("", "none")] {
                 let alone = Command::new(std::env::current_exe().unwrap())
                     .args([name, "--exact", "--test-threads=1"])
@@ -66,8 +66,8 @@ mod tests {
         assert_eq!(take_passphrase(), taken);
         assert!(std::env::var_os(NAME).is_none());
         assert_eq!(take_passphrase(), taken, "it is still known");
-        let again = app("hearth");
-        assert_eq!(again.get_program(), "hearth");
+        let again = app("clos");
+        assert_eq!(again.get_program(), "clos");
         let envs: Vec<_> = again.get_envs().collect();
         match &taken {
             Some(p) => assert_eq!(envs, [(NAME.as_ref(), Some(p.as_ref()))]),

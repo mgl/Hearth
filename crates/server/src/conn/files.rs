@@ -11,7 +11,7 @@ use crate::limits::*;
 use crate::outbox::Outbox;
 use crate::telemetry::METRICS;
 use anyhow::{Result, anyhow};
-use hearth_proto::*;
+use clos_proto::*;
 use opentelemetry::KeyValue;
 use std::sync::Arc;
 use tokio::sync::mpsc;

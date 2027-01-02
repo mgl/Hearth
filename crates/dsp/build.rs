@@ -2,8 +2,8 @@
 //! pinned commit, checks its SHA-256, and unpacks the three networks plus the
 //! model's own parameters into OUT_DIR, where `src/dfn.rs` embeds them.
 //!
-//! The archive is cached under `$CARGO_HOME/hearth-models`, so it is downloaded
-//! once per machine. Offline builds can point `HEARTH_DFN_MODEL` at a local copy
+//! The archive is cached under `$CARGO_HOME/clos-models`, so it is downloaded
+//! once per machine. Offline builds can point `CLOS_DFN_MODEL` at a local copy
 //! of the archive (it is checked against the same hash).
 
 use sha2::{Digest, Sha256};
@@ -17,11 +17,11 @@ const SHA256: &str = "5998e58e8ba0e09bb76986ef97b84afa065a571ef282d4a1222f341e32
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=HEARTH_DFN_MODEL");
+    println!("cargo:rerun-if-env-changed=CLOS_DFN_MODEL");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let archive = match std::env::var_os("HEARTH_DFN_MODEL") {
+    let archive = match std::env::var_os("CLOS_DFN_MODEL") {
         Some(p) => std::fs::read(&p)
-            .unwrap_or_else(|e| panic!("HEARTH_DFN_MODEL={}: {e}", Path::new(&p).display())),
+            .unwrap_or_else(|e| panic!("CLOS_DFN_MODEL={}: {e}", Path::new(&p).display())),
         None => cached_download(),
     };
     let got = hex(&Sha256::digest(&archive));
@@ -102,7 +102,7 @@ fn cached_download() -> Vec<u8> {
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|h| h.join(".cargo")))
         .expect("no CARGO_HOME");
-    let dir = home.join("hearth-models");
+    let dir = home.join("clos-models");
     let path = dir.join(format!("{}-{FILE}", &SHA256[..16]));
     if let Ok(b) = std::fs::read(&path)
         && hex(&Sha256::digest(&b)) == SHA256
@@ -122,7 +122,7 @@ fn cached_download() -> Vec<u8> {
         .is_ok_and(|s| s.success());
     assert!(
         ok,
-        "could not download {url}; download it yourself and set HEARTH_DFN_MODEL to its path"
+        "could not download {url}; download it yourself and set CLOS_DFN_MODEL to its path"
     );
     std::fs::rename(&tmp, &path).unwrap();
     std::fs::read(&path).unwrap()

@@ -4,8 +4,8 @@ description: How the devices of a person find, trust and update each other.
 ---
 
 An ID stands for the public half of a key that only signs a numbered list of devices
-(`hearth_crypto::devices`). It is a point of the curve of Ed25519: the Ed25519
-half of that key, moved by a hash of the whole of it (`hearth_crypto::identity`).
+(`clos_crypto::devices`). It is a point of the curve of Ed25519: the Ed25519
+half of that key, moved by a hash of the whole of it (`clos_crypto::identity`).
 Other keys under the same ID would take breaking the hash, as if the ID were a
 plain hash, and the owner of the key has the secret number of the ID itself. Each device has keys, prekeys and sessions of its
 own, and it is a device that signs in to the relay. The client adds people and
@@ -48,14 +48,14 @@ removes the others (`engine/linking.rs`).
 1. It shows a **link code** of 26 characters, which serves one device for ten
    minutes. From this secret of 128 bits come an address on the relay, where
    the main device then receives, and the keys that seal what both say
-   (`hearth_crypto::link`).
+   (`clos_crypto::link`).
 2. The new device, still a new profile, uses the same relay. The user types the
    code there, and it writes to that address: first its keys, then, once it
    knows the ID, that it asks to belong to it, and its name.
 3. Both devices show six digits, which the user compares: the code alone would
    let whoever read it answer for either device. The digits are a hash of the
    ID, of the keys of the new device and of 32 random bytes from each device
-   (`hearth_crypto::link::check`). The new device sends the hash of its bytes
+   (`clos_crypto::link::check`). The new device sends the hash of its bytes
    with its keys, and the bytes themselves only once it has those of the main
    device; the main device gives its own only after that hash, and holds the
    new device to it. Neither can so choose its bytes to reach given digits:

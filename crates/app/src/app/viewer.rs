@@ -148,7 +148,7 @@ fn room(window: &Window, relay_bar: bool) -> gpui::Bounds<Pixels> {
     room
 }
 
-impl HearthApp {
+impl ClosApp {
     fn room_size(&self, window: &Window) -> Size<f32> {
         room(window, self.relay_bar).size.map(f32::from)
     }

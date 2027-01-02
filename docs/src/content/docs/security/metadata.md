@@ -209,7 +209,7 @@ address or per-user message size is ever an attribute. Its traces have one entry
 per connection: when it opened and closed, and over which transport, not whose
 it was. Its log names no client either, unless the operator asks for `debug`,
 which shows IP addresses.
-[deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md#observability) lists every metric.
+[deploy/README.md](https://github.com/mgl/clos/blob/main/deploy/README.md#observability) lists every metric.
 
 The app sends no telemetry and no crash report. The desktop app keeps a
 [log file](../../start/install/#when-something-goes-wrong) on the computer, not

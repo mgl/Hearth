@@ -3,7 +3,7 @@
 //! client restart (persisted ratchets), membership changes, 1:1 calls and group
 //! voice media.
 
-use hearth_client::*;
+use clos_client::*;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ struct Peer {
 
 fn tmp() -> PathBuf {
     let n: u64 = rand_u64();
-    std::env::temp_dir().join(format!("hearth-e2e-{n:x}"))
+    std::env::temp_dir().join(format!("clos-e2e-{n:x}"))
 }
 
 fn rand_u64() -> u64 {
@@ -97,8 +97,8 @@ async fn seen(p: &Peer, who: IdentityKey, shown: Presence) {
     .await;
 }
 
-fn relay_config(listen: &str) -> hearth_server::Config {
-    hearth_server::Config {
+fn relay_config(listen: &str) -> clos_server::Config {
+    clos_server::Config {
         listen: listen.parse().unwrap(),
         ..Default::default()
     }
@@ -107,7 +107,7 @@ fn relay_config(listen: &str) -> hearth_server::Config {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn full_scenario() {
     let config = relay_config("127.0.0.1:0");
-    scenario(vec![hearth_server::start(config).await.unwrap()]).await;
+    scenario(vec![clos_server::start(config).await.unwrap()]).await;
 }
 
 /// The same with each client on another relay of a cluster.
@@ -126,15 +126,15 @@ async fn full_scenario_across_relays() {
         config.cluster.nodes = nodes.to_vec();
         config.cluster.node = node.clone();
         config.cluster.secret = Some(secret.clone());
-        relays.push(hearth_server::start(config).await.unwrap());
+        relays.push(clos_server::start(config).await.unwrap());
     }
     scenario(relays).await;
     std::fs::remove_file(secret).unwrap();
 }
 
-async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
+async fn scenario(relays: Vec<clos_server::ServerHandle>) {
     let _ = tracing_subscriber::fmt()
-        .with_env_filter("hearth=debug")
+        .with_env_filter("clos=debug")
         .with_test_writer()
         .try_init();
     let addrs: Vec<_> = relays.iter().map(|r| r.addr.to_string()).collect();

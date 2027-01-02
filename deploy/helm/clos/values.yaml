@@ -1,0 +1,201 @@
+# Default values for the Clos chart.
+
+nameOverride: ""
+fullnameOverride: ""
+imagePullSecrets: []
+# Labels added to every resource.
+commonLabels: {}
+
+relay:
+  enabled: true
+  image:
+    repository: ghcr.io/mgl/clos-relay
+    # defaults to the chart's appVersion
+    tag: ""
+    pullPolicy: IfNotPresent
+  # Relays that make one service: clients connect to any of them, and each
+  # queue and file is on two of them. With 3, one can stop, or be updated,
+  # without anyone noticing for more than a few seconds. At most 32. Going
+  # from 1 to more changes the certificate that clients pinned.
+  replicas: 1
+  port: 7443
+  cluster:
+    # Name of a Secret whose key `secret` holds what the relays share, at
+    # least 32 characters. Empty: the chart makes one, and keeps it across
+    # upgrades. Name one if you render the chart without access to the cluster
+    # (helm template, Argo CD): a new one would be made each time.
+    secretName: ""
+    # Kubernetes' own domain, for the addresses of the relays.
+    domain: cluster.local
+  # The relay's settings, as the text of its configuration file; the defaults
+  # are in crates/server/relay.toml (`clos-server config --default`). A
+  # change applies without restarting the relay. The chart sets `listen`,
+  # `data`, `log.format` (json) and, with webCertificate, [browsers].
+  config: |
+    # of each relay; together, keep them well below persistence.size
+    [messages]
+    storage = "4 GiB"
+    [files]
+    storage = "50 GiB"
+
+  # Keep the files in an S3 bucket, shared by all replicas, rather than on
+  # their volumes. files.storage is then only for those on their way.
+  bucket:
+    endpoint: ""          # e.g. https://s3.eu-west-3.amazonaws.com; empty: no bucket
+    name: ""
+    region: us-east-1
+    # the id of the access key, and the name of a Secret whose key `secret`
+    # holds its secret
+    key: ""
+    secretName: ""
+
+  service:
+    # UDP (QUIC, WebTransport) and TCP (fallback) on the same port: a
+    # LoadBalancer with both protocols (Kubernetes >= 1.26), or NodePort.
+    type: LoadBalancer
+    # Keep clients' addresses (per-address limits) and avoid a second hop.
+    externalTrafficPolicy: Local
+    loadBalancerIP: ""
+    loadBalancerClass: ""
+    annotations: {}
+    nodePort: null
+
+  # Browsers: a certificate from a public CA for the relay's host name, e.g.
+  # issued by cert-manager into a kubernetes.io/tls Secret. Without it,
+  # browsers pin the relay's rotating self-signed certificates by hash
+  # (given in the page URL); desktop clients pin on first use either way.
+  webCertificate:
+    secretName: ""
+    # Host names browsers use to reach the relay.
+    hostNames: []
+
+  persistence:
+    # TLS identity (desktop clients pin it), offline message queues and files.
+    enabled: true
+    size: 60Gi
+    storageClassName: ""
+    accessModes: [ReadWriteOnce]
+
+  # Traces and metrics over OTLP/gRPC (any OpenTelemetry Collector).
+  opentelemetry:
+    endpoint: ""          # e.g. http://otel-collector.observability:4317
+    serviceName: clos-relay
+    # milliseconds between metric exports (the SDK's default is 60000)
+    metricExportInterval: 15000
+    # extra resource attributes, e.g. deployment.environment=prod
+    resourceAttributes: ""
+    # headers for authenticated backends: name of a Secret whose key
+    # `headers` holds "k1=v1,k2=v2"
+    headersSecret: ""
+
+  extraEnv: []
+  resources:
+    requests: { cpu: 250m, memory: 128Mi }
+    # 80 KiB for each connection, up to `connections.max` (50,000)
+    limits: { memory: 5Gi }
+  # With several replicas: how many Kubernetes may stop at once, to drain nodes.
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  nodeSelector: {}
+  tolerations: []
+  # Empty: several replicas prefer different nodes.
+  affinity: {}
+  podAnnotations: {}
+  podLabels: {}
+  priorityClassName: ""
+  terminationGracePeriodSeconds: 30
+
+web:
+  # The browser client, served by clos-web (HTTP; TLS at the ingress).
+  enabled: false
+  image:
+    repository: ghcr.io/mgl/clos-web
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicas: 2
+  port: 8080
+  # Relay the app connects to by default (host:port): the relay service's
+  # public name. Empty: the page's own host, port 7443.
+  relayAddress: ""
+  logFormat: json
+  service:
+    type: ClusterIP
+    annotations: {}
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    # e.g. cert-manager.io/cluster-issuer: letsencrypt
+    host: clos.example.org
+    tls:
+      enabled: true
+      secretName: clos-web-tls
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits: { memory: 256Mi }
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  podLabels: {}
+
+# Grafana dashboard for the relay, as a ConfigMap that Grafana's dashboard
+# sidecar loads (the default of the grafana and kube-prometheus-stack charts).
+# The dashboard reads the relay's OpenTelemetry metrics from Prometheus:
+# set relay.opentelemetry.endpoint to a collector that writes there.
+grafana:
+  dashboards:
+    enabled: false
+    label: grafana_dashboard
+    labelValue: "1"
+    # namespace the sidecar watches; empty: the release's
+    namespace: ""
+    folder: Clos
+    folderAnnotation: grafana_folder
+
+# Alerting rules (Prometheus Operator PrometheusRule)
+prometheusRule:
+  enabled: false
+  # labels the Prometheus ruleSelector expects, e.g. release: kube-prometheus-stack
+  labels: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Restrict traffic to what Clos needs (enforced by the cluster's CNI).
+networkPolicy:
+  enabled: false
+  # With relay.opentelemetry.endpoint, the relay may reach the OpenTelemetry
+  # Collector, and nothing else of the cluster but DNS:
+  # - the pods that this selects ({}: any pod), e.g.
+  #   { matchLabels: { app.kubernetes.io/name: opentelemetry-collector } },
+  otelCollectorSelector: {}
+  # - in the namespaces that this selects ({}: any namespace), e.g.
+  #   { matchLabels: { kubernetes.io/metadata.name: observability } },
+  otelCollectorNamespaceSelector: {}
+  # - on this port: the one the collector's pods listen on. Empty: the port of
+  #   relay.opentelemetry.endpoint (443 or 80 if it names none). Set it when the
+  #   Service of the collector forwards to another port; "any" opens every
+  #   port.
+  otelCollectorPort: ""
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]

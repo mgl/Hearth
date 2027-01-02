@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 type Database = IdbDatabase;
 
-const DB: &str = "hearth";
+const DB: &str = "clos";
 const STORE: &str = "profiles";
 
 pub struct Storage {
@@ -255,7 +255,7 @@ async fn lock(profile: &str) -> Result<()> {
     request
         .call3(
             &locks,
-            &JsValue::from_str(&format!("hearth:{profile}")),
+            &JsValue::from_str(&format!("clos:{profile}")),
             &opts,
             &cb,
         )

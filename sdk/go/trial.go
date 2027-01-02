@@ -1,4 +1,4 @@
-package hearthbot
+package closbot
 
 import (
 	"encoding/json"
@@ -17,7 +17,7 @@ type Did struct {
 	Text string
 	// Buttons has the names of the buttons of a message.
 	Buttons []string
-	// All of it, as hearth-bot would get it.
+	// All of it, as clos-bot would get it.
 	All map[string]any
 }
 
@@ -27,7 +27,7 @@ type Did struct {
 // Each method returns what the bot did about it, once its handlers are done.
 // Everything it asks for is done, but what Refuses names, such as "edit".
 //
-//	trial := hearthbot.NewTrial(bot)
+//	trial := closbot.NewTrial(bot)
 //	did := trial.Command("roll", map[string]any{"dice": "2d6"})
 //	if !strings.HasPrefix(did[0].Text, "🎲") { t.Error(did) }
 type Trial struct {
@@ -126,7 +126,7 @@ func (t *Trial) Leaves(who Person) []Did {
 	return t.Tell(object{"event": "gone", "group": trialGroup, "who": who})
 }
 
-// Tell the bot anything that hearth-bot can.
+// Tell the bot anything that clos-bot can.
 func (t *Trial) Tell(event map[string]any) []Did {
 	t.did = nil
 	t.tell(event)

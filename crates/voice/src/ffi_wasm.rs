@@ -78,10 +78,10 @@ unsafe extern "C" {
         defer_processing: c_int,
     ) -> c_int;
 
-    #[link_name = "hearth_opus_encoder_set"]
+    #[link_name = "clos_opus_encoder_set"]
     pub fn encoder_set(st: *mut OpusEncoder, request: c_int, value: c_int) -> c_int;
-    #[link_name = "hearth_opus_decoder_set"]
+    #[link_name = "clos_opus_decoder_set"]
     pub fn decoder_set(st: *mut OpusDecoder, request: c_int, value: c_int) -> c_int;
-    #[link_name = "hearth_opus_decoder_reset"]
+    #[link_name = "clos_opus_decoder_reset"]
     pub fn decoder_reset(st: *mut OpusDecoder) -> c_int;
 }

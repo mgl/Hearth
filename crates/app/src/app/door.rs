@@ -14,7 +14,7 @@ pub(super) struct Asking {
     _subs: [Subscription; 2],
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn door_changed(
         &mut self,
         door: DoorView,

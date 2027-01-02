@@ -1,6 +1,6 @@
 //! The browser's fallback when UDP is blocked: a WebSocket to the relay's
 //! TCP port, carrying the records of the desktop TLS/TCP fallback
-//! (`[kind u8][len u16 BE][payload]`, see `hearth_proto::tcp`) as a byte
+//! (`[kind u8][len u16 BE][payload]`, see `clos_proto::tcp`) as a byte
 //! stream. It needs a certificate the browser trusts (Web PKI): WebSockets
 //! cannot pin one.
 
@@ -8,7 +8,7 @@ use super::link::{ByteSink, ByteSource, Link};
 use crate::rt;
 use anyhow::{Result, anyhow, bail};
 use bytes::Bytes;
-use hearth_proto::record;
+use clos_proto::record;
 use js_sys::{ArrayBuffer, Uint8Array};
 use std::cell::RefCell;
 use std::rc::Rc;

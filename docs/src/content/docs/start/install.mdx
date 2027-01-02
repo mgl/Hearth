@@ -19,7 +19,7 @@ The packages below come with the first release. Until then,
 | **Windows** | Windows 11 |
 | **macOS** | macOS 27, on a Mac with Apple silicon |
 | **Linux** | A desktop on Wayland, with Vulkan and glibc 2.39: Debian 13, Ubuntu 24.04, Fedora 40, or later |
-| **Browser** | [Chrome, Edge](https://mgl.github.io/Hearth/app/) and other recent Chromium browsers, Firefox, and Safari 26.4. |
+| **Browser** | [Chrome, Edge](https://mgl.github.io/clos/app/) and other recent Chromium browsers, Firefox, and Safari 26.4. |
 | **Phones** | [Chrome on Android](../../relay/browser/#on-a-phone), without screen sharing, and [a prototype of an app](../../contribute/build/#android-app). iPhones from iOS 26.4, [on the home screen](../../relay/browser/#on-a-phone). |
 
 ## Install it
@@ -28,7 +28,7 @@ The packages below come with the first release. Until then,
 <TabItem label="Windows" icon="seti:windows">
 
 On Windows 11, run
-[Hearth-Setup.exe](https://github.com/mgl/hearth/releases/latest/download/Hearth-Setup.exe)
+[Clos-Setup.exe](https://github.com/mgl/clos/releases/latest/download/Clos-Setup.exe)
 and click *Install*. Clos opens when it is done.
 
 Windows may say that it does not know the publisher, because the installer is
@@ -38,15 +38,15 @@ not signed: choose *More info*, then *Run anyway*.
 <TabItem label="Linux" icon="linux">
 
 ```bash
-curl -fsSL https://github.com/mgl/hearth/releases/latest/download/get-hearth.sh | sh
+curl -fsSL https://github.com/mgl/clos/releases/latest/download/get-clos.sh | sh
 ```
 
 It installs Clos for you alone, in `~/.local` (another place: `PREFIX`),
 without administrator rights.
 
-The [latest release](https://github.com/mgl/hearth/releases/latest) also has a
-`.deb` and a `.rpm`: `sudo apt install ./hearth-*.deb` or
-`sudo dnf install ./hearth-*.rpm`.
+The [latest release](https://github.com/mgl/clos/releases/latest) also has a
+`.deb` and a `.rpm`: `sudo apt install ./clos-*.deb` or
+`sudo dnf install ./clos-*.rpm`.
 
 Calls need PipeWire or ALSA.
 
@@ -56,20 +56,20 @@ Calls need PipeWire or ALSA.
 On macOS 27, with Apple silicon:
 
 ```bash
-curl -fsSL https://github.com/mgl/hearth/releases/latest/download/get-hearth.sh | sh
+curl -fsSL https://github.com/mgl/clos/releases/latest/download/get-clos.sh | sh
 ```
 
 It installs Clos in *Applications*, without administrator rights.
 
 There is also a disk image,
-[Hearth.dmg](https://github.com/mgl/hearth/releases/latest/download/Hearth.dmg):
+[Clos.dmg](https://github.com/mgl/clos/releases/latest/download/Clos.dmg):
 drag Clos to *Applications*. The app is not notarized, so macOS blocks it the
 first time: allow it in *System Settings*, *Privacy & Security*.
 
 </TabItem>
 </Tabs>
 
-Clos also runs [in a browser](https://mgl.github.io/Hearth/app/), with nothing
+Clos also runs [in a browser](https://mgl.github.io/clos/app/), with nothing
 to install, on a relay with a
 [certificate for browsers](../relay/#for-friends-in-a-browser).
 
@@ -103,25 +103,25 @@ you can turn it off there.
 Clos keeps a log on your computer, and sends it to nobody: *Settings > About
 > Show the file* opens its folder, `logs` in the
 [profile folder](../../use/contacts/#your-profile). Someone who helps you, or a
-[bug report](https://github.com/mgl/hearth/issues), will need it. Turn on
+[bug report](https://github.com/mgl/clos/issues), will need it. Turn on
 *Detailed log* first, and do again what fails.
 
 It has no message, contact, link or key. It can name your relays, your sound
-devices and folders of your computer. The two files, `hearth.log` and
-`hearth.old.log`, take 4 MB at most. In a browser, the log is in the console:
+devices and folders of your computer. The two files, `clos.log` and
+`clos.old.log`, take 4 MB at most. In a browser, the log is in the console:
 see [`debug=1`](../../relay/browser/).
 
 ## Environment variables
 
 The address of a relay can also be given on the command line
-(`hearth relay.example.org:7443`).
+(`clos relay.example.org:7443`).
 
 | Variable | Meaning |
 |---|---|
-| `HEARTH_SERVER` | relay address (as the argument; replaces the saved one) |
-| `HEARTH_DATA` | [profile folder](../../use/contacts/#your-profile); uninstalling keeps it |
-| `HEARTH_PASSPHRASE` | passphrase of the profile, instead of typing it at start |
-| `HEARTH_NO_AUDIO` | no audio devices |
-| `HEARTH_LANG` | language of the interface: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN` (default: that of the system) |
-| `RUST_LOG` | what the log has, for example `warn,hearth=debug` |
-| `HEARTH_THEME` | `light` or `dark`, whatever the settings say |
+| `CLOS_SERVER` | relay address (as the argument; replaces the saved one) |
+| `CLOS_DATA` | [profile folder](../../use/contacts/#your-profile); uninstalling keeps it |
+| `CLOS_PASSPHRASE` | passphrase of the profile, instead of typing it at start |
+| `CLOS_NO_AUDIO` | no audio devices |
+| `CLOS_LANG` | language of the interface: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN` (default: that of the system) |
+| `RUST_LOG` | what the log has, for example `warn,clos=debug` |
+| `CLOS_THEME` | `light` or `dark`, whatever the settings say |

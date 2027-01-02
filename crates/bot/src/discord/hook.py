@@ -1,4 +1,4 @@
-"""Has the Discord library of a bot talk to hearth-bot, on this machine."""
+"""Has the Discord library of a bot talk to clos-bot, on this machine."""
 
 import importlib.util
 import os
@@ -38,7 +38,7 @@ class Hook:
 
 
 def last():
-    """hearth-bot holds our input open for as long as it is there."""
+    """clos-bot holds our input open for as long as it is there."""
     while os.read(0, 4096):
         pass
     os._exit(0)

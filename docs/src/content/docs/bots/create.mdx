@@ -5,12 +5,12 @@ description: A bot that works in five minutes, in Python, TypeScript, Go or Rust
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-`hearth-bot` connects the bot to Clos, encrypts and keeps its identity. What
-the bot says is up to a program of yours, that `hearth-bot` starts.
+`clos-bot` connects the bot to Clos, encrypts and keeps its identity. What
+the bot says is up to a program of yours, that `clos-bot` starts.
 
-`hearth-bot` is in the archive of the same name on the
-[releases page](https://github.com/mgl/hearth/releases). Until the first release,
-build it with `cargo build --release -p hearth-bot`.
+`clos-bot` is in the archive of the same name on the
+[releases page](https://github.com/mgl/clos/releases). Until the first release,
+build it with `cargo build --release -p clos-bot`.
 
 ## 1. Make it
 
@@ -20,7 +20,7 @@ Copy your own link in the app (**Copy my link**), then:
 <TabItem label="Python">
 
 ```bash
-hearth-bot new dice --lang python --owner "hearth://add/…"
+clos-bot new dice --lang python --owner "clos://add/…"
 cd dice
 python3 -m unittest   # it has a test already
 ```
@@ -31,7 +31,7 @@ Needs Python 3.10, and nothing else.
 <TabItem label="TypeScript">
 
 ```bash
-hearth-bot new dice --lang typescript --owner "hearth://add/…"
+clos-bot new dice --lang typescript --owner "clos://add/…"
 cd dice
 node --test           # it has a test already
 ```
@@ -42,7 +42,7 @@ Needs Node.js 22.18, which runs TypeScript as it is, and nothing else.
 <TabItem label="Go">
 
 ```bash
-hearth-bot new dice --lang go --owner "hearth://add/…"
+clos-bot new dice --lang go --owner "clos://add/…"
 cd dice
 go test               # it has a test already
 ```
@@ -53,7 +53,7 @@ Needs Go 1.24, and nothing else.
 <TabItem label="Rust">
 
 ```bash
-hearth-bot new dice --lang rust --owner "hearth://add/…"
+clos-bot new dice --lang rust --owner "clos://add/…"
 cd dice
 cargo test            # it has a test already
 ```
@@ -69,7 +69,7 @@ with: there is nothing to install.
 ## 2. Start it
 
 ```bash
-hearth-bot
+clos-bot
 ```
 
 It prints the link of the bot. Add it to your contacts, write `/roll 2d6` to it,
@@ -84,7 +84,7 @@ This is all of a bot that greets, and says hello again at the press of a button:
 
 ```python
 from typing import Annotated
-from hearth_bot import Bot, Button, Message, Press
+from clos_bot import Bot, Button, Message, Press
 
 bot = Bot()
 
@@ -107,7 +107,7 @@ bot.run()
 <TabItem label="TypeScript">
 
 ```ts
-import { Bot, text } from "#hearth-bot";
+import { Bot, text } from "#clos-bot";
 
 const bot = new Bot();
 
@@ -133,7 +133,7 @@ package main
 import (
 	"log"
 
-	hearthbot "github.com/mgl/hearth/sdk/go"
+	closbot "github.com/mgl/clos/sdk/go"
 )
 
 type hello struct {
@@ -141,17 +141,17 @@ type hello struct {
 }
 
 func main() {
-	bot := hearthbot.New()
-	hearthbot.Command(bot, "hello", "Say hello", func(m *hearthbot.Message, o hello) error {
+	bot := closbot.New()
+	closbot.Command(bot, "hello", "Say hello", func(m *closbot.Message, o hello) error {
 		word := "Hello"
 		if o.Word != nil {
 			word = *o.Word
 		}
 		_, err := m.Reply(word+" "+m.Author.Name+"!",
-			hearthbot.Row{{Label: "Again", Name: "again:" + word}})
+			closbot.Row{{Label: "Again", Name: "again:" + word}})
 		return err
 	})
-	bot.Button("again", func(p *hearthbot.Press) error {
+	bot.Button("again", func(p *closbot.Press) error {
 		return p.Aside(p.Data + " " + p.Author.Name + "!")
 	})
 	if err := bot.Run(); err != nil {
@@ -164,7 +164,7 @@ func main() {
 <TabItem label="Rust">
 
 ```rust
-use hearth_bot_sdk::{Bot, Button, Command, Content, Message, Result};
+use clos_bot_sdk::{Bot, Button, Command, Content, Message, Result};
 
 #[derive(serde::Deserialize)]
 struct Hello {

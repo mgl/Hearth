@@ -15,7 +15,7 @@ const FRAME = 960;
 const START = FRAME + FRAME / 2; // 30 ms buffered before (re)starting playback
 const MAX = 4 * FRAME; // above 80 ms queued, drop back to START
 
-class HearthVoice extends AudioWorkletProcessor {
+class ClosVoice extends AudioWorkletProcessor {
   private captured = new Float32Array(FRAME);
   private capturedLength = 0;
   private queue: Float32Array[] = [];
@@ -91,4 +91,4 @@ class HearthVoice extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor('hearth-voice', HearthVoice);
+registerProcessor('clos-voice', ClosVoice);

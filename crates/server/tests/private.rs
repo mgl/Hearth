@@ -2,13 +2,13 @@
 
 mod common;
 
+use clos_crypto::identity::Identity;
+use clos_crypto::prims::sha256;
+use clos_crypto::token::{Grant, Request};
+use clos_proto::*;
+use clos_server::admin::{self, Ask, Told};
+use clos_server::{Config, ServerHandle};
 use common::Peer;
-use hearth_crypto::identity::Identity;
-use hearth_crypto::prims::sha256;
-use hearth_crypto::token::{Grant, Request};
-use hearth_proto::*;
-use hearth_server::admin::{self, Ask, Told};
-use hearth_server::{Config, ServerHandle};
 
 async fn relay(private: bool) -> ServerHandle {
     let config = Config {
@@ -17,7 +17,7 @@ async fn relay(private: bool) -> ServerHandle {
         name: "Chess club".into(),
         ..Default::default()
     };
-    hearth_server::start(config).await.unwrap()
+    clos_server::start(config).await.unwrap()
 }
 
 fn outside(state: Outside) -> ServerMsg {
@@ -158,7 +158,7 @@ async fn a_flood_of_strangers_leaves_room_for_the_members() {
     config.connections.per_ip = 8;
     config.connections.requests = 3;
     config.connections.requests_per_ip = 4;
-    let relay = hearth_server::start(config.clone()).await.unwrap();
+    let relay = clos_server::start(config.clone()).await.unwrap();
     let knock = || Peer::knock(relay.addr, Identity::generate());
     let bob = member(&relay, "Bob", Decision::Accept).await;
     let mut crowd = Vec::new();
@@ -353,7 +353,7 @@ async fn a_member_vouches_for_their_devices() {
 
 #[tokio::test]
 async fn those_who_were_there_stay_when_the_relay_becomes_private() {
-    let dir = std::env::temp_dir().join(format!("hearth-private-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("clos-private-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let open = Config {
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -361,7 +361,7 @@ async fn those_who_were_there_stay_when_the_relay_becomes_private() {
         name: "Chess club".into(),
         ..Default::default()
     };
-    let relay = hearth_server::start(open.clone()).await.unwrap();
+    let relay = clos_server::start(open.clone()).await.unwrap();
     let mut old = Peer::new(relay.addr).await;
     old.publish().await;
     let mut passer = Peer::new(relay.addr).await;
@@ -381,7 +381,7 @@ async fn those_who_were_there_stay_when_the_relay_becomes_private() {
     relay.decide(gone.public, Decision::Refuse).await.unwrap();
     relay.shutdown().await;
     // all is remembered, and nobody comes back in by a restart
-    let relay = hearth_server::start(private.clone()).await.unwrap();
+    let relay = clos_server::start(private.clone()).await.unwrap();
     let out = Peer::knock(relay.addr, gone).await;
     assert_eq!(out.welcome, outside(Outside::Refused));
     let mut waits = Peer::knock(relay.addr, passer.into_identity()).await;

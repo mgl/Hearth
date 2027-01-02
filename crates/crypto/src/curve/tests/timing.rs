@@ -6,7 +6,7 @@ use std::time::Instant;
 const SAME: f64 = 10.0;
 
 fn samples() -> usize {
-    let asked = std::env::var("HEARTH_TIMING_SAMPLES").ok();
+    let asked = std::env::var("CLOS_TIMING_SAMPLES").ok();
     asked.and_then(|n| n.parse().ok()).unwrap_or(200_000)
 }
 

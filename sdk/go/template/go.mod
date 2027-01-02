@@ -2,6 +2,6 @@ module bot
 
 go 1.24
 
-require github.com/mgl/hearth/sdk/go v0.0.0
+require github.com/mgl/clos/sdk/go v0.0.0
 
-replace github.com/mgl/hearth/sdk/go => ./kit
+replace github.com/mgl/clos/sdk/go => ./kit

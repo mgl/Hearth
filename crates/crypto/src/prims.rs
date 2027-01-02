@@ -2,7 +2,7 @@
 
 use crate::backend;
 use crate::{CryptoError, Result};
-use hearth_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
+use clos_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
 use zeroize::Zeroize;
 
 pub const KEY_LEN: usize = 32;

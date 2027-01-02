@@ -4,17 +4,17 @@
 //! their verified contacts or the ability to talk to older clients. The same
 //! vectors hold for the browser backend (RustCrypto); the native one is
 //! aws-lc-rs. Re-record only for a deliberate, versioned change:
-//! `HEARTH_BLESS=1 cargo test -p hearth-crypto --test known_answers`.
+//! `CLOS_BLESS=1 cargo test -p clos-crypto --test known_answers`.
 
-use hearth_crypto::devices::{Device, Root, record_slot};
-use hearth_crypto::identity::{Identity, IdentitySecret, verify};
-use hearth_crypto::link::LinkCode;
-use hearth_crypto::media::{MediaReceiver, MediaSender, OwnKey};
-use hearth_crypto::prims::{
+use clos_crypto::devices::{Device, Root, record_slot};
+use clos_crypto::identity::{Identity, IdentitySecret, verify};
+use clos_crypto::link::LinkCode;
+use clos_crypto::media::{MediaReceiver, MediaSender, OwnKey};
+use clos_crypto::prims::{
     XKeyPair, hkdf, hmac256, open_with_message_key, pad, seal_with_message_key, sha256, unpad,
 };
-use hearth_crypto::safety::safety_number;
-use hearth_crypto::{identity_to_string, parse_identity};
+use clos_crypto::safety::safety_number;
+use clos_crypto::{identity_to_string, parse_identity};
 use std::fmt::Write;
 
 fn bytes32(b: u8) -> [u8; 32] {
@@ -35,24 +35,24 @@ fn identity(seed: u8) -> Identity {
 }
 
 /// ML-DSA signatures are random: one made once must still be valid.
-fn still_valid(key: &hearth_proto::PublicKey, msg: &[u8], new: &hearth_proto::Signature) {
+fn still_valid(key: &clos_proto::PublicKey, msg: &[u8], new: &clos_proto::Signature) {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/signature.bin");
-    if std::env::var_os("HEARTH_BLESS").is_some() {
+    if std::env::var_os("CLOS_BLESS").is_some() {
         std::fs::write(path, new.0).unwrap();
     }
-    let kept = std::fs::read(path).expect("record with HEARTH_BLESS=1");
-    let kept = hearth_proto::Signature(kept.try_into().unwrap());
+    let kept = std::fs::read(path).expect("record with CLOS_BLESS=1");
+    let kept = clos_proto::Signature(kept.try_into().unwrap());
     verify(key, msg, &kept).expect("a signature from before");
 }
 
 fn golden(lines: &[(&str, String)]) {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/kat.txt");
     let text: String = lines.iter().map(|(n, v)| format!("{n} {v}\n")).collect();
-    if std::env::var_os("HEARTH_BLESS").is_some() {
+    if std::env::var_os("CLOS_BLESS").is_some() {
         std::fs::write(path, text).unwrap();
         return;
     }
-    let want = std::fs::read_to_string(path).expect("record with HEARTH_BLESS=1");
+    let want = std::fs::read_to_string(path).expect("record with CLOS_BLESS=1");
     for (w, g) in want.lines().zip(text.lines()) {
         assert_eq!(g, w, "known answer changed (see the module docs)");
     }
@@ -139,7 +139,7 @@ fn known_answers() {
     let bytes = postcard::to_allocvec(&list).unwrap();
     l.push((
         "devices.list",
-        hex(&bytes[..bytes.len() - hearth_proto::SIGNATURE]),
+        hex(&bytes[..bytes.len() - clos_proto::SIGNATURE]),
     ));
     let first = bob.owned(&id).public;
     assert_eq!(list.keys().next(), Some(first));

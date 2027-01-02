@@ -3,9 +3,9 @@
 
 use crate::background;
 use crate::i18n::say;
+use clos_client::update::{self, Found};
 use gpui::*;
 use gpui_component::{WindowExt, button::Button, notification::Notification};
-use hearth_client::update::{self, Found};
 use rust_i18n::t;
 use std::borrow::Cow;
 use std::sync::Mutex;

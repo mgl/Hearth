@@ -56,7 +56,7 @@ impl Faces {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Someone's picture, or their initials.
     pub(super) fn face(&self, id: &IdentityKey, size: f32) -> Div {
         let shown = match *id == self.me {

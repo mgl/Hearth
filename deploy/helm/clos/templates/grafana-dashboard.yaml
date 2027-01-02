@@ -1,0 +1,17 @@
+{{- if .Values.grafana.dashboards.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "clos.fullname" . }}-dashboards
+  namespace: {{ default .Release.Namespace .Values.grafana.dashboards.namespace }}
+  labels:
+    {{- include "clos.labels" . | nindent 4 }}
+    {{ .Values.grafana.dashboards.label }}: {{ .Values.grafana.dashboards.labelValue | quote }}
+  {{- with .Values.grafana.dashboards.folder }}
+  annotations:
+    {{ $.Values.grafana.dashboards.folderAnnotation }}: {{ . | quote }}
+  {{- end }}
+data:
+  clos-relay.json: |-
+    {{- .Files.Get "dashboards/clos-relay.json" | nindent 4 }}
+{{- end }}

@@ -8,9 +8,9 @@
 //! clocks of the system and on how busy the machine is, so these are counted
 //! apart and held to a number, loosely. At rest they are all there is.
 //!
-//! `cargo test -p hearth-client --test network_cost -- --nocapture` prints them.
+//! `cargo test -p clos-client --test network_cost -- --nocapture` prints them.
 
-use hearth_client::*;
+use clos_client::*;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -112,7 +112,7 @@ struct Peer {
 
 impl Peer {
     async fn new(relay: SocketAddr, name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("hearth-cost-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-cost-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let count = Arc::new(Counters::default());
         let server = way(relay, count.clone()).await.to_string();
@@ -238,7 +238,7 @@ fn show(what: &str, peers: &mut [&mut Peer], up: u64, down: u64, small: u64) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn costs() {
-    let relay = hearth_server::start(hearth_server::Config {
+    let relay = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })

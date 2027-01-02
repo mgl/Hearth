@@ -213,7 +213,7 @@ impl<T: Clone + Send> Card<T> {
         if matches!(*state, State::Unknown) {
             *state = State::Trying;
             let tried = std::thread::Builder::new()
-                .name("hearth-card".into())
+                .name("clos-card".into())
                 .spawn(|| self.try_all((self.trial.all)(self.trial.codec)));
             if tried.is_err() {
                 *state = State::Useless;

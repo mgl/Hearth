@@ -49,4 +49,4 @@ trusted channel ([how](../../use/contacts/#verify-a-contact)).
 ## Report a vulnerability
 
 Privately, as described in
-[SECURITY.md](https://github.com/mgl/hearth/blob/main/SECURITY.md).
+[SECURITY.md](https://github.com/mgl/clos/blob/main/SECURITY.md).

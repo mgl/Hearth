@@ -22,7 +22,7 @@
      m-fixed-blind  or the ID multiplied by a number that all know.
 
    Unlike in the other models of the curve, the attacker does not add two
-   points here unless it knows the number of one (hearth.pvl): with that,
+   points here unless it knows the number of one (clos.pvl): with that,
    ProVerif does not finish. *)
 
 (* once it has found how the relay tells, ProVerif would look without end

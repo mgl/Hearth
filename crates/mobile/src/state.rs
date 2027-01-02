@@ -2,8 +2,8 @@
 
 use crate::say;
 use crate::view::*;
-use hearth_client::markup::{self, plain};
-use hearth_client::{
+use clos_client::markup::{self, plain};
+use clos_client::{
     AlertSettings, CallEnd, CallId, CallPhase, CallView, ConnState, ContactView, ConvId,
     DeviceView, Event, GroupId, GroupView, IdentityKey, LinkStep, MessageStatus, MessageView,
     Outside, Reply, Snapshot, WakeKey, identity_to_string,
@@ -441,9 +441,7 @@ fn blocks(body: &str) -> Vec<Block> {
                 code: form.code,
                 hidden: form.hidden,
                 // the app cannot open an invite yet
-                link: link
-                    .filter(|l| !l.starts_with("hearth:"))
-                    .map(str::to_string),
+                link: link.filter(|l| !l.starts_with("clos:")).map(str::to_string),
             }
         };
         Block {
@@ -476,7 +474,7 @@ fn summary(m: &MessageView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_client::{
+    use clos_client::{
         Access, Alert, AttachmentView, ChannelView, ConvAlerts, DoorView, Person, RoomView,
     };
     use std::sync::Arc;
@@ -685,10 +683,10 @@ mod tests {
     #[test]
     fn a_message_is_cut_where_its_look_changes() {
         let (mut s, conv) = with_bob();
-        let body = "see **https://a.example now** ||é it||\n> hearth://x\n```\nlet a;\n```";
+        let body = "see **https://a.example now** ||é it||\n> clos://x\n```\nlet a;\n```";
         let mut m = message(conv, 1, key(2), body);
         m.forwarded = true;
-        m.preview = Some(hearth_client::Preview {
+        m.preview = Some(clos_client::Preview {
             url: "https://a.example".into(),
             title: "A".into(),
             text: "page".into(),
@@ -727,11 +725,11 @@ mod tests {
         ];
         let blocks = [
             block(BlockKind::Text, first),
-            block(BlockKind::Quote, vec![plain("hearth://x")]),
+            block(BlockKind::Quote, vec![plain("clos://x")]),
             block(BlockKind::Code, vec![plain("let a;")]),
         ];
         assert_eq!(all[0].blocks, blocks);
-        let shown = "see https://a.example now ■ ■■\nhearth://x\nlet a;";
+        let shown = "see https://a.example now ■ ■■\nclos://x\nlet a;";
         assert_eq!(all[0].body, shown);
         let preview = Preview {
             url: "https://a.example".into(),

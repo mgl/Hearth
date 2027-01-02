@@ -90,7 +90,7 @@ async fn answer(r: Request<Incoming>, secret: &str, bridge: Arc<Bridge>) -> Answ
         headers.insert(header::CONTENT_TYPE, json);
     }
     // discord.py takes an answer without it for that of a wall before Discord
-    headers.insert(header::VIA, HeaderValue::from_static("1.1 hearth-bot"));
+    headers.insert(header::VIA, HeaderValue::from_static("1.1 clos-bot"));
     if wait {
         headers.insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
         headers.insert("x-ratelimit-scope", HeaderValue::from_static("user"));

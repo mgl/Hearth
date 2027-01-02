@@ -73,7 +73,7 @@ pub fn screen(wanted: Option<&str>, f: Format, to: Arc<Slot>) -> Result<Option<C
         format!("{e} (allow Clos in System Settings, Privacy & Security, Screen Recording)")
     })?;
     thread::Builder::new()
-        .name("hearth-screen".into())
+        .name("clos-screen".into())
         .spawn(move || {
             while let Ok(f) = frames.recv() {
                 let stride = f.width as usize * 4;

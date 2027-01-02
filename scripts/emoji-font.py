@@ -2,7 +2,7 @@
 
     npm pack twemoji-colr-font@15.0.3 && tar xzf twemoji-colr-font-15.0.3.tgz
     pip install fonttools brotli
-    python scripts/emoji-font.py package/twemoji.woff2 crates/app/assets/fonts/HearthEmoji.ttf
+    python scripts/emoji-font.py package/twemoji.woff2 crates/app/assets/fonts/ClosEmoji.ttf
 
 GPUI only takes a font as a fallback if it has an "m", which it measures: this
 one gets an empty one, and a name of its own.
@@ -22,7 +22,7 @@ for table in font["cmap"].tables:
         table.cmap[ord("m")] = space
 for record in font["name"].names:
     if record.nameID in (1, 3, 4, 16):
-        record.string = "Hearth Emoji"
+        record.string = "Clos Emoji"
     elif record.nameID == 6:
-        record.string = "HearthEmoji"
+        record.string = "ClosEmoji"
 font.save(target)

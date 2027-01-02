@@ -10,10 +10,10 @@ Amazon or anything else that speaks its protocol:
 ```toml title="relay.toml"
 [bucket]
 endpoint = "https://s3.eu-west-3.amazonaws.com"
-name = "hearth-files"
+name = "clos-files"
 region = "eu-west-3"
 key = "AKIA…"
-secret = "/etc/hearth/bucket-secret" # a file with the secret of the key
+secret = "/etc/clos/bucket-secret" # a file with the secret of the key
 ```
 
 - **All the relays of a service** use the same bucket. A file is then in one

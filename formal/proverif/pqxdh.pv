@@ -27,7 +27,7 @@
      kem-broken      ML-KEM is broken instead, from the start: the attacker
                      has Bob's ML-KEM keys, finds what a ciphertext was
                      made of and makes one of the same secret for another
-                     key (hearth.pvl). X25519 holds;
+                     key (clos.pvl). X25519 holds;
      kci             Bob's identity key leaks from the start (key compromise
                      impersonation): his sessions still are with who they
                      say, and what he answers Alice stays secret. What she

@@ -50,7 +50,7 @@ pub(super) fn to_image(p: Picture) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Show the pictures as they come.
     pub(super) fn follow_pictures(client: &ClientHandle, window: &Window, cx: &mut Context<Self>) {
         let pictures = client.pictures();

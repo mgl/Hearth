@@ -741,7 +741,7 @@ mod tests {
         head.extend_from_slice(&PRE_SKIP.to_le_bytes());
         head.extend_from_slice(b"\x80\xbb\0\0\0\0\0");
         ogg::page(&mut file, 2, 0, 0, &[&head]);
-        ogg::page(&mut file, 0, 0, 1, &[b"OpusTags\x06\0\0\0Hearth\0\0\0\0"]);
+        ogg::page(&mut file, 0, 0, 1, &[b"OpusTags\x04\0\0\0Clos\0\0\0\0"]);
         for (i, chunk) in packets.chunks(200).enumerate() {
             let refs: Vec<&[u8]> = chunk.iter().map(Vec::as_slice).collect();
             let flags = if (i + 1) * 200 >= n { 4 } else { 0 };

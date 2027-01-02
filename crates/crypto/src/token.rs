@@ -14,8 +14,8 @@
 
 use crate::prims::random;
 use crate::{CryptoError, Result};
+use clos_proto::Token;
 use getrandom::SysRng;
-use hearth_proto::Token;
 use voprf::{BlindedElement, EvaluationElement, Group, Proof, Ristretto255};
 use voprf::{VoprfClient, VoprfServer};
 

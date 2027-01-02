@@ -15,7 +15,7 @@ pub(super) const COLUMN_W: f32 = 960.;
 /// drawn yet.
 pub(super) const MESSAGE_H: Pixels = px(44.);
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn remeasure(&mut self, id: MsgId) {
         if let Some(ix) = self.visible.iter().rposition(|m| m.id == id) {
             self.list.remeasure_items(ix..ix + 1);
@@ -696,7 +696,7 @@ impl HearthApp {
         Button::new(id)
             .icon(icon)
             .quiet(p)
-            .tooltip_with_action(tip, &ConversationInfo, Some("HearthApp"))
+            .tooltip_with_action(tip, &ConversationInfo, Some("ClosApp"))
             .on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_info(conv, window, cx)

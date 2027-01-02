@@ -2,7 +2,7 @@ use super::DSA_SIGNATURE;
 use crate::{CryptoError, Result};
 use aes_gcm::aead::AeadInOut;
 use aes_gcm::{Aes256Gcm, KeyInit};
-use hearth_proto::DSA_PUBLIC;
+use clos_proto::DSA_PUBLIC;
 use hmac::{Hmac, Mac};
 use ml_dsa::MlDsa44;
 use sha2::{Digest, Sha256, Sha512};

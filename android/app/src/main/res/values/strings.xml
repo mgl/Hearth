@@ -64,7 +64,7 @@
     <string name="message">Message</string>
     <string name="read_only">Only some members write in this channel.</string>
     <string name="send">Send</string>
-    <style name="Hearth" parent="android:Theme.DeviceDefault.DayNight">
+    <style name="Clos" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
     </style>

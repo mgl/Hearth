@@ -6,8 +6,8 @@ pass, and how releases are made.
 ## Setup
 
 - **Rust and libraries**: see
-  [Requirements](https://mgl.github.io/Hearth/contribute/build/#requirements), and
-  [Browser client](https://mgl.github.io/Hearth/contribute/build/#browser-client)
+  [Requirements](https://mgl.github.io/clos/contribute/build/#requirements), and
+  [Browser client](https://mgl.github.io/clos/contribute/build/#browser-client)
   for the browser build.
 - **Browser tests**: Node.js 26 and pnpm. Run `pnpm install`, then
   `pnpm exec playwright install --with-deps chromium`.
@@ -45,14 +45,14 @@ flowchart LR
 ```bash
 cargo fmt --all
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy --locked --target wasm32-unknown-unknown -p hearth-app -p hearth-client-web -p hearth-voice --lib -- -D warnings
+cargo clippy --locked --target wasm32-unknown-unknown -p clos-app -p clos-client-web -p clos-voice --lib -- -D warnings
 cargo test --workspace -- --skip voice_over_weak_networks
 ```
 
 Also run what matches your change:
 
 - **Protocol or cryptography**: the golden files must not change unless the
-  change is intended. If it is, record them again with `HEARTH_BLESS=1` and
+  change is intended. If it is, record them again with `CLOS_BLESS=1` and
   explain the diff in the pull request. A change to the wire format needs a
   new `PROTOCOL_VERSION`.
 - **What a profile holds**: a test fails when its format changes. Profiles and
@@ -60,18 +60,18 @@ Also run what matches your change:
   to read the last one, as `client/src/store/formats.rs` explains. Never change
   or remove a recorded `client/tests/golden/profile-*` file.
 - **Voice, DSP or networking**: run the benchmarks and `perf-report`. See
-  [Benchmarks](https://mgl.github.io/Hearth/contribute/benchmarks/).
+  [Benchmarks](https://mgl.github.io/clos/contribute/benchmarks/).
 - **New logic**: run `cargo mutants --in-diff <(git diff main)`. No mutant of
   the new code should survive.
 - **Anything that reads bytes from the network or from a peer**: run
   `scripts/fuzz.sh`, and add a target for a new parser.
 - **Browser**: run `scripts/build-web.sh --dev && scripts/web-e2e.sh`.
 - **Documentation**: run `pnpm install && pnpm build` in `docs/` (see
-  [This documentation](https://mgl.github.io/Hearth/contribute/build/#this-documentation)).
-- **Deployment**: run `helm lint deploy/helm/hearth` and
+  [This documentation](https://mgl.github.io/clos/contribute/build/#this-documentation)).
+- **Deployment**: run `helm lint deploy/helm/clos` and
   `scripts/image-smoke.sh`.
 
-[Testing](https://mgl.github.io/Hearth/contribute/testing/) describes every suite.
+[Testing](https://mgl.github.io/clos/contribute/testing/) describes every suite.
 
 ## Guidelines
 
@@ -163,16 +163,16 @@ request and before a release.
 ## Releases
 
 1. Set the new version in `Cargo.toml` (`workspace.package.version`) and in
-   `deploy/helm/hearth/Chart.yaml` (both `version` and `appVersion`), and in
+   `deploy/helm/clos/Chart.yaml` (both `version` and `appVersion`), and in
    `sdk/python/pyproject.toml` and `sdk/typescript/package.json`.
 2. Run `cargo check` to update `Cargo.lock`.
 3. In `CHANGELOG.md`, move what is under **Unreleased** to a new section,
    `## [0.2.0] - 2027-01-31`, and update the links at the end of the file:
 
    ```markdown
-   [Unreleased]: https://github.com/mgl/hearth/compare/v0.2.0...HEAD
-   [0.2.0]: https://github.com/mgl/hearth/compare/v0.1.0...v0.2.0
-   [0.1.0]: https://github.com/mgl/hearth/releases/tag/v0.1.0
+   [Unreleased]: https://github.com/mgl/clos/compare/v0.2.0...HEAD
+   [0.2.0]: https://github.com/mgl/clos/compare/v0.1.0...v0.2.0
+   [0.1.0]: https://github.com/mgl/clos/releases/tag/v0.1.0
    ```
 
    `scripts/changelog.py release 0.2.0` says if the number is not the one that
@@ -196,7 +196,7 @@ runs:
 
 - the desktop packages for Linux, Windows and macOS;
 - the relay binaries and the browser client archive;
-- the multi-architecture `hearth-relay` and `hearth-web` images on GHCR;
+- the multi-architecture `clos-relay` and `clos-web` images on GHCR;
 - the Helm chart as an OCI artifact;
 - a GitHub release with the changelog section, `SHA256SUMS` and its signature;
 - the [kits for bots](#the-kits-for-bots), once they are turned on.
@@ -207,21 +207,21 @@ does not move the `latest` image tag.
 GitHub sometimes has no macOS machine to give, and the run then fails:
 *Re-run failed jobs* resumes it.
 
-After the first release only, make the three packages public (`hearth-relay`,
-`hearth-web` and `charts/hearth`), which GitHub creates private: in the
+After the first release only, make the three packages public (`clos-relay`,
+`clos-web` and `charts/clos`), which GitHub creates private: in the
 [list of packages](https://github.com/mgl?tab=packages), open each one, then
 *Package settings*, *Change visibility*. Then remove the *No release yet*
 notes from the README and the documentation.
 
 ### The kits for bots
 
-The kits are packages on PyPI (`hearth-bot`), npm (`hearth-bot`) and crates.io
-(`hearth-bot-sdk`), and a Go module. They are **not published yet**: a name taken
+The kits are packages on PyPI (`clos-bot`), npm (`clos-bot`) and crates.io
+(`clos-bot-sdk`), and a Go module. They are **not published yet**: a name taken
 there is hard to give back, so the final name of the project comes first. Each
 name is in one place, `sdk/python/pyproject.toml`, `sdk/typescript/package.json`
 or `sdk/rust/Cargo.toml`, but that of the crate is also in the release workflow
-and in `scripts/`. What programs import (`hearth_bot`, `hearth_bot_sdk`,
-`hearthbot`, and the path of the Go module) is in the code and the documentation:
+and in `scripts/`. What programs import (`clos_bot`, `clos_bot_sdk`,
+`closbot`, and the path of the Go module) is in the code and the documentation:
 change it at the same time.
 
 `scripts/package-kits.sh dist` makes the packages and tries them. It needs the
@@ -233,7 +233,7 @@ To turn them on, once:
 1. In the settings of the repository, create the environment `packages`, for the
    tags `v*` alone.
 2. **PyPI**: in *Your projects*, *Publishing*, add a pending publisher: project
-   `hearth-bot`, owner `mgl`, repository `Hearth`, workflow `release.yml`,
+   `clos-bot`, owner `mgl`, repository `clos`, workflow `release.yml`,
    environment `packages`. It does not reserve the name.
 3. **npm** only trusts a workflow for a package that exists. Set the versions to
    `0.1.0-rc.1` in your copy, without committing it, as a version cannot be
@@ -243,7 +243,7 @@ To turn them on, once:
    ```bash
    npm login
    npm publish ./dist/npm/*.tgz --access public --tag next
-   npm trust github hearth-bot --file release.yml --repo mgl/Hearth --env packages --allow-publish
+   npm trust github clos-bot --file release.yml --repo mgl/clos --env packages --allow-publish
    ```
 
 4. **crates.io** too. Publish this version by hand with a token that you then revoke, and add
@@ -252,7 +252,7 @@ To turn them on, once:
 
    ```bash
    cargo login
-   cargo publish --allow-dirty -p hearth-bot-sdk
+   cargo publish --allow-dirty -p clos-bot-sdk
    ```
 
 5. **Go** needs nothing: the workflow adds the tag `sdk/go/v0.2.0`.
@@ -269,10 +269,10 @@ the project signed. Create the key once, on a machine you trust, with the
 scripts/update-key.sh
 ```
 
-It writes the private key to `~/hearth-update.key` and saves it on GitHub as
-the secret `HEARTH_UPDATE_PRIVATE_KEY` of the environment `release`, which only
+It writes the private key to `~/clos-update.key` and saves it on GitHub as
+the secret `CLOS_UPDATE_PRIVATE_KEY` of the environment `release`, which only
 the workflows of `v*` tags can read. The public key becomes the variable
-`HEARTH_UPDATE_KEY`. Keep a copy of the file offline: without it, the apps
+`CLOS_UPDATE_KEY`. Keep a copy of the file offline: without it, the apps
 already installed accept no update. Builds without the variable never look for
 updates, and the release workflow refuses to publish them.
 
@@ -280,8 +280,8 @@ To try an update without publishing one, build two versions with a key of your
 own and the address of a local server:
 
 ```bash
-HEARTH_UPDATE_KEY=<public key> HEARTH_UPDATE_URL=http://127.0.0.1:8099/releases \
-  cargo build --release -p hearth-app
+CLOS_UPDATE_KEY=<public key> CLOS_UPDATE_URL=http://127.0.0.1:8099/releases \
+  cargo build --release -p clos-app
 ```
 
 The server gives `latest/download/SHA256SUMS`, its `.sig`

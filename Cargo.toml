@@ -8,8 +8,8 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-hearth-proto = { path = "crates/proto" }
-hearth-crypto = { path = "crates/crypto" }
+clos-proto = { path = "crates/proto" }
+clos-crypto = { path = "crates/crypto" }
 
 aws-lc-rs = "1.20"
 serde = { version = "1", features = ["derive", "rc"] }
@@ -66,7 +66,7 @@ opt-level = 2
 debug = false
 
 # every pixel of every picture goes through it
-[profile.dev.package.hearth-video]
+[profile.dev.package.clos-video]
 opt-level = 2
 
 # Mutation testing (cargo-mutants, see .cargo/mutants.toml): dependencies

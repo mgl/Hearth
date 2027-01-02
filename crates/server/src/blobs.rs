@@ -13,7 +13,7 @@ use crate::bucket::Bucket;
 use crate::config::Files;
 use crate::health::{Share, reserve};
 use bytes::Bytes;
-use hearth_proto::{BlobId, ErrorCode, blob_chunk_len, blob_chunks, hex};
+use clos_proto::{BlobId, ErrorCode, blob_chunk_len, blob_chunks, hex};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -317,7 +317,7 @@ impl Blobs {
         data: Bytes,
         part: PathBuf,
     ) -> Result<(), ErrorCode> {
-        let offset = u64::from(index) * hearth_proto::BLOB_CHUNK as u64;
+        let offset = u64::from(index) * clos_proto::BLOB_CHUNK as u64;
         let path = part.clone();
         blocking(move || {
             let mut f = std::fs::OpenOptions::new()
@@ -391,8 +391,8 @@ impl Blobs {
         let Some(bucket) = self.bucket.as_ref().filter(|_| !self.has(&id)) else {
             return self.get_here(id, index).await;
         };
-        let offset = index as usize * hearth_proto::BLOB_CHUNK;
-        match bucket.get(&id, offset, hearth_proto::BLOB_CHUNK).await {
+        let offset = index as usize * clos_proto::BLOB_CHUNK;
+        match bucket.get(&id, offset, clos_proto::BLOB_CHUNK).await {
             Ok(Some(data)) if data.is_empty() => Err(ErrorCode::BadRequest),
             Ok(Some(data)) => Ok(data.into()),
             Ok(None) => Err(ErrorCode::NotFound),
@@ -414,7 +414,7 @@ impl Blobs {
         if len == 0 {
             return Err(ErrorCode::BadRequest);
         }
-        let offset = u64::from(index) * hearth_proto::BLOB_CHUNK as u64;
+        let offset = u64::from(index) * clos_proto::BLOB_CHUNK as u64;
         match (data, self.path(&id, false)) {
             (Some(d), _) => Ok(d[offset as usize..offset as usize + len].to_vec()),
             (None, Some(path)) => {
@@ -514,7 +514,7 @@ impl Blobs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_proto::BLOB_CHUNK;
+    use clos_proto::BLOB_CHUNK;
 
     const T0: u64 = 1_800_000_000_000;
 
@@ -527,7 +527,7 @@ mod tests {
     }
 
     fn create(b: &Blobs, size: u64, now: u64) -> Result<BlobId, ErrorCode> {
-        let id = hearth_crypto::prims::random();
+        let id = clos_crypto::prims::random();
         b.create(id, size, now, now).map(|()| id)
     }
 
@@ -570,7 +570,7 @@ mod tests {
 
     #[tokio::test]
     async fn disk_round_trip_survives_a_restart() {
-        let dir = std::env::temp_dir().join(format!("hearth-blobs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-blobs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let b = Blobs::open(&dir, limits()).unwrap();
         round_trip(&b).await;
@@ -593,7 +593,7 @@ mod tests {
     /// A full disk, say.
     #[tokio::test]
     async fn an_upload_goes_on_once_the_disk_takes_it_again() {
-        let dir = std::env::temp_dir().join(format!("hearth-blobs-full-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-blobs-full-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let b = Blobs::open(&dir, limits()).unwrap();
         let data = content(BLOB_CHUNK + 10);
@@ -695,9 +695,9 @@ mod tests {
         begin(&b, 25, late).await.unwrap();
         assert_eq!(there(&b), [false, true, true, true]);
         // a copy from another relay is older than those here
-        let copy = |created| b.create(hearth_crypto::prims::random(), 5, created, late + hour);
+        let copy = |created| b.create(clos_crypto::prims::random(), 5, created, late + hour);
         assert_eq!(copy(T0), Err(ErrorCode::QuotaExceeded));
-        let id = hearth_crypto::prims::random();
+        let id = clos_crypto::prims::random();
         b.create(id, 5, T0 + 9, late + hour).unwrap();
         b.put(id, 0, vec![0; 5], late + hour).await.unwrap();
         assert_eq!(there(&b), [false, false, true, true]);
@@ -722,7 +722,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_makes_room_leaves_the_disk() {
-        let dir = std::env::temp_dir().join(format!("hearth-room-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-room-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let tight = Files {
             storage: 100,
@@ -764,13 +764,13 @@ mod tests {
     async fn files_go_to_the_bucket_and_come_back() {
         use crate::bucket::{dated, tests};
         let fake = tests::Fake::start().await;
-        let dir = std::env::temp_dir().join(format!("hearth-staged-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-staged-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut b = Blobs::open(&dir, limits()).unwrap();
         let before = upload(&b, &[5; 10], T0).await;
         b.bucket = Some(tests::bucket(&fake));
         let data = content(BLOB_CHUNK * 17 + 10);
-        let id = dated(20_000, hearth_crypto::prims::random());
+        let id = dated(20_000, clos_crypto::prims::random());
         b.create(id, data.len() as u64, T0, T0).unwrap();
         let mut chunks: Vec<_> = data.chunks(BLOB_CHUNK).zip(0..).collect();
         let (last, n) = chunks.pop().unwrap();
@@ -816,11 +816,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_copy_is_as_old_as_the_original() {
-        let dir = std::env::temp_dir().join(format!("hearth-copies-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-copies-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let on_disk = Blobs::open(&dir, limits()).unwrap();
         let in_memory = Blobs::memory(limits());
-        let id = hearth_crypto::prims::random();
+        let id = clos_crypto::prims::random();
         for b in [&on_disk, &in_memory] {
             b.create(id, 3, T0 - 5000, T0).unwrap();
             let again = b.create(id, 3, T0, T0);

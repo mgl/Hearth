@@ -75,7 +75,7 @@ pub fn sound(of: Option<&str>, to: Listener) -> Result<Sound, String> {
     let sound = Sound(over.clone());
     let (ready, ready_rx) = mpsc::channel();
     thread::Builder::new()
-        .name("hearth-sound".into())
+        .name("clos-sound".into())
         .spawn(move || {
             // SAFETY: undone below, once nothing of COM is left
             let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };

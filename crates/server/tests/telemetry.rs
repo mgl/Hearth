@@ -9,10 +9,10 @@ use std::time::Duration;
 async fn refusals_and_gauges_are_exported() {
     let metrics = Exported::new();
     tokio::time::timeout(Duration::from_secs(30), async {
-        let server = hearth_server::start(hearth_server::Config {
+        let server = clos_server::start(clos_server::Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             // every connection from this address is turned away
-            connections: hearth_server::config::Connections {
+            connections: clos_server::config::Connections {
                 max: 77,
                 per_ip: 0,
                 new_per_ip: 0,
@@ -36,7 +36,7 @@ async fn refusals_and_gauges_are_exported() {
         assert!(matches!(n, Ok(0) | Err(_)), "{n:?}");
         assert!(common::quic(server.addr).await.is_err());
 
-        let rejected = metrics.now("hearth.relay.connections.rejected");
+        let rejected = metrics.now("clos.relay.connections.rejected");
         // a QUIC client may send its first packet again before the refusal
         // reaches it, and be refused again: at least once
         assert!(
@@ -57,13 +57,13 @@ async fn refusals_and_gauges_are_exported() {
             ("blob.stored_bytes", 0),
             (
                 "blob.storage_limit_bytes",
-                hearth_server::Config::default().files.storage as i64,
+                clos_server::Config::default().files.storage as i64,
             ),
         ] {
-            let now = metrics.now(&format!("hearth.relay.{gauge}"));
+            let now = metrics.now(&format!("clos.relay.{gauge}"));
             assert_eq!(now, [(String::new(), value)], "{gauge}");
         }
-        assert_eq!(metrics.now("hearth.relay.certificate.expires"), []);
+        assert_eq!(metrics.now("clos.relay.certificate.expires"), []);
         let uptime = metrics.now("process.uptime")[0].1;
         assert!((0..30).contains(&uptime), "{uptime}");
         #[cfg(target_os = "linux")]

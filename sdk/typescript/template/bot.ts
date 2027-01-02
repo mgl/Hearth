@@ -1,6 +1,6 @@
 /** Rolls dice: /roll, /roll 20, /roll 2d6. */
 
-import { Bot, type Content, text } from "#hearth-bot";
+import { Bot, type Content, text } from "#clos-bot";
 
 export const bot = new Bot();
 

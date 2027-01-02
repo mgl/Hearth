@@ -8,7 +8,7 @@ use crate::ratchet::{Ratchet, RatchetMessage};
 use crate::seal::{SharedSeal, seal_first};
 use crate::x3dh::{self, PrekeyHeader, PrekeyStore};
 use crate::{CryptoError, Result};
-use hearth_proto::{KEM_PUBLIC, PrekeyBundle};
+use clos_proto::{KEM_PUBLIC, PrekeyBundle};
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 use std::collections::HashMap;
@@ -292,7 +292,7 @@ mod tests {
     use super::*;
 
     use crate::seal::{FIRST_OVERHEAD, SHARED_OVERHEAD};
-    use hearth_proto::SIGNATURE;
+    use clos_proto::SIGNATURE;
 
     struct Party {
         id: Identity,
@@ -603,7 +603,7 @@ mod tests {
         let mut heavy = 0;
         for i in 0..40u8 {
             let m = a.sess.seal(&b_id, &[i]).unwrap();
-            heavy += usize::from(i > 0 && m.len() > hearth_proto::KEM_PUBLIC);
+            heavy += usize::from(i > 0 && m.len() > clos_proto::KEM_PUBLIC);
             assert_eq!(b.recv(&a_id, &m).unwrap(), [i]);
             let m = b.sess.seal(&a_id, &[i]).unwrap();
             assert_eq!(a.recv(&b_id, &m).unwrap(), [i]);

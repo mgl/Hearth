@@ -1,6 +1,6 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use hearth_bot::{Bot, Config, Lang, config, discord, new};
+use clos_bot::{Bot, Config, Lang, config, discord, new};
 use std::path::PathBuf;
 
 #[global_allocator]
@@ -11,13 +11,13 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[command(version)]
 struct Args {
     /// What the bot is: see --example.
-    #[arg(long, default_value = "bot.toml", env = "HEARTH_BOT_CONFIG")]
+    #[arg(long, default_value = "bot.toml", env = "CLOS_BOT_CONFIG")]
     config: PathBuf,
     /// Print an example of the file, which documents every setting.
     #[arg(long)]
     example: bool,
     /// Log format: `text` or `json`.
-    #[arg(long, default_value = "text", env = "HEARTH_LOG_FORMAT")]
+    #[arg(long, default_value = "text", env = "CLOS_LOG_FORMAT")]
     log_format: String,
     #[command(subcommand)]
     what: Option<What>,
@@ -66,7 +66,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "warn,hearth=info".into());
+        .unwrap_or_else(|_| "warn,clos=info".into());
     let log = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr);
@@ -87,7 +87,7 @@ async fn main() -> Result<()> {
         // at once: something may still wait for the standard input
         std::process::exit(i32::from(ended.is_err()));
     }
-    let passphrase = std::env::var("HEARTH_BOT_PASSPHRASE").ok();
+    let passphrase = std::env::var("CLOS_BOT_PASSPHRASE").ok();
     let bot = Bot::start(
         Config::load(&args.config)?,
         passphrase.filter(|p| !p.is_empty()),

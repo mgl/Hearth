@@ -3,8 +3,8 @@
 //! each other by them, and the relay recognises nobody.
 
 use crate::api::CallId;
-use hearth_crypto::prims::{random, sha256};
-use hearth_proto::{IdentityKey, MemberId, RoomId};
+use clos_crypto::prims::{random, sha256};
+use clos_proto::{IdentityKey, MemberId, RoomId};
 
 pub fn room(call: &CallId) -> RoomId {
     sha256(&[b"hearth-call-room-v1", call])[..16]

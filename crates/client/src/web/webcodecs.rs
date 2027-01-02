@@ -1,8 +1,8 @@
 //! WebCodecs, bound by hand: web-sys only has it under
 //! `web_sys_unstable_apis`, which the GPUI web platform cannot use.
 
-use hearth_video::codecs::Means;
-use hearth_video::{Codec, Codecs};
+use clos_video::codecs::Means;
+use clos_video::{Codec, Codecs};
 use js_sys::{Function, Object, Promise, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;

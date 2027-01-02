@@ -5,7 +5,7 @@
 //! /proc/self). And [`ClientHandle::stop`] must return only once the client
 //! has saved its state, as an application that quits relies on it.
 
-use hearth_client::*;
+use clos_client::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,7 +18,7 @@ fn tmp(what: &str) -> PathBuf {
             .unwrap()
             .as_nanos(),
     );
-    std::env::temp_dir().join(format!("hearth-life-{what}-{:x}", h.finish()))
+    std::env::temp_dir().join(format!("clos-life-{what}-{:x}", h.finish()))
 }
 
 #[cfg(target_os = "linux")]
@@ -131,7 +131,7 @@ fn clients_give_back_what_they_took() {
 
 #[cfg(target_os = "linux")]
 async fn give_back() {
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })
@@ -216,7 +216,7 @@ async fn give_back() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_returns_once_the_state_is_saved() {
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })

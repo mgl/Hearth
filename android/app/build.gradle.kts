@@ -23,7 +23,7 @@ abstract class Rust : DefaultTask() {
     fun run() {
         exec.exec {
             workingDir(repo)
-            environment("HEARTH_NDK", ndk.get())
+            environment("CLOS_NDK", ndk.get())
             commandLine("scripts/build-android.sh", words.get().first(), out.get().asFile.path)
             args(words.get().drop(1))
         }
@@ -37,18 +37,18 @@ val versionInCargo =
         .groupValues[1]
 
 // arm64-v8a for phones; add x86_64 for an emulator on a computer:
-// ./gradlew assembleRelease -Phearth.abis=arm64-v8a,x86_64
-val abis = providers.gradleProperty("hearth.abis").getOrElse("arm64-v8a").split(",")
+// ./gradlew assembleRelease -Pclos.abis=arm64-v8a,x86_64
+val abis = providers.gradleProperty("clos.abis").getOrElse("arm64-v8a").split(",")
 
 android {
-    namespace = "app.hearth"
+    namespace = "app.clos"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "app.hearth.android"
+        applicationId = "app.clos.android"
         minSdk = 29
         targetSdk = 37
         versionCode = 1
@@ -78,10 +78,10 @@ android {
         all {
             // the core and the relay, built for this computer
             val built = workspace.resolve("target/debug")
-            it.inputs.files(listOf("libhearth_mobile.so", "libhearth_mobile.dylib", "examples/desk").map(built::resolve))
+            it.inputs.files(listOf("libclos_mobile.so", "libclos_mobile.dylib", "examples/desk").map(built::resolve))
             it.systemProperty("jna.library.path", built.path)
-            it.systemProperty("hearth.desk", built.resolve("examples/desk").path)
-            it.systemProperty("hearth.screenshots", layout.buildDirectory.dir("screenshots").get().asFile.path)
+            it.systemProperty("clos.desk", built.resolve("examples/desk").path)
+            it.systemProperty("clos.screenshots", layout.buildDirectory.dir("screenshots").get().asFile.path)
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
             it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }

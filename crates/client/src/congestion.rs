@@ -1,9 +1,9 @@
-//! Encoder settings from the send budget ([`hearth_proto::rate`]): the
+//! Encoder settings from the send budget ([`clos_proto::rate`]): the
 //! budget counts what goes on the wire, so below a few tens of kb/s the
 //! packets get longer (40, 60, then 120 ms), which divides the header
 //! overhead.
 
-pub use hearth_proto::rate::*;
+pub use clos_proto::rate::*;
 
 /// Time worth of audio the local datagram queue may hold.
 const QUEUE_BUDGET_MS: u32 = 100;

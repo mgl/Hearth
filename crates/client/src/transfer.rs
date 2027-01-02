@@ -38,9 +38,9 @@ use crate::net::Net;
 use crate::rt::{self, Clock, Instant, Scoped};
 use crate::text::{Text, text};
 use crate::wallet::{Short, Wallet};
-use hearth_crypto::file::{CHUNK, FileCipher, chunk_range, sealed_size};
-use hearth_crypto::prims::random;
-use hearth_proto::{BlobId, ClientMsg, ErrorCode, ServerMsg, blob_tokens, hex};
+use clos_crypto::file::{CHUNK, FileCipher, chunk_range, sealed_size};
+use clos_crypto::prims::random;
+use clos_proto::{BlobId, ClientMsg, ErrorCode, ServerMsg, blob_tokens, hex};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -51,7 +51,7 @@ pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A transfer that makes no progress for this long fails.
 const GIVE_UP: Duration = Duration::from_secs(600);
 const PROGRESS_EVERY: Duration = Duration::from_millis(150);
-/// Longest voice message (`hearth_voice::note::MAX_MS`).
+/// Longest voice message (`clos_voice::note::MAX_MS`).
 pub(crate) const MAX_VOICE_MS: u32 = 10 * 60 * 1000;
 
 /// Bytes in each part of a file but the last: a part takes 64 MiB on the
@@ -673,8 +673,8 @@ impl Context {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::token::{Grant, Issuer};
-    use hearth_proto::TOKEN_BATCH;
+    use clos_crypto::token::{Grant, Issuer};
+    use clos_proto::TOKEN_BATCH;
     use parking_lot::Mutex;
 
     /// The start of a picture, 3 by 2.
@@ -1013,7 +1013,7 @@ mod tests {
         key: [9; 32],
     };
     /// Twice the largest window's worth of chunks, and a bit.
-    const SIZE: usize = 2 * pace::MOST * hearth_proto::BLOB_CHUNK + 1000;
+    const SIZE: usize = 2 * pace::MOST * clos_proto::BLOB_CHUNK + 1000;
     /// What it costs: 4 MiB, and a bit.
     const TOKENS: usize = 5;
 
@@ -1265,7 +1265,7 @@ mod tests {
 
     /// A folder of its own for a test.
     fn folder(name: &str) -> std::path::PathBuf {
-        let name = format!("hearth-{name}-{}", std::process::id());
+        let name = format!("clos-{name}-{}", std::process::id());
         let dir = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

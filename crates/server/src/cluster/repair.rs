@@ -5,10 +5,8 @@
 use super::{Holds, Lacks, Node, Reply, Request, View, ask, front};
 use crate::Shared;
 use crate::store::{Queued, SHARES, Share};
+use clos_proto::{BLOB_CHUNK, BlobId, ErrorCode, IdentityKey, RecordSlot, blob_chunks, now_millis};
 use futures_util::StreamExt;
-use hearth_proto::{
-    BLOB_CHUNK, BlobId, ErrorCode, IdentityKey, RecordSlot, blob_chunks, now_millis,
-};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -617,7 +615,7 @@ mod tests {
         let relays = relays(3).await;
         let [first, second, old] = [0, 1, 2].map(|i| &relays[i].shared);
         let view = old.cluster.view();
-        let file: BlobId = std::iter::repeat_with(hearth_crypto::prims::random)
+        let file: BlobId = std::iter::repeat_with(clos_crypto::prims::random)
             .find(|b: &BlobId| view.owners(b).iter().all(|n| n.0 != 2))
             .unwrap();
         let now = now_millis();

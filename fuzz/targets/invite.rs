@@ -2,7 +2,7 @@
 //! that says the same.
 #![no_main]
 
-use hearth_client::Invite;
+use clos_client::Invite;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|text: &str| {

@@ -7,14 +7,14 @@
 
 #![cfg(unix)]
 
-use hearth_client::*;
+use clos_client::*;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
-const ROLE: &str = "HEARTH_CRASH_ROLE";
+const ROLE: &str = "CLOS_CRASH_ROLE";
 /// Less than the 30 s of silence that end a connection: clients must notice
 /// before that the relay they knew is gone.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -30,7 +30,7 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(what: &str) -> Self {
-        let name = format!("hearth-crash-{what}-{:x}", random());
+        let name = format!("clos-crash-{what}-{:x}", random());
         Self(std::env::temp_dir().join(name))
     }
 
@@ -105,15 +105,15 @@ fn role() {
     }
 }
 
-async fn relay(listen: &str, dir: &Path) -> hearth_server::ServerHandle {
+async fn relay(listen: &str, dir: &Path) -> clos_server::ServerHandle {
     let start = Instant::now();
     loop {
-        let config = hearth_server::Config {
+        let config = clos_server::Config {
             listen: listen.parse().unwrap(),
             data: Some(dir.to_path_buf()),
             ..Default::default()
         };
-        match hearth_server::start(config).await {
+        match clos_server::start(config).await {
             Ok(relay) => return relay,
             // the port of the last one takes a moment to be free
             Err(e) if start.elapsed() > Duration::from_secs(20) => panic!("{e:#}"),
@@ -204,7 +204,7 @@ async fn stop(h: ClientHandle) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_killed_while_it_writes_loses_nothing() {
     let (dir, reader_dir) = (Dir::new("writer"), Dir::new("reader"));
-    let relay = hearth_server::start(hearth_server::Config {
+    let relay = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     });

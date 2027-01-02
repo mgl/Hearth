@@ -1,5 +1,5 @@
 {
-  "name": "hearth-docs",
+  "name": "clos-docs",
   "type": "module",
   "private": true,
   "description": "Clos's documentation site, built with Starlight. Install with pnpm.",

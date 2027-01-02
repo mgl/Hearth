@@ -109,7 +109,7 @@ the log.
 A trial plays the group, without a relay nor a network:
 
 ```python
-from hearth_bot.testing import Trial
+from clos_bot.testing import Trial
 
 def test_hello():
     trial = Trial(bot)

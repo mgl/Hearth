@@ -3,7 +3,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::{Asked, Was};
-use crate::app::{HearthApp, Start};
+use crate::app::{ClosApp, Start};
+use clos_client::{ClientHandle, Command, Locked, OtherVersion, Profiles, Together};
 use gpui::{
     AnyView, App, ClickEvent, Context, Div, Entity, FontWeight, SharedString, Subscription, Task,
     Window, div, prelude::*, px,
@@ -16,12 +17,11 @@ use gpui_component::{
     v_flex,
 };
 use gpui_kit_assets::IconName as I;
-use hearth_client::{ClientHandle, Command, Locked, OtherVersion, Profiles, Together};
 use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Starts the client of a profile ([`hearth_client::Profiles`]), with its
+/// Starts the client of a profile ([`clos_client::Profiles`]), with its
 /// passphrase if it is known; errors as text.
 pub type Starter = Rc<dyn Fn(&str, Option<String>, &mut App) -> Task<Result<ClientHandle, String>>>;
 /// Runs when the client of a profile has started, before the app shows:
@@ -42,7 +42,7 @@ enum Stage {
         busy: bool,
     },
     Failed(SharedString),
-    Ready(Entity<HearthApp>),
+    Ready(Entity<ClosApp>),
 }
 
 /// What all the profiles are opened with.
@@ -55,7 +55,7 @@ pub struct Opener {
     /// See [`Start::relays`].
     pub relays: AnyView,
     pub relay_menu: AnyView,
-    /// To try first (`HEARTH_PASSPHRASE`).
+    /// To try first (`CLOS_PASSPHRASE`).
     pub passphrase: Option<String>,
 }
 
@@ -71,7 +71,7 @@ pub struct Boot {
 }
 
 /// The profile is open.
-pub struct Opened(pub Entity<HearthApp>);
+pub struct Opened(pub Entity<ClosApp>);
 
 impl gpui::EventEmitter<Opened> for Boot {}
 
@@ -136,7 +136,7 @@ impl Boot {
         }
     }
 
-    pub fn app(&self) -> Option<&Entity<HearthApp>> {
+    pub fn app(&self) -> Option<&Entity<ClosApp>> {
         match &self.stage {
             Stage::Ready(app) => Some(app),
             _ => None,
@@ -162,7 +162,7 @@ impl Boot {
     }
 
     /// It takes the place of another relay on screen (see
-    /// [`HearthApp::come`]).
+    /// [`ClosApp::come`]).
     pub fn come(&mut self, listing: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = true;
         match &self.stage {
@@ -186,7 +186,7 @@ impl Boot {
         passphrase: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<HearthApp> {
+    ) -> Entity<ClosApp> {
         let start = Start {
             profile: self.profile.clone(),
             passphrase,
@@ -196,7 +196,7 @@ impl Boot {
             relays: self.opener.relays.clone(),
             relay_menu: self.opener.relay_menu.clone(),
         };
-        let app = cx.new(|cx| HearthApp::new(client, start, window, cx));
+        let app = cx.new(|cx| ClosApp::new(client, start, window, cx));
         #[cfg(not(target_arch = "wasm32"))]
         cx.subscribe_in(&app, window, |this, _, asked: &Asked, w, cx| {
             if let Asked::Restored = asked {
@@ -300,7 +300,7 @@ impl Boot {
                     }
                 }
                 None => {
-                    tracing::error!("hearth: could not start: {e}");
+                    tracing::error!("clos: could not start: {e}");
                     Stage::Failed(t!("Clos could not start: %{error}", error = e).into())
                 }
             },

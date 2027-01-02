@@ -17,7 +17,7 @@ const ALERTS_AT_ONCE: usize = 5;
 const BURST: Duration = Duration::from_secs(10);
 /// Longest text shown in an alert, in characters.
 const ALERT_TEXT: usize = 200;
-/// Knocks on wood and a pause (`cargo run -p hearth-voice --example sounds`).
+/// Knocks on wood and a pause (`cargo run -p clos-voice --example sounds`).
 const RINGTONE: &[u8] = include_bytes!("../../assets/ringtone.ogg");
 
 /// The last alert of a conversation.
@@ -928,7 +928,7 @@ mod tests {
     #[test]
     #[cfg(native_audio)]
     fn the_ringtone_plays() {
-        let pcm = hearth_voice::note::decode(RINGTONE).unwrap();
+        let pcm = clos_voice::note::decode(RINGTONE).unwrap();
         assert_eq!(pcm.len(), 3 * 48_000);
         let peak = pcm.iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!((0.2..0.9).contains(&peak), "{peak}");

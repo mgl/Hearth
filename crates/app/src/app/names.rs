@@ -7,7 +7,7 @@ pub(super) fn doubted(name: &str) -> String {
     format!("{name} (?)")
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn name_of(&self, id: &IdentityKey) -> String {
         if *id == self.me {
             return if self.display_name.is_empty() {

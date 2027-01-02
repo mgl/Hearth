@@ -10,7 +10,7 @@
 //! What to send is the client worker's to say (`go`, many times a second):
 //! the bit rate, the size, the frame rate, a key frame, the codecs that the
 //! others decode. It says so for each of the two versions of a video
-//! ([`Stream`](hearth_video::packet::Stream)).
+//! ([`Stream`](clos_video::packet::Stream)).
 
 use super::webcodecs::{
     self, Callbacks, Decoder, EncodedVideoChunk, Encoder, Picture, VideoFrame, canvas_2d,
@@ -18,11 +18,11 @@ use super::webcodecs::{
 use super::worker::scope;
 use super::{get, js_err, kind, msg, obj};
 use crate::video::platform::{codec, name, number, source};
+use clos_video::codecs::{Load, MAX_PIXELS, Means, choose};
+use clos_video::picture::{fit, mirror};
+use clos_video::timing::Timing;
+use clos_video::{Codec, Codecs, Source};
 use gloo_timers::callback::Interval;
-use hearth_video::codecs::{Load, MAX_PIXELS, Means, choose};
-use hearth_video::picture::{fit, mirror};
-use hearth_video::timing::Timing;
-use hearth_video::{Codec, Codecs, Source};
 use js_sys::{Array, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};

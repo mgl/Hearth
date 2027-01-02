@@ -3,7 +3,7 @@
 
 use super::VoiceEncoder;
 use crate::{FRAME, codec};
-use hearth_proto::media::Version;
+use clos_proto::media::Version;
 
 /// What an encoder is to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

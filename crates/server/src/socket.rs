@@ -4,7 +4,7 @@
 //! after `Endpoint` is dropped; a relay that restarts in place needs the port
 //! back before it binds again. And its tasks can be ended ([`Tasks`]).
 
-use hearth_crypto::prims::random;
+use clos_crypto::prims::random;
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, Runtime, UdpPoller};
 use std::fmt;

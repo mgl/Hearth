@@ -1,8 +1,8 @@
 //! Stress tests of a relay, or of several that make one service: how many
 //! people, messages and calls they take, and what happens when one is killed.
 //!
-//! `cargo build --release -p hearth-server`, then
-//! `cargo run --release -p hearth-server --example stress -- <scenario>`
+//! `cargo build --release -p clos-server`, then
+//! `cargo run --release -p clos-server --example stress -- <scenario>`
 //!
 //! It starts the relays itself, as processes of their own with a folder each,
 //! so that what they use of the processor, memory and disk can be told from
@@ -12,10 +12,10 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
-use hearth_crypto::identity::Identity;
-use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::frame::{read_frame, write_frame};
-use hearth_proto::*;
+use clos_crypto::identity::Identity;
+use clos_crypto::x3dh::PrekeyStore;
+use clos_proto::frame::{read_frame, write_frame};
+use clos_proto::*;
 use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -46,7 +46,7 @@ struct Args {
     #[arg(long, global = true)]
     set: Vec<String>,
     /// Add the results to `stress.json` in this folder.
-    #[arg(long, global = true, env = "HEARTH_BENCH_DIR")]
+    #[arg(long, global = true, env = "CLOS_BENCH_DIR")]
     out: Option<PathBuf>,
     #[command(subcommand)]
     scenario: Scenario,
@@ -199,7 +199,7 @@ impl Relays {
         let beside = beside.ancestors().nth(2).context("no folder")?;
         let program = args.program.clone();
         let mut all = Self {
-            program: program.unwrap_or_else(|| beside.join("hearth-server")),
+            program: program.unwrap_or_else(|| beside.join("clos-server")),
             // not the folder for temporary files, which may be in memory
             dir: beside.join(format!("stress-{}", std::process::id())),
             ours: Vec::new(),
@@ -210,7 +210,7 @@ impl Relays {
         }
         std::fs::create_dir_all(&all.dir)?;
         while all.addrs.len() < args.relays.max(1) {
-            let port = 10_000 + u16::from_be_bytes(hearth_crypto::prims::random()) % 20_000;
+            let port = 10_000 + u16::from_be_bytes(clos_crypto::prims::random()) % 20_000;
             let addr = ([127, 0, 0, 1], port).into();
             let free = std::net::UdpSocket::bind(addr).is_ok()
                 && std::net::TcpListener::bind(addr).is_ok();
@@ -643,13 +643,13 @@ async fn sign_up(relays: &Relays, count: usize) -> Result<()> {
             let bundle = ClientMsg::PublishBundle {
                 key: Box::new(id.key().clone()),
                 signed_prekey: Box::new(prekeys.signed_prekey(&id)),
-                pass: hearth_crypto::prims::random(),
+                pass: clos_crypto::prims::random(),
                 wake: None,
             };
             write_frame(&mut c.send, &bundle).await?;
             let one = |id| OneTimePrekey {
                 id,
-                key: hearth_crypto::prims::random(),
+                key: clos_crypto::prims::random(),
             };
             let keys = (0..100).map(one).collect();
             write_frame(&mut c.send, &ClientMsg::UploadOneTime { keys }).await?;
@@ -692,7 +692,7 @@ async fn fill(relays: &Relays, away: usize, each: usize, size: usize) -> Result<
                 }
                 let key = |k: usize| {
                     let who = ((n * WAITING_FANOUT + k) % away) as u64;
-                    hearth_crypto::prims::sha256(&[&who.to_be_bytes()]).into()
+                    clos_crypto::prims::sha256(&[&who.to_be_bytes()]).into()
                 };
                 let to: Vec<_> = (0..WAITING_FANOUT).map(key).collect();
                 let payload = vec![7; size];
@@ -724,7 +724,7 @@ async fn fill(relays: &Relays, away: usize, each: usize, size: usize) -> Result<
 
 /// Upload tokens for `count` MiB.
 async fn tokens(me: &mut Client, anon: &mut Client, count: usize) -> Result<Vec<Token>> {
-    use hearth_crypto::token::{Grant, Request};
+    use clos_crypto::token::{Grant, Request};
     let mut scratch = Vec::new();
     write_frame(&mut anon.send, &ClientMsg::GetTokenKey { req: 1 }).await?;
     let Some(ServerMsg::TokenKey { key, .. }) = read_frame(&mut anon.recv, &mut scratch).await?
@@ -850,7 +850,7 @@ async fn calls(
             let mut room = [0; 16];
             room[..8].copy_from_slice(&(n as u64).to_be_bytes());
             let member = [member as u8; 32];
-            let seat = hearth_crypto::prims::random();
+            let seat = clos_crypto::prims::random();
             write_frame(&mut c.send, &ClientMsg::JoinRoom { room, member, seat }).await?;
             Ok((i, c))
         }

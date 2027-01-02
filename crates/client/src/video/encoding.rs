@@ -1,11 +1,11 @@
 //! The encoder of one of our videos: the best codec that the others decode, on
 //! the graphics card when it is worth it.
 
-use hearth_video::codec::{self, Config};
-use hearth_video::codecs::{Load, Means, choose};
-use hearth_video::hardware::{self, Open, encodes};
-use hearth_video::picture::I420;
-use hearth_video::{Codec, Codecs};
+use clos_video::codec::{self, Config};
+use clos_video::codecs::{Load, Means, choose};
+use clos_video::hardware::{self, Open, encodes};
+use clos_video::picture::I420;
+use clos_video::{Codec, Codecs};
 
 /// Encodes one format.
 enum Encoder {
@@ -154,8 +154,8 @@ impl Encoding {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_video::Source;
-    use hearth_video::hardware::Backend;
+    use clos_video::Source;
+    use clos_video::hardware::Backend;
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::Arc;

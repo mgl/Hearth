@@ -4,13 +4,13 @@ description: A prompt to start from, and what the assistant is told about Clos.
 ---
 
 An assistant that writes code, such as Codex, Cursor or Copilot, can
-write the whole bot. `hearth-bot new` leaves it an `AGENTS.md` file, which these
+write the whole bot. `clos-bot new` leaves it an `AGENTS.md` file, which these
 read by themselves: how the kit works, its limits, how to test, and what not to
 do with what people write.
 
 ## The prompt
 
-[Install `hearth-bot`](../create/), open an empty folder in the assistant, and
+[Install `clos-bot`](../create/), open an empty folder in the assistant, and
 give it this, with your own description:
 
 ```text
@@ -22,7 +22,7 @@ What it does:
 - Only who asked can close the poll.
 
 How to go about it:
-1. Run `hearth-bot new my-bot --lang python` (or typescript, go, rust). Choose
+1. Run `clos-bot new my-bot --lang python` (or typescript, go, rust). Choose
    a better name than my-bot.
 2. Read AGENTS.md in the new folder, and follow it. The kit is in the folder
    too: do not guess names from Discord or Slack.
@@ -31,10 +31,10 @@ How to go about it:
 5. Tell me how to start it, and which rights to give it in the group.
 ```
 
-Then put your link in `bot.toml` and start `hearth-bot`, as for
+Then put your link in `bot.toml` and start `clos-bot`, as for
 [any bot](../create/#2-start-it).
 
-In a chat that cannot run commands, run `hearth-bot new` yourself, then give it
+In a chat that cannot run commands, run `clos-bot new` yourself, then give it
 `AGENTS.md` with your description, and put its answer in the bot's file.
 
 ## Describe it well

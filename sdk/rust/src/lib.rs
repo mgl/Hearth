@@ -1,7 +1,7 @@
 //! Write bots for Clos.
 //!
 //! ```no_run
-//! use hearth_bot_sdk::{Bot, Command, Message, Result};
+//! use clos_bot_sdk::{Bot, Command, Message, Result};
 //!
 //! #[derive(serde::Deserialize)]
 //! struct Greeting {
@@ -21,7 +21,7 @@
 //! }
 //! ```
 //!
-//! `hearth-bot` starts the program and speaks for it. Each event has a task of
+//! `clos-bot` starts the program and speaks for it. Each event has a task of
 //! its own, and what a handler returns goes to the log. The standard output is
 //! taken: log to the standard error (`eprintln!`).
 

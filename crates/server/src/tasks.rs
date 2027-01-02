@@ -98,7 +98,7 @@ pub async fn accept_tcp(shared: Arc<Shared>, listener: TcpListener, tls: Tcp) {
             rejected("tcp", limit);
             continue;
         }
-        hearth_proto::tcp::tune(&stream);
+        clos_proto::tcp::tune(&stream);
         let (shared, tls) = (shared.clone(), tls.clone());
         shared.conns.clone().spawn(async move {
             let accepted = tokio::select! {
@@ -121,7 +121,7 @@ pub async fn accept_tcp(shared: Arc<Shared>, listener: TcpListener, tls: Tcp) {
 
 /// Rate control of each call member's downlink (RateCap to the senders).
 pub async fn adapt_rates(shared: Arc<Shared>) {
-    let mut tick = tokio::time::interval(hearth_proto::rate::TICK);
+    let mut tick = tokio::time::interval(clos_proto::rate::TICK);
     loop {
         tick.tick().await;
         cluster::front::adapt_rates(&shared);
@@ -137,7 +137,7 @@ pub async fn empty_bucket(shared: Arc<Shared>) {
     loop {
         tick.tick().await;
         let keep = shared.blobs.limits.read().keep.as_millis() as u64;
-        let last = bucket::day(hearth_proto::now_millis().saturating_sub(keep));
+        let last = bucket::day(clos_proto::now_millis().saturating_sub(keep));
         let days = match bucket.days().await {
             Ok(days) => days,
             Err(e) => {
@@ -170,11 +170,11 @@ pub async fn maintain(shared: Arc<Shared>) {
             tracing::error!("browser certificate rotation failed: {e:#}");
         }
         cluster::owner::tell_refused(&shared);
-        shared.networks.forget(hearth_proto::now_millis());
+        shared.networks.forget(clos_proto::now_millis());
         crate::members::forget(&shared).await;
-        shared.blobs.expire(hearth_proto::now_millis()).await;
+        shared.blobs.expire(clos_proto::now_millis()).await;
         shared.store.repair().await;
-        let expire = move |s: &mut Share| s.expire(first, hearth_proto::now_millis());
+        let expire = move |s: &mut Share| s.expire(first, clos_proto::now_millis());
         let _ = shared.store.with_share(first, expire).await;
     }
 }

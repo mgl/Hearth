@@ -11,7 +11,7 @@ pub(in crate::app) struct ForwardDialog {
     pub search: Entity<InputState>,
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(in crate::app) fn open_forward(
         &mut self,
         message: MessageView,

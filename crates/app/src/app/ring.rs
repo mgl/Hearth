@@ -39,7 +39,7 @@ impl Cards {
 /// Whether calls are shown so now. Over a game, a film or slides, whether
 /// anything shows is up to the system.
 pub(super) fn shows() -> bool {
-    cfg!(windows) && !hearth_client::desktop::is_full_screen()
+    cfg!(windows) && !clos_client::desktop::is_full_screen()
 }
 
 fn bounds(screen: Bounds<Pixels>, below: usize) -> Bounds<Pixels> {
@@ -65,7 +65,7 @@ pub(super) fn show(n: SystemNotification, cx: &App) {
                 kind: WindowKind::PopUp,
                 is_resizable: false,
                 is_minimizable: false,
-                app_id: Some("app.hearth.Hearth".into()),
+                app_id: Some("app.clos.Clos".into()),
                 ..WindowOptions::default()
             };
             let n = n.clone();

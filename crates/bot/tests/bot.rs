@@ -1,8 +1,8 @@
 //! A bot on a real relay, between two people, with a program and webhooks.
 
-use hearth_bot::{Bot, Config, Lang, new};
-use hearth_client::parts::{Act, ActOn, Answer};
-use hearth_client::*;
+use clos_bot::{Bot, Config, Lang, new};
+use clos_client::parts::{Act, ActOn, Answer};
+use clos_client::*;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -201,18 +201,18 @@ impl Running {
 }
 
 fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hearth-bot-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("clos-bot-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-async fn relay() -> (hearth_server::ServerHandle, String) {
-    let config = hearth_server::Config {
+async fn relay() -> (clos_server::ServerHandle, String) {
+    let config = clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     };
-    let relay = hearth_server::start(config).await.unwrap();
+    let relay = clos_server::start(config).await.unwrap();
     let addr = relay.addr.to_string();
     (relay, addr)
 }
@@ -243,12 +243,12 @@ async fn http(to: std::net::SocketAddr, path: &str, body: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_bot_asks_a_private_relay_to_join() {
     let dir = folder("door");
-    let private = hearth_server::Config {
+    let private = clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         private: true,
         ..Default::default()
     };
-    let relay = hearth_server::start(private).await.unwrap();
+    let relay = clos_server::start(private).await.unwrap();
     let at = relay.addr.to_string();
     let ann = Peer::start(&at, &dir, "Ann");
     let bot = Running::start(&dir, &config(&at, &ann, "")).await;
@@ -534,12 +534,12 @@ async fn a_bot_says_what_webhooks_are_given() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Each kit, from `hearth-bot new` to a button that someone presses. Those of
-/// `HEARTH_KITS`, which needs their tools: `python,typescript,go,rust`.
+/// Each kit, from `clos-bot new` to a button that someone presses. Those of
+/// `CLOS_KITS`, which needs their tools: `python,typescript,go,rust`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs Python, Node.js and Go: scripts/kits.sh runs it"]
 async fn the_kits_make_bots_that_work() {
-    let kits = std::env::var("HEARTH_KITS").unwrap();
+    let kits = std::env::var("CLOS_KITS").unwrap();
     let dir = folder("kits");
     let (_relay, at) = relay().await;
     let ann = Peer::start(&at, &dir, "Ann");
@@ -609,7 +609,7 @@ async fn bots_for_discord_run_as_they_are() {
     let trial = |program, bot| {
         let trial = tokio::process::Command::new("python3")
             .arg(sdk.join("trial.py"))
-            .args([env!("CARGO_BIN_EXE_hearth-bot"), program])
+            .args([env!("CARGO_BIN_EXE_clos-bot"), program])
             .arg(sdk.join(bot))
             .output();
         async move { (bot, trial.await.unwrap()) }
@@ -633,7 +633,7 @@ async fn a_bot_for_discord_works() {
         "name = 'Dice'\ndata = 'bot'\nrelay = '{at}'\nowners = ['{}']\n\
          run = ['{}', 'discord', 'python3', '{}']\n",
         identity_to_string(&ann.0.me),
-        env!("CARGO_BIN_EXE_hearth-bot"),
+        env!("CARGO_BIN_EXE_clos-bot"),
         sdk.display()
     );
     let bot = Running::start(&dir, &text).await;

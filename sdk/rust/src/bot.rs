@@ -1,4 +1,4 @@
-//! What a bot answers to, and its talk with `hearth-bot`.
+//! What a bot answers to, and its talk with `clos-bot`.
 
 use crate::link::Link;
 use crate::model::*;
@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-/// `hearth-bot` stops a program that takes 5 s to end.
+/// `clos-bot` stops a program that takes 5 s to end.
 const TO_END: Duration = Duration::from_secs(3);
 
 /// What handlers return: `?` works with any error, which goes to the log.
@@ -294,7 +294,7 @@ impl Bot {
 
     // --------------------------------------------------- what it is told
 
-    /// Tell it one line of `hearth-bot`.
+    /// Tell it one line of `clos-bot`.
     pub(crate) fn tell(&mut self, line: &str) -> serde_json::Result<()> {
         let here = self.here();
         match serde_json::from_str(line)? {
@@ -416,7 +416,7 @@ impl Bot {
 
     // ----------------------------------------------------------- running
 
-    /// Talk with `hearth-bot` until it stops.
+    /// Talk with `clos-bot` until it stops.
     pub async fn run(mut self) -> Result {
         let mut told = BufReader::new(tokio::io::stdin()).lines();
         let mut out = tokio::io::stdout();

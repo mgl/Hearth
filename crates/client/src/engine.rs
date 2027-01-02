@@ -18,17 +18,17 @@ use crate::text::{Text, text};
 use crate::transfer::{self, MemoryCache, OutFile};
 use crate::video::{self, Pictures, What};
 use crate::wallet::Wallet;
-use hearth_crypto::Identity;
-use hearth_crypto::devices::{Devices, open_record, record_slot};
-use hearth_crypto::identity::id_of;
-use hearth_crypto::link::LinkCode;
-use hearth_crypto::prims::{random, sha256};
-use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{GroupId, OwnSenderKey, SenderKeyDistribution, Tagged};
-use hearth_crypto::{CryptoError, identity_to_string};
-use hearth_proto::lists::Lists;
-use hearth_proto::*;
-use hearth_video::Source;
+use clos_crypto::Identity;
+use clos_crypto::devices::{Devices, open_record, record_slot};
+use clos_crypto::identity::id_of;
+use clos_crypto::link::LinkCode;
+use clos_crypto::prims::{random, sha256};
+use clos_crypto::seal::SharedSeal;
+use clos_crypto::sender_key::{GroupId, OwnSenderKey, SenderKeyDistribution, Tagged};
+use clos_crypto::{CryptoError, identity_to_string};
+use clos_proto::lists::Lists;
+use clos_proto::*;
+use clos_video::Source;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -269,9 +269,9 @@ pub struct Engine {
     /// Whether a window shows what we tell.
     watched: bool,
     /// Where the app wants this device to be woken, once it said so.
-    wake_at: Option<Option<Box<hearth_proto::WakeAddress>>>,
+    wake_at: Option<Option<Box<clos_proto::WakeAddress>>>,
     /// Where the relay wakes it.
-    woken_at: Option<Box<hearth_proto::WakeAddress>>,
+    woken_at: Option<Box<clos_proto::WakeAddress>>,
     /// For how many seconds the relay keeps messages, once it said so.
     relay_keeps: Option<u64>,
     relay_keeps_files: Option<u64>,

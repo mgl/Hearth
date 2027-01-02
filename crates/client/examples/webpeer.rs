@@ -1,5 +1,5 @@
 //! Headless test peer for the browser build:
-//! `cargo run -p hearth-client --example webpeer -- <server> <data-dir>`.
+//! `cargo run -p clos-client --example webpeer -- <server> <data-dir>`.
 //! Prints its identity, answers every direct message with an echo (and
 //! accepts whoever writes to it), answers the first one with an image too,
 //! downloads every file it receives and prints its size and checksum, and
@@ -9,9 +9,9 @@
 //! voice included. It shows a camera and a screen, both made up, and counts
 //! the pictures it receives.
 
-use hearth_client::*;
-use hearth_voice::pipeline::{Mixer, VoiceEncoder, desktop_complexity, rms};
-use hearth_voice::{FRAME, RATE};
+use clos_client::*;
+use clos_voice::pipeline::{Mixer, VoiceEncoder, desktop_complexity, rms};
+use clos_voice::{FRAME, RATE};
 use std::time::{Duration, Instant};
 
 /// 20 ms of an amplitude-modulated harmonic tone (vowel-like).
@@ -90,7 +90,7 @@ fn gradient_png(w: u32, h: u32) -> Vec<u8> {
 /// FNV-1a, to compare file contents in logs.
 /// A 2.5 s voice message: a tone rising from 300 to 600 Hz.
 fn voice_note() -> Vec<u8> {
-    let mut enc = hearth_voice::note::NoteEncoder::new().unwrap();
+    let mut enc = clos_voice::note::NoteEncoder::new().unwrap();
     let mut phase = 0f32;
     let pcm: Vec<f32> = (0..120_000)
         .map(|i| {
@@ -196,7 +196,7 @@ async fn main() -> anyhow::Result<()> {
             }
             Event::File { id, data, .. } if voice_ids.remove(&id) => {
                 // the browser's recording of its (fake, beeping) microphone
-                match hearth_voice::note::decode(&data) {
+                match clos_voice::note::decode(&data) {
                     Ok(pcm) => {
                         let audible = pcm
                             .chunks(960)

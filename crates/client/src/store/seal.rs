@@ -4,7 +4,7 @@ use super::formats::{self, Reader, VERSION};
 use super::history::{self, Changes, PageId, Pages};
 use super::{IdentityKey, state::State};
 use anyhow::{Context, Result, bail};
-use hearth_crypto::prims::{Aead, random};
+use clos_crypto::prims::{Aead, random};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 

@@ -10,7 +10,7 @@ use gpui_component::switch::Switch;
 /// Minutes without the user before the app locks, to choose from.
 const LOCK_AFTER: [Option<u16>; 5] = [None, Some(1), Some(5), Some(15), Some(60)];
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn security_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let button = |id, label| Button::new(id).label(label).outline();
         let passphrase = match self.passphrase {

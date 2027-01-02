@@ -3,10 +3,10 @@
 //! was written, and an untouched one is always read.
 #![no_main]
 
-use hearth_crypto::Identity;
-use hearth_crypto::session::SessionStore;
-use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::PrekeyBundle;
+use clos_crypto::Identity;
+use clos_crypto::session::SessionStore;
+use clos_crypto::x3dh::PrekeyStore;
+use clos_proto::PrekeyBundle;
 use libfuzzer_sys::fuzz_target;
 use std::sync::LazyLock;
 

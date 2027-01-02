@@ -2,7 +2,7 @@
 # flipped, a function body replaced by a default value...) must make a test
 # fail. CI runs it weekly over the whole workspace, and on pull requests over
 # the changed lines (.github/workflows/mutants.yml). Locally:
-#   cargo mutants -p hearth-proto
+#   cargo mutants -p clos-proto
 #   cargo mutants --in-diff <(git diff main)
 profile = "mutants"
 # feature-gated modules (the TCP fallback, the QUIC RTT probe) are code too
@@ -214,7 +214,7 @@ exclude_re = [
     # the same functions, and what Windows and macOS ask there
     "client/src/update(/install)?\\.rs:.* in (finish|obstacle|start)$",
     # voice messages through sound devices, which CI has none of (the
-    # recorder and the player are tested in hearth_voice::note)
+    # recorder and the player are tested in clos_voice::note)
     "Engine::(release_note_audio|stop_recording|recorded|end_notes|notes_progress)",
     # reopening the devices with the microphone (`mic && !self.notes.mic`):
     # no devices on CI

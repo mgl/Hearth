@@ -1,9 +1,9 @@
 //! A client's connection, whatever carries it: QUIC (native or WebTransport)
 //! or, when the client's network blocks UDP, one TLS/TCP stream
-//! ([`hearth_proto::tcp`]).
+//! ([`clos_proto::tcp`]).
 
 use bytes::Bytes;
-use hearth_proto::tcp::TcpSession;
+use clos_proto::tcp::TcpSession;
 use web_transport_quinn::Session;
 
 #[derive(Clone)]
@@ -117,7 +117,7 @@ mod tests {
         let (a, b) = tokio::io::duplex(4096);
         let [a, b] = [a, b].map(|s| {
             let (s, send, recv) =
-                hearth_proto::tcp::start(s, 4096, std::time::Duration::from_secs(30));
+                clos_proto::tcp::start(s, 4096, std::time::Duration::from_secs(30));
             (Wire::Tcp(s), send, recv)
         });
         assert!(a.0.send_datagram(Bytes::from_static(b"voice")));

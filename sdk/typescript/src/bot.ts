@@ -1,4 +1,4 @@
-/** The bot: what it answers to, and its talk with `hearth-bot`. */
+/** The bot: what it answers to, and its talk with `clos-bot`. */
 
 import { createInterface } from "node:readline";
 import {
@@ -149,7 +149,7 @@ export class Bot {
     return new Place(this, `person:${who.id}`);
   }
 
-  /** Ask `hearth-bot` for something: the message it sent, if it did. It is on
+  /** Ask `clos-bot` for something: the message it sent, if it did. It is on
    * its way whether or not the promise is waited for, and a failure that
    * nobody waits for goes to the log. */
   ask(what: Json): Promise<Sent | undefined> {
@@ -189,7 +189,7 @@ export class Bot {
     return this.group(address)?.members.get(who.id) ?? who;
   }
 
-  /** @internal One line of `hearth-bot`. */
+  /** @internal One line of `clos-bot`. */
   tell(line: string): void {
     const e: Json = JSON.parse(line);
     switch (e.event) {
@@ -302,7 +302,7 @@ export class Bot {
     void work.then(() => this.running.delete(work));
   }
 
-  /** Talk with `hearth-bot` until it stops. What the program logs with
+  /** Talk with `clos-bot` until it stops. What the program logs with
    * `console` goes to the log: the standard output is taken. */
   async run(): Promise<void> {
     globalThis.console = new console.Console(process.stderr);

@@ -9,7 +9,7 @@ use crate::health::Pace;
 use crate::telemetry::stored;
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
-use hearth_proto::BlobId;
+use clos_proto::BlobId;
 use parking_lot::Mutex;
 use reqwest::{StatusCode, header};
 use rusty_s3::actions::{ListObjectsV2, ObjectIdentifier, S3Action};
@@ -39,7 +39,7 @@ pub fn dated(day: u16, mut random: BlobId) -> BlobId {
 
 fn name(id: &BlobId) -> String {
     let day = u16::from_be_bytes([id[0], id[1]]);
-    format!("{day}/{}", hearth_proto::hex(id))
+    format!("{day}/{}", clos_proto::hex(id))
 }
 
 pub struct Bucket {
@@ -247,8 +247,8 @@ pub(crate) mod tests {
 
     fn file(data: &[u8]) -> std::path::PathBuf {
         let name = format!(
-            "hearth-file-{:x}",
-            u64::from_le_bytes(hearth_crypto::prims::random())
+            "clos-file-{:x}",
+            u64::from_le_bytes(clos_crypto::prims::random())
         );
         let path = std::env::temp_dir().join(name);
         std::fs::write(&path, data).unwrap();

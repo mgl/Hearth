@@ -1,5 +1,5 @@
 [package]
-name = "hearth-fuzz"
+name = "clos-fuzz"
 version = "0.0.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -14,11 +14,11 @@ cargo-fuzz = true
 
 [dependencies]
 arbitrary = { version = "1", features = ["derive"] }
-hearth-client = { path = "../crates/client", default-features = false }
-hearth-crypto = { path = "../crates/crypto" }
-hearth-proto = { path = "../crates/proto" }
-hearth-video = { path = "../crates/video", features = ["codec"] }
-hearth-voice = { path = "../crates/voice" }
+clos-client = { path = "../crates/client", default-features = false }
+clos-crypto = { path = "../crates/crypto" }
+clos-proto = { path = "../crates/proto" }
+clos-video = { path = "../crates/video", features = ["codec"] }
+clos-voice = { path = "../crates/voice" }
 libfuzzer-sys = "0.4"
 tokio = { version = "1", features = ["rt"] }
 

@@ -2,7 +2,7 @@
 //! each profile, as each has an identity of its own.
 
 use super::*;
-use hearth_client::{Backups, join_backups, split_backup};
+use clos_client::{Backups, join_backups, split_backup};
 use std::collections::VecDeque;
 
 /// The backups that make a file, by profile, as they come.
@@ -46,7 +46,7 @@ impl Relays {
 
     pub(super) fn backed_up(
         &mut self,
-        app: &Entity<HearthApp>,
+        app: &Entity<ClosApp>,
         data: &[u8],
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -78,7 +78,7 @@ impl Relays {
         }
         app.update(cx, |app, cx| {
             let mime = "application/octet-stream";
-            let saved = |app: &mut HearthApp, window: &mut Window, cx: &mut Context<HearthApp>| {
+            let saved = |app: &mut ClosApp, window: &mut Window, cx: &mut Context<ClosApp>| {
                 app.change_backups(|b, now| {
                     let daily = b.daily.take();
                     *b = Backups {
@@ -89,7 +89,7 @@ impl Relays {
                 window.push_notification(Notification::success(t!("Backup saved.")), cx);
                 cx.notify();
             };
-            app.write_file("hearth-backup.hearth", mime, file, saved, window, cx);
+            app.write_file("clos-backup.clos", mime, file, saved, window, cx);
         });
     }
 
@@ -97,7 +97,7 @@ impl Relays {
     /// which is new, and the others beside it, one after the other.
     pub(super) fn restore(
         &mut self,
-        app: &Entity<HearthApp>,
+        app: &Entity<ClosApp>,
         file: Vec<u8>,
         passphrase: Passphrase,
         window: &mut Window,
@@ -154,7 +154,7 @@ impl Relays {
     /// for the next ones.
     pub(super) fn after_restored(
         &mut self,
-        app: &Entity<HearthApp>,
+        app: &Entity<ClosApp>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -170,7 +170,7 @@ impl Relays {
     /// they are all there.
     pub(super) fn restored(
         &mut self,
-        app: &Entity<HearthApp>,
+        app: &Entity<ClosApp>,
         #[cfg_attr(not(target_arch = "wasm32"), allow(unused))] window: &mut Window,
         cx: &mut Context<Self>,
     ) {

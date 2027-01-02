@@ -1,11 +1,11 @@
-//! Upload tokens (`hearth_crypto::token`): granted to our identity over the
+//! Upload tokens (`clos_crypto::token`): granted to our identity over the
 //! signed-in session, spent over the anonymous one, so that the relay limits
 //! uploads without knowing whose they are.
 
 use crate::net::Net;
 use crate::transfer::{RESPONSE_TIMEOUT, next_req};
-use hearth_crypto::token::{Grant, Request};
-use hearth_proto::{ClientMsg, ErrorCode, MAX_BLOB, ServerMsg, TOKEN_BATCH, Token, blob_tokens};
+use clos_crypto::token::{Grant, Request};
+use clos_proto::{ClientMsg, ErrorCode, MAX_BLOB, ServerMsg, TOKEN_BATCH, Token, blob_tokens};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -123,7 +123,7 @@ impl Wallet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::token::Issuer;
+    use clos_crypto::token::Issuer;
 
     /// A relay that grants a batch of tokens a set number of times, then no
     /// more today. Counts how often it was asked for its key.

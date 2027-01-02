@@ -138,7 +138,7 @@ mod tests {
         assert_eq!(chunk_range(10, 0), 0..10);
         assert_eq!(chunk_range(CHUNK as u64 + 5, 1), CHUNK..CHUNK + 5);
         // the largest file still fits the relay's blob limit
-        assert!(sealed_size(MAX_FILE) <= hearth_proto::MAX_BLOB);
+        assert!(sealed_size(MAX_FILE) <= clos_proto::MAX_BLOB);
     }
 
     #[test]

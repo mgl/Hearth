@@ -5,7 +5,7 @@
 
 #![expect(unsafe_code, reason = "sets an environment variable")]
 
-use hearth_client::*;
+use clos_client::*;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -83,7 +83,7 @@ async fn proxy(relay: std::net::SocketAddr) -> (std::net::SocketAddr, Arc<Mutex<
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tunnels_through_an_http_proxy() {
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })
@@ -98,7 +98,7 @@ async fn tunnels_through_an_http_proxy() {
         start_in_runtime(ClientConfig {
             server,
             data_dir: std::env::temp_dir().join(format!(
-                "hearth-proxy-{i}-{:x}",
+                "clos-proxy-{i}-{:x}",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()

@@ -5,7 +5,7 @@
 //   node scripts/perf-report.cjs [results-dir=target/perf] [baseline=perf/baseline.json] [main-results-dir]
 //
 // Each results file is {"suite": s, "results": {case: {metric: value}}},
-// written by the benchmarks (HEARTH_BENCH_DIR). Each baseline entry
+// written by the benchmarks (CLOS_BENCH_DIR). Each baseline entry
 // "suite/case/metric" holds a reference value ("ref", for the trend) and a
 // hard limit ("max" or "min"). The script exits 1 when a limit is crossed,
 // or when a suite that ran lacks a metric the baseline expects.

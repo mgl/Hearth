@@ -3,14 +3,14 @@
 
 mod common;
 
-use common::{PASS, Peer, known};
-use hearth_crypto::identity::Identity;
-use hearth_proto::{
+use clos_crypto::identity::Identity;
+use clos_proto::{
     BLOB_CHUNK, ClientMsg, ErrorCode, OneTimePrekey, Recipient, ServerMsg, TOKEN_BATCH,
     TOKEN_BYTES, blob_tokens,
     media::{MAX_MEDIA_PACKET, MediaKind, STAMP_LEN},
 };
-use hearth_server::{Config, ServerHandle};
+use clos_server::{Config, ServerHandle};
+use common::{PASS, Peer, known};
 use std::time::Duration;
 
 async fn relay(change: impl FnOnce(&mut Config)) -> ServerHandle {
@@ -19,7 +19,7 @@ async fn relay(change: impl FnOnce(&mut Config)) -> ServerHandle {
         ..Default::default()
     };
     change(&mut config);
-    hearth_server::start(config).await.unwrap()
+    clos_server::start(config).await.unwrap()
 }
 
 /// What the relay says to a message of `len` bytes.
@@ -45,7 +45,7 @@ async fn left(server: &ServerHandle) -> Identity {
     p.into_identity()
 }
 
-async fn away(server: &ServerHandle) -> hearth_proto::IdentityKey {
+async fn away(server: &ServerHandle) -> clos_proto::IdentityKey {
     left(server).await.public
 }
 
@@ -130,7 +130,7 @@ async fn one_network_does_not_fill_the_storage() {
     let mut refused = None;
     while refused.is_none() && stored < 100 {
         // people she makes up
-        let to = [(); 2].map(|()| Recipient::from(hearth_crypto::prims::random::<32>()));
+        let to = [(); 2].map(|()| Recipient::from(clos_crypto::prims::random::<32>()));
         match send(&mut mallory, to.into(), 100_000).await {
             Ok(()) => stored += 1,
             Err(e) => refused = Some(e),
@@ -160,7 +160,7 @@ async fn identities_are_not_made_without_end() {
     let first = first.into_identity();
     Peer::new(server.addr).await.publish().await;
     let mut third = bob;
-    let prekeys = hearth_crypto::x3dh::PrekeyStore::new(hearth_proto::now_millis());
+    let prekeys = clos_crypto::x3dh::PrekeyStore::new(clos_proto::now_millis());
     let publish = ClientMsg::PublishBundle {
         key: Box::new(third.id.key().clone()),
         signed_prekey: Box::new(prekeys.signed_prekey(&third.id)),
@@ -204,7 +204,7 @@ async fn a_network_uploads_its_share_whatever_its_identities() {
     let mut b = Peer::new(server.addr).await;
     assert_eq!(common::tokens(&mut a, &mut anon, 3).await.len(), 3);
     assert_eq!(common::tokens(&mut b, &mut anon, 3).await.len(), 2);
-    let blinded = hearth_crypto::token::Request::new(1).unwrap().blinded;
+    let blinded = clos_crypto::token::Request::new(1).unwrap().blinded;
     b.send(&ClientMsg::GetTokens { req: 1, blinded }).await;
     let quota = ServerMsg::Error {
         req: 1,
@@ -259,7 +259,7 @@ async fn files_do_not_go_for_one_that_is_not_paid() {
     }
     // later than the file, whose age is in milliseconds
     tokio::time::sleep(Duration::from_millis(20)).await;
-    let forged = hearth_proto::Token {
+    let forged = clos_proto::Token {
         nonce: [1; 32],
         mac: [2; 32],
     };

@@ -9,7 +9,7 @@ browsers only allow the microphone in a secure context.
 
 ## Hosted for you
 
-[mgl.github.io/Hearth/app](https://mgl.github.io/Hearth/app/) is the browser
+[mgl.github.io/clos/app](https://mgl.github.io/clos/app/) is the browser
 client of the latest `main`, for any relay with a
 [certificate for browsers](#relay-certificates-for-browsers). It asks for
 the relay at the first start.
@@ -51,8 +51,8 @@ Safari's engine on a computer, not yet on a real iPhone.
 ## Hosting
 
 ```bash
-docker run -d -p 8080:8080 -e HEARTH_WEB_RELAY=relay.example.org:7443 \
-  ghcr.io/mgl/hearth-web:latest
+docker run -d -p 8080:8080 -e CLOS_WEB_RELAY=relay.example.org:7443 \
+  ghcr.io/mgl/clos-web:latest
 ```
 
 Or serve `web/`, from [a build](../../contribute/build/#browser-client), as a
@@ -61,7 +61,7 @@ visit:
 
 | Server | Configuration |
 |---|---|
-| `hearth-web serve` | Built in: precompressed files, `ETag`, `Cache-Control: no-cache`, a strict CSP, `/healthz`. This is what the `ghcr.io/mgl/hearth-web` image runs. |
+| `clos-web serve` | Built in: precompressed files, `ETag`, `Cache-Control: no-cache`, a strict CSP, `/healthz`. This is what the `ghcr.io/mgl/clos-web` image runs. |
 | Caddy | `file_server { precompressed br gzip }` |
 | nginx | `brotli_static on; gzip_static on;` |
 
@@ -73,11 +73,11 @@ relay.example.org:7443` makes one for a single relay. The policy of the page
 The whole client is 9 MB compressed. At 20 Mb/s with 40 ms of latency, the first
 draw comes after 3.1 s.
 
-`hearth-web serve --relay host:port` (or `HEARTH_WEB_RELAY`) writes the
+`clos-web serve --relay host:port` (or `CLOS_WEB_RELAY`) writes the
 default relay into the page, so users do not have to type it.
 
-`hearth-web serve` keeps 1024 connections open at most, and the others wait:
-`HEARTH_WEB_MAX_CONNECTIONS` sets another number, and the log says when it is
+`clos-web serve` keeps 1024 connections open at most, and the others wait:
+`CLOS_WEB_MAX_CONNECTIONS` sets another number, and the log says when it is
 reached. It closes a connection on which nothing moved for a minute, or whose
 request takes more than 30 seconds to come.
 
@@ -106,6 +106,6 @@ Browsers accept a WebTransport server in one of two ways:
   the `[browsers]` settings of the [relay's configuration](../configuration/).
   No `pins=` is needed then, and the relay also accepts WebSockets on its
   TCP port: when WebTransport gets no answer within 1.5 s (UDP blocked),
-  the browser tries `wss://host:port/hearth` as well, which carries the
+  the browser tries `wss://host:port/clos` as well, which carries the
   records of the desktop TCP fallback. The handshake is the same challenge
   and signed hello, bound to the host name the browser verified.

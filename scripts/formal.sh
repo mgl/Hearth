@@ -4,7 +4,7 @@
 #
 #   scripts/formal.sh                  every model, every variant
 #   scripts/formal.sh seal pqxdh:kci   some models, or one variant of one
-#   HEARTH_BLESS=1 scripts/formal.sh   record the results again
+#   CLOS_BLESS=1 scripts/formal.sh   record the results again
 #
 # A model's variants are named by its markers (formal/README.md):
 #   (*+name        lines that the variant adds, up to a line "*)"
@@ -19,7 +19,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir="$root/formal/proverif"
 proverif=${PROVERIF:-proverif}
-timeout=${HEARTH_FORMAL_TIMEOUT:-1800}
+timeout=${CLOS_FORMAL_TIMEOUT:-1800}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -53,7 +53,7 @@ run() {
   local model=$1 variant=$2 out="$work/$1-$2"
   render "$model" "$variant" > "$out.pv"
   local start=$SECONDS status=0
-  (cd "$dir" && timeout "$timeout" "$proverif" -lib "$dir/hearth" "$out.pv") > "$out.log" 2>&1 || status=$?
+  (cd "$dir" && timeout "$timeout" "$proverif" -lib "$dir/clos" "$out.pv") > "$out.log" 2>&1 || status=$?
   if [ "$status" -ne 0 ] || ! grep -q '^RESULT' "$out.log"; then
     echo "$model:$variant failed ($status) after $((SECONDS - start)) s" > "$out.status"
     tail -5 "$out.log" >> "$out.status"
@@ -92,7 +92,7 @@ for job in "${jobs[@]}"; do
   cat "$out.status"
   if [ ! -f "$out.results" ]; then failed=1; continue; fi
   golden="$dir/results/$model-$variant.txt"
-  if [ "${HEARTH_BLESS:-}" = 1 ]; then
+  if [ "${CLOS_BLESS:-}" = 1 ]; then
     cp "$out.results" "$golden"
   elif ! diff -u "$golden" "$out.results"; then
     echo "  results differ from $golden" >&2

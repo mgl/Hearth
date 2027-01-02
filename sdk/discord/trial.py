@@ -1,6 +1,6 @@
 """Plays Clos to a bot written for Discord, and checks what it does there.
 
-trial.py <hearth-bot> <program>...
+trial.py <clos-bot> <program>...
 """
 
 import json
@@ -22,10 +22,10 @@ Json = dict[str, Any]
 
 
 class Clos:
-    def __init__(self, hearth_bot: str, program: list[str]) -> None:
+    def __init__(self, clos_bot: str, program: list[str]) -> None:
         self.folder = tempfile.TemporaryDirectory()
         self.run = subprocess.Popen(
-            [hearth_bot, "discord", "--prefix", "!", *program],
+            [clos_bot, "discord", "--prefix", "!", *program],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -197,12 +197,12 @@ def play(h: Clos) -> None:
     assert h.asked.empty()
 
 
-hearth = Clos(sys.argv[1], sys.argv[2:])
+clos = Clos(sys.argv[1], sys.argv[2:])
 try:
-    play(hearth)
+    play(clos)
 finally:
     # it stops the program of the bot
-    assert hearth.run.stdin
-    hearth.run.stdin.close()
-    assert hearth.run.wait(10) == 0
+    assert clos.run.stdin
+    clos.run.stdin.close()
+    assert clos.run.wait(10) == 0
 print("ok")

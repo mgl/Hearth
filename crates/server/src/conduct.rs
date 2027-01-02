@@ -17,9 +17,9 @@
 use crate::limits::TokenBucket;
 use crate::telemetry::METRICS;
 use anyhow::{Result, bail};
-use hearth_proto::ClientMsg;
-use hearth_proto::media::{MediaHeader, MediaKind};
-use hearth_proto::rate::TRANSPORT_OVERHEAD_BYTES;
+use clos_proto::ClientMsg;
+use clos_proto::media::{MediaHeader, MediaKind};
+use clos_proto::rate::TRANSPORT_OVERHEAD_BYTES;
 
 /// Faults per second (at once) before the connection is closed. Some are
 /// let go: a mistake of ours must not cut people off.
@@ -130,8 +130,8 @@ fn video_rate(bps: u32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, PROOF_LEN};
-    use hearth_proto::rate::{MAX_BITRATE, MAX_VIDEO, MIN_VIDEO};
+    use clos_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, PROOF_LEN};
+    use clos_proto::rate::{MAX_BITRATE, MAX_VIDEO, MIN_VIDEO};
     use std::time::Duration;
 
     fn packet(kind: MediaKind, len: usize) -> Vec<u8> {
@@ -181,10 +181,10 @@ mod tests {
             member: [0; 32],
             seat: [0; 16],
         };
-        let id = hearth_crypto::identity::Identity::generate();
+        let id = clos_crypto::identity::Identity::generate();
         let publish = ClientMsg::PublishBundle {
             key: Box::new(id.key().clone()),
-            signed_prekey: Box::new(hearth_crypto::x3dh::PrekeyStore::new(0).signed_prekey(&id)),
+            signed_prekey: Box::new(clos_crypto::x3dh::PrekeyStore::new(0).signed_prekey(&id)),
             pass: [0; 16],
             wake: None,
         };

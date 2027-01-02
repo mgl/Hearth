@@ -200,7 +200,7 @@ mod imp {
 
     impl ksni::Tray for Item {
         fn id(&self) -> String {
-            "app.hearth.Hearth".into()
+            "app.clos.Clos".into()
         }
 
         fn title(&self) -> String {

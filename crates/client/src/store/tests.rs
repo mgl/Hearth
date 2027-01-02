@@ -8,12 +8,12 @@ use crate::api::{
 };
 use crate::content::{FileRef, GroupState, Message, Part};
 use crate::group::{Group, GroupEdit};
-use hearth_crypto::identity::Identity;
-use hearth_crypto::prims::random;
-use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, Tagged};
-use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::PrekeyBundle;
+use clos_crypto::identity::Identity;
+use clos_crypto::prims::random;
+use clos_crypto::seal::SharedSeal;
+use clos_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, Tagged};
+use clos_crypto::x3dh::PrekeyStore;
+use clos_proto::PrekeyBundle;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -150,7 +150,7 @@ fn unopened_envelopes_are_bounded_oldest_first() {
 
 #[test]
 fn persist_roundtrip_and_lock() {
-    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let dir = std::env::temp_dir().join(format!("clos-store-{}", hex(&random::<8>())));
     let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
     st.display_name = "alice".into();
     s.save(&mut st).unwrap();
@@ -166,7 +166,7 @@ fn persist_roundtrip_and_lock() {
 
 #[test]
 fn passphrase_protected() {
-    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let dir = std::env::temp_dir().join(format!("clos-store-{}", hex(&random::<8>())));
     let (s, _) = Storage::open(&dir, Some("correct horse"), 0).unwrap();
     assert!(s.sealer.has_passphrase());
     assert_eq!(keys(&dir).len(), 0);
@@ -180,7 +180,7 @@ fn passphrase_protected() {
 
 #[test]
 fn a_passphrase_is_set_changed_and_removed() {
-    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let dir = std::env::temp_dir().join(format!("clos-store-{}", hex(&random::<8>())));
     let save = |s: &mut Storage, st: &mut State| s.save(st).unwrap();
     let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
     assert!(!s.sealer.has_passphrase());
@@ -353,7 +353,7 @@ fn message(id: u8, attachment: Option<AttachmentView>) -> MessageView {
 
 #[test]
 fn attachments_survive_a_save() {
-    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let dir = std::env::temp_dir().join(format!("clos-store-{}", hex(&random::<8>())));
     let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
     let a = AttachmentView {
         name: "cat.png".into(),
@@ -415,7 +415,7 @@ fn a_save_cut_anywhere_leaves_the_last_one_or_the_new_one() {
         (Some("old"), Some(None)),
     ] {
         for n in 0.. {
-            let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+            let dir = std::env::temp_dir().join(format!("clos-store-{}", hex(&random::<8>())));
             let (mut s, mut st) = Storage::open(&dir, old, 0).unwrap();
             for conv in [A, B] {
                 let m = message(1, None);
@@ -459,7 +459,7 @@ fn a_save_cut_anywhere_leaves_the_last_one_or_the_new_one() {
 
 /// A profile saved with a message in each of two conversations.
 fn two_conversations() -> (std::path::PathBuf, Storage, State) {
-    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let dir = std::env::temp_dir().join(format!("clos-store-{}", hex(&random::<8>())));
     let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
     for conv in [A, B] {
         let m = message(1, None);
@@ -640,7 +640,7 @@ fn a_long_conversation_saves_only_the_pages_that_changed() {
 /// The ids of the messages taken are saved in the same way, for good.
 #[test]
 fn a_save_writes_only_the_ids_that_are_new() {
-    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let dir = std::env::temp_dir().join(format!("clos-store-{}", hex(&random::<8>())));
     let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
     let id = |n: usize| (n as u128 + 1).to_le_bytes();
     let taken = |st: &State| st.seen.ids().iter().copied().collect::<Vec<_>>();
@@ -797,7 +797,7 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     let backup = st.backup(&BackupKey::new("pass").unwrap(), 0).unwrap();
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
-    let profile = std::fs::read(dir.join("state.hearth")).unwrap();
+    let profile = std::fs::read(dir.join("state.clos")).unwrap();
     let e = s.restore(&profile, "pass", &[]).err().unwrap();
     assert!(e.to_string().contains("not a backup"), "{e}");
     let e = s.restore(&backup, "pass", &[st.me]).err().unwrap();
@@ -850,7 +850,7 @@ fn a_save_that_fails_leaves_the_last_one_whole() {
         ..message(2, None)
     });
     // a directory where the state is written first
-    std::fs::create_dir(dir.join("state.hearth.tmp")).unwrap();
+    std::fs::create_dir(dir.join("state.clos.tmp")).unwrap();
     assert!(s.save(&mut st).is_err());
     assert_eq!(pages(&dir), before, "what it wrote is gone");
     assert_eq!(st.history[&A].len(), 2, "the messages stay in memory");
@@ -858,7 +858,7 @@ fn a_save_that_fails_leaves_the_last_one_whole() {
     assert_eq!(opened(&dir), [Some(vec![1]), Some(vec![1])]);
 
     let (mut s, _) = Storage::open(&dir, None, 0).unwrap();
-    std::fs::remove_dir(dir.join("state.hearth.tmp")).unwrap();
+    std::fs::remove_dir(dir.join("state.clos.tmp")).unwrap();
     s.save(&mut st).unwrap();
     drop(s);
     assert_eq!(opened(&dir), [Some(vec![1, 2]), Some(vec![1])]);
@@ -1215,9 +1215,9 @@ fn what_is_pinned_outlives_older_messages() {
 
 #[test]
 fn a_backup_takes_the_place_of_the_last_one() {
-    let dir = std::env::temp_dir().join(format!("hearth-backup-{}", hex(&random::<8>())));
+    let dir = std::env::temp_dir().join(format!("clos-backup-{}", hex(&random::<8>())));
     std::fs::create_dir(&dir).unwrap();
-    let file = dir.join("b.hearth");
+    let file = dir.join("b.clos");
     assert!(write_backup(&dir.join("no folder").join("b"), b"1").is_err());
     for data in [b"1", b"2"] {
         write_backup(&file, data).unwrap();

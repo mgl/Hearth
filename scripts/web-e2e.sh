@@ -8,15 +8,15 @@ out=${1:-target/web-e2e}
 rm -rf "$out" && mkdir -p "$out"
 out=$(cd "$out" && pwd)
 # name both targets: a target flag alone would leave the relay binary stale
-cargo build -q -p hearth-server --bin hearth-server -p hearth-web --bin hearth-web \
-  -p hearth-client --example webpeer
+cargo build -q -p clos-server --bin clos-server -p clos-web --bin clos-web \
+  -p clos-client --example webpeer
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 
-target/debug/hearth-server --listen 127.0.0.1:7543 --data "$out/relay" >"$out/relay.log" 2>&1 & pids+=($!)
+target/debug/clos-server --listen 127.0.0.1:7543 --data "$out/relay" >"$out/relay.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do grep -q "browser certificate hashes" "$out/relay.log" && break; sleep 0.1; done
 hashes=$(grep -v INFO "$out/relay.log" | sed -n 's/^browser certificate hashes: //p')
-target/debug/hearth-server --listen 127.0.0.1:7547 --data "$out/relay2" --set name="Chess club" >"$out/relay2.log" 2>&1 & pids+=($!)
+target/debug/clos-server --listen 127.0.0.1:7547 --data "$out/relay2" --set name="Chess club" >"$out/relay2.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do grep -q "browser certificate hashes" "$out/relay2.log" && break; sleep 0.1; done
 hashes2=$(grep -v INFO "$out/relay2.log" | sed -n 's/^browser certificate hashes: //p')
 
@@ -25,7 +25,7 @@ for _ in $(seq 50); do grep -q "webpeer id" "$out/peer.log" && break; sleep 0.1;
 peer=$(sed -n 's/^webpeer id //p' "$out/peer.log")
 
 # served as it should be hosted: precompressed files, revalidated
-target/debug/hearth-web serve --root web --listen 127.0.0.1:8089 >"$out/http.log" 2>&1 & pids+=($!)
+target/debug/clos-web serve --root web --listen 127.0.0.1:8089 >"$out/http.log" 2>&1 & pids+=($!)
 # a dev build is compressed at startup, which takes minutes
 for _ in $(seq 6000); do grep -q "serving" "$out/http.log" && break; sleep 0.1; done
 
@@ -76,7 +76,7 @@ echo "OK: camera and screen both ways (the native peer last counted: $video)"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost \
   -keyout "$out/ws-key.pem" -out "$out/ws-cert.pem" 2>/dev/null
-target/debug/hearth-server --listen 127.0.0.1:7545 --data "$out/relay-ws" \
+target/debug/clos-server --listen 127.0.0.1:7545 --data "$out/relay-ws" \
   --set browsers.certificate="$out/ws-cert.pem" --set browsers.key="$out/ws-key.pem" \
   --set browsers.hosts=localhost \
   >"$out/relay-ws.log" 2>&1 & pids+=($!)
@@ -84,9 +84,9 @@ target/debug/examples/webpeer 127.0.0.1:7545 "$out/peer-ws" >"$out/peer-ws.log" 
 for _ in $(seq 50); do grep -q "webpeer id" "$out/peer-ws.log" && break; sleep 0.1; done
 peer_ws=$(sed -n 's/^webpeer id //p' "$out/peer-ws.log")
 # under a path, by a server that knows nothing of Clos
-scripts/web-pages.sh "$out/pages/Hearth/app"
+scripts/web-pages.sh "$out/pages/clos/app"
 python3 -m http.server --bind 127.0.0.1 --directory "$out/pages" 8088 >"$out/pages.log" 2>&1 & pids+=($!)
-node scripts/web-e2e-ws.cjs http://127.0.0.1:8088/Hearth/app 7545 "$peer_ws" "$out"
+node scripts/web-e2e-ws.cjs http://127.0.0.1:8088/clos/app 7545 "$peer_ws" "$out"
 for _ in $(seq 100); do grep -q "webpeer got: Hello over a WebSocket" "$out/peer-ws.log" && break; sleep 0.1; done
 if ! grep -q "webpeer got: Hello over a WebSocket" "$out/peer-ws.log"; then
   echo "FAIL: the native peer received nothing over the WebSocket fallback" >&2
@@ -99,7 +99,7 @@ if command -v geckodriver >/dev/null && command -v xvfb-run >/dev/null; then
   target/debug/examples/webpeer 127.0.0.1:7545 "$out/peer-firefox" >"$out/peer-firefox.log" 2>&1 & pids+=($!)
   for _ in $(seq 50); do grep -q "webpeer id" "$out/peer-firefox.log" && break; sleep 0.1; done
   peer_firefox=$(sed -n 's/^webpeer id //p' "$out/peer-firefox.log")
-  node scripts/web-e2e-firefox.cjs http://127.0.0.1:8088/Hearth/app localhost:7545 "$peer_firefox" "$out"
+  node scripts/web-e2e-firefox.cjs http://127.0.0.1:8088/clos/app localhost:7545 "$peer_firefox" "$out"
   grep -q "webpeer got: Hello from Firefox" "$out/peer-firefox.log" \
     || { echo "FAIL: the native peer received nothing from Firefox" >&2; exit 1; }
   echo "OK: Firefox and the native peer messaged each other"

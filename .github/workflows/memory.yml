@@ -41,7 +41,7 @@ jobs:
       - name: Build the tests
         run: >-
           scripts/ci-run.sh cargo test --locked --no-run --lib
-          -p hearth-voice -p hearth-dsp -p hearth-crypto -p hearth-proto --features hearth-proto/tcp
+          -p clos-voice -p clos-dsp -p clos-crypto -p clos-proto --features clos-proto/tcp
       - name: Tests under Valgrind
         env:
           # any memory error or definite leak fails the test binary
@@ -50,7 +50,7 @@ jobs:
             --errors-for-leak-kinds=definite --show-leak-kinds=definite
         run: >-
           scripts/ci-run.sh cargo test --locked --lib
-          -p hearth-voice -p hearth-dsp -p hearth-crypto -p hearth-proto --features hearth-proto/tcp
+          -p clos-voice -p clos-dsp -p clos-crypto -p clos-proto --features clos-proto/tcp
 
   miri:
     name: Miri (${{ matrix.part }})
@@ -62,10 +62,10 @@ jobs:
         # on the cryptography's pure-Rust backend (backend/mod.rs); its longest
         # tests are left to Valgrind and the native runs
         include:
-          - { part: protocol, tests: "-p hearth-proto --lib" }
-          - { part: cryptography, tests: "-p hearth-crypto --lib -- --skip token::" }
+          - { part: protocol, tests: "-p clos-proto --lib" }
+          - { part: cryptography, tests: "-p clos-crypto --lib -- --skip token::" }
           # half of the total time
-          - { part: tokens, tests: "-p hearth-crypto --lib token::" }
+          - { part: tokens, tests: "-p clos-crypto --lib token::" }
     env:
       # a dated nightly, so that a new Miri does not change results on its own
       MIRI_TOOLCHAIN: nightly-2026-12-21

@@ -1,12 +1,12 @@
 //! Real-time cost of the voice pipeline (libopus 1.6 with DRED, jitter
 //! buffer, decoder, mixer): CPU time per 20 ms frame, which must stay a small
 //! fraction of the frame on any supported machine. Run in release:
-//! `cargo test --release -p hearth-voice --test realtime -- --ignored --nocapture`.
-//! `HEARTH_BENCH_DIR=<dir>` writes `<dir>/voice.json` for `scripts/perf-report.cjs`.
+//! `cargo test --release -p clos-voice --test realtime -- --ignored --nocapture`.
+//! `CLOS_BENCH_DIR=<dir>` writes `<dir>/voice.json` for `scripts/perf-report.cjs`.
 #![cfg(not(target_arch = "wasm32"))]
 
-use hearth_voice::pipeline::{Mixer, VoiceEncoder};
-use hearth_voice::{FRAME, RATE};
+use clos_voice::pipeline::{Mixer, VoiceEncoder};
+use clos_voice::{FRAME, RATE};
 use std::time::Instant;
 
 /// Speech-like test signal: a voiced harmonic series with a syllable-rate
@@ -85,7 +85,7 @@ fn voice_pipeline_cost() {
     assert!(group < 0.25 * FRAME_US, "voice pipeline too slow: {rows:?}");
 }
 
-/// Print the timings, and write them under `HEARTH_BENCH_DIR` if set.
+/// Print the timings, and write them under `CLOS_BENCH_DIR` if set.
 fn report(suite: &str, rows: &[(&str, (f64, f64))], frame_us: f64) {
     let mut body = Vec::new();
     for (n, (mean, p99)) in rows {
@@ -95,7 +95,7 @@ fn report(suite: &str, rows: &[(&str, (f64, f64))], frame_us: f64) {
             "\"{n}\":{{\"mean_us\":{mean:.1},\"p99_us\":{p99:.1},\"realtime_pct\":{rt:.2}}}"
         ));
     }
-    if let Some(dir) = std::env::var_os("HEARTH_BENCH_DIR") {
+    if let Some(dir) = std::env::var_os("CLOS_BENCH_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             std::path::Path::new(&dir).join(format!("{suite}.json")),

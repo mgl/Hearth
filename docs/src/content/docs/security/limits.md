@@ -5,7 +5,7 @@ description: What Clos does not protect, and what the relay still sees.
 
 The cryptography has **not been independently audited**. The limits below are
 known; to report anything else, see
-[SECURITY.md](https://github.com/mgl/hearth/blob/main/SECURITY.md).
+[SECURITY.md](https://github.com/mgl/clos/blob/main/SECURITY.md).
 
 ## What the relay can learn
 

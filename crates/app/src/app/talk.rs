@@ -122,7 +122,7 @@ impl TalkKey {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Hold or release the microphone's key.
     pub(super) fn talk(&mut self, by: Held, down: bool) {
         if self.talking.set(by, down) {

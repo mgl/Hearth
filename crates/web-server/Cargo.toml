@@ -1,5 +1,5 @@
 [package]
-name = "hearth-web"
+name = "clos-web"
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 description = "Static server and precompressor for Clos's browser build."
 
 [[bin]]
-name = "hearth-web"
+name = "clos-web"
 path = "src/main.rs"
 
 [dependencies]

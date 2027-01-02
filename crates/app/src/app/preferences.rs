@@ -23,7 +23,7 @@ fn enter_sends(alone: bool, shift: bool, secondary: bool) -> bool {
     !shift && (alone || secondary)
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn enter_sends(&self, shift: bool, secondary: bool) -> bool {
         enter_sends(self.enter_alone_sends(), shift, secondary)
     }

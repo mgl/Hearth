@@ -3,7 +3,7 @@
 //! multi-chunk files, progress reports, the client cache across a restart,
 //! blobs that survive a relay restart, the size limit, and voice messages.
 
-use hearth_client::*;
+use clos_client::*;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ fn tmp(what: &str) -> PathBuf {
             .unwrap()
             .as_nanos(),
     );
-    std::env::temp_dir().join(format!("hearth-files-{what}-{:x}", h.finish()))
+    std::env::temp_dir().join(format!("clos-files-{what}-{:x}", h.finish()))
 }
 
 fn start(server: &str, dir: PathBuf) -> Peer {
@@ -156,16 +156,16 @@ fn png() -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn files_end_to_end() {
     let _ = tracing_subscriber::fmt()
-        .with_env_filter("hearth=info")
+        .with_env_filter("clos=info")
         .with_test_writer()
         .try_init();
     let relay_dir = tmp("relay");
-    let config = |listen| hearth_server::Config {
+    let config = |listen| clos_server::Config {
         listen,
         data: Some(relay_dir.clone()),
         ..Default::default()
     };
-    let server = hearth_server::start(config("127.0.0.1:0".parse().unwrap()))
+    let server = clos_server::start(config("127.0.0.1:0".parse().unwrap()))
         .await
         .unwrap();
     let listen = server.addr;
@@ -272,7 +272,7 @@ async fn files_end_to_end() {
 
     // ---- the relay restarts: stored blobs are still there
     server.shutdown().await;
-    let server = hearth_server::start(config(listen)).await.unwrap();
+    let server = clos_server::start(config(listen)).await.unwrap();
     for p in [&a, &b, &c] {
         connected(p).await;
     }
@@ -333,8 +333,8 @@ async fn files_end_to_end() {
 /// it, and a client without sound devices says so instead of hanging.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn voice_messages_end_to_end() {
-    use hearth_voice::note;
-    let server = hearth_server::start(hearth_server::Config {
+    use clos_voice::note;
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })
@@ -459,13 +459,13 @@ async fn past(p: &Peer, min: u64) -> u64 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_large_file_survives_a_restart_on_both_sides() {
     let relay_dir = tmp("large-relay");
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         data: Some(relay_dir.clone()),
         // slow enough to be stopped on the way
-        files: hearth_server::config::Files {
+        files: clos_server::config::Files {
             rate: 12 << 20,
-            ..hearth_server::Config::default().files
+            ..clos_server::Config::default().files
         },
         ..Default::default()
     })
@@ -564,12 +564,12 @@ async fn restart(p: &mut Peer, addr: &str, dir: &std::path::Path) {
 /// The relay says how large files may be, and the user can change their mind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_relay_sets_the_largest_file() {
-    let mut config = hearth_server::Config {
+    let mut config = clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     };
     config.files.max_size = 40_000_000;
-    let server = hearth_server::start(config).await.unwrap();
+    let server = clos_server::start(config).await.unwrap();
     let dir = tmp("max");
     let a = start(&server.addr.to_string(), dir.clone());
     let max = wait(&a, "the limit", |e| match e {
@@ -580,7 +580,7 @@ async fn the_relay_sets_the_largest_file() {
     let (id, name) = ([7; 32], "Bob".into());
     a.h.send(Command::AddContact { id, name });
     let send = |size: u64| {
-        let path = std::env::temp_dir().join(format!("hearth-max-{size}.bin"));
+        let path = std::env::temp_dir().join(format!("clos-max-{size}.bin"));
         std::fs::File::create(&path).unwrap().set_len(size).unwrap();
         a.h.send(Command::SendPaths {
             conv: ConvId::Direct(id),

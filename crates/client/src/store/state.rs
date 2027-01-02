@@ -15,16 +15,14 @@ use crate::seen::{self, Seen};
 use crate::transfer::OnDisk;
 use crate::wallet::Stock;
 use anyhow::Result;
-use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
-use hearth_crypto::identity::{Identity, IdentitySecret};
-use hearth_crypto::prims::random;
-use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{
-    GroupId, GroupKeyStore, GroupMessage, OwnSenderKey, Tagged, Tagger,
-};
-use hearth_crypto::session::SessionStore;
-use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::{IdentityKey, Pass, Tag};
+use clos_crypto::devices::{Device, Devices, Root, SignedDevices};
+use clos_crypto::identity::{Identity, IdentitySecret};
+use clos_crypto::prims::random;
+use clos_crypto::seal::SharedSeal;
+use clos_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey, Tagged, Tagger};
+use clos_crypto::session::SessionStore;
+use clos_crypto::x3dh::PrekeyStore;
+use clos_proto::{IdentityKey, Pass, Tag};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;

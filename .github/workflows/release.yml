@@ -29,7 +29,7 @@ env:
   CARGO_INCREMENTAL: "0"
   # the address of the website when it has its own domain; empty otherwise.
   # Invite links lead there (crates/client/src/api/links.rs).
-  HEARTH_SITE: ${{ vars.HEARTH_SITE }}
+  CLOS_SITE: ${{ vars.CLOS_SITE }}
   PUBLISH: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
 
 jobs:
@@ -82,8 +82,8 @@ jobs:
       - name: Check the update key
         if: env.PUBLISH == 'true'
         env:
-          PRIVATE: ${{ secrets.HEARTH_UPDATE_PRIVATE_KEY }}
-          PUBLIC: ${{ vars.HEARTH_UPDATE_KEY }}
+          PRIVATE: ${{ secrets.CLOS_UPDATE_PRIVATE_KEY }}
+          PUBLIC: ${{ vars.CLOS_UPDATE_KEY }}
         run: |
           chmod +x target/debug/examples/release-key
           echo test > "$RUNNER_TEMP/test"
@@ -122,10 +122,10 @@ jobs:
           cache-key: release
       - name: Build (release)
         env:
-          HEARTH_UPDATE_KEY: ${{ vars.HEARTH_UPDATE_KEY }}
+          CLOS_UPDATE_KEY: ${{ vars.CLOS_UPDATE_KEY }}
         run: >-
           scripts/ci-run.sh cargo build --release --locked
-          -p hearth-app -p hearth-server -p hearth-web -p hearth-bot --features hearth-server/otel
+          -p clos-app -p clos-server -p clos-web -p clos-bot --features clos-server/otel
       - name: Package
         run: |
           [[ $RUNNER_OS != Linux ]] || go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
@@ -152,7 +152,7 @@ jobs:
           name: web-dist
           path: target/dist
       - name: Unpack the browser build
-        run: tar -xzf target/dist/hearth-web-client-*.tar.gz --strip-components=1 -C web
+        run: tar -xzf target/dist/clos-web-client-*.tar.gz --strip-components=1 -C web
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - if: env.PUBLISH == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -163,7 +163,7 @@ jobs:
       - id: relay-meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/${{ github.repository_owner }}/hearth-relay
+          images: ghcr.io/${{ github.repository_owner }}/clos-relay
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ needs.version.outputs.prerelease == 'false' }}
@@ -171,7 +171,7 @@ jobs:
       - id: web-meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/${{ github.repository_owner }}/hearth-web
+          images: ghcr.io/${{ github.repository_owner }}/clos-web
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ needs.version.outputs.prerelease == 'false' }}
@@ -217,7 +217,7 @@ jobs:
       - name: Package
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: helm package deploy/helm/hearth --version "$VERSION" --app-version "$VERSION" -d dist
+        run: helm package deploy/helm/clos --version "$VERSION" --app-version "$VERSION" -d dist
       - name: Push (oci://ghcr.io/${{ github.repository_owner }}/charts)
         if: env.PUBLISH == 'true'
         env:
@@ -225,7 +225,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm push "dist/hearth-$VERSION.tgz" "oci://ghcr.io/${OWNER,,}/charts"
+          helm push "dist/clos-$VERSION.tgz" "oci://ghcr.io/${OWNER,,}/charts"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-chart
@@ -282,9 +282,9 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          cp "hearth-$VERSION-windows-x86_64-setup.exe" Hearth-Setup.exe
-          cp "hearth-$VERSION-macos-arm64.dmg" Hearth.dmg
-          cp ../packaging/get-hearth.sh .
+          cp "clos-$VERSION-windows-x86_64-setup.exe" Clos-Setup.exe
+          cp "clos-$VERSION-macos-arm64.dmg" Clos.dmg
+          cp ../packaging/get-clos.sh .
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
       # what the desktop app checks before it updates itself: signed with the
@@ -296,8 +296,8 @@ jobs:
           path: target/debug/examples
       - name: Sign the checksums
         env:
-          PRIVATE: ${{ secrets.HEARTH_UPDATE_PRIVATE_KEY }}
-          PUBLIC: ${{ vars.HEARTH_UPDATE_KEY }}
+          PRIVATE: ${{ secrets.CLOS_UPDATE_PRIVATE_KEY }}
+          PUBLIC: ${{ vars.CLOS_UPDATE_KEY }}
         run: |
           chmod +x target/debug/examples/release-key
           if [[ $PUBLISH != true ]]; then
@@ -320,10 +320,10 @@ jobs:
 
           ### Install
 
-          - **Desktop**: Windows: run \`Hearth-Setup.exe\`. Linux and macOS: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/get-hearth.sh | sh\`. Or the \`.deb\`, the \`.rpm\` or \`Hearth.dmg\`: see [Install](https://${OWNER,,}.github.io/Hearth/start/install/).
-          - **Relay**: \`docker run -p 7443:7443/udp -p 7443:7443/tcp -v hearth:/data ghcr.io/${OWNER,,}/hearth-relay:$VERSION\`, or \`helm install hearth oci://ghcr.io/${OWNER,,}/charts/hearth --version $VERSION\`
-          - **Web client**: \`ghcr.io/${OWNER,,}/hearth-web:$VERSION\`, or serve \`hearth-web-client-$VERSION.tar.gz\`
-          - **Bots**: \`hearth-bot-$VERSION-<platform>\`: see [Bots](https://${OWNER,,}.github.io/Hearth/bots/create/).
+          - **Desktop**: Windows: run \`Clos-Setup.exe\`. Linux and macOS: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/get-clos.sh | sh\`. Or the \`.deb\`, the \`.rpm\` or \`Clos.dmg\`: see [Install](https://${OWNER,,}.github.io/clos/start/install/).
+          - **Relay**: \`docker run -p 7443:7443/udp -p 7443:7443/tcp -v clos:/data ghcr.io/${OWNER,,}/clos-relay:$VERSION\`, or \`helm install clos oci://ghcr.io/${OWNER,,}/charts/clos --version $VERSION\`
+          - **Web client**: \`ghcr.io/${OWNER,,}/clos-web:$VERSION\`, or serve \`clos-web-client-$VERSION.tar.gz\`
+          - **Bots**: \`clos-bot-$VERSION-<platform>\`: see [Bots](https://${OWNER,,}.github.io/clos/bots/create/).
 
           Verify downloads with \`sha256sum -c SHA256SUMS\`.
           EOF
@@ -408,7 +408,7 @@ jobs:
       - name: Publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked --no-verify -p hearth-bot-sdk
+        run: cargo publish --locked --no-verify -p clos-bot-sdk
 
   go:
     name: Go module

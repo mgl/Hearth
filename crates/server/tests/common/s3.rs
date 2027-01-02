@@ -42,7 +42,7 @@ impl Fake {
 
     /// Its address, and the file with the secret for the key `id`.
     pub fn access(&self) -> (String, std::path::PathBuf) {
-        let secret = std::env::temp_dir().join(format!("hearth-key-{}", self.port));
+        let secret = std::env::temp_dir().join(format!("clos-key-{}", self.port));
         std::fs::write(&secret, "secret\n").unwrap();
         (format!("http://127.0.0.1:{}", self.port), secret)
     }

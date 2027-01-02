@@ -1,19 +1,19 @@
 //! The downlink of a member: what it can take, and how much may wait in it.
 
-use hearth_proto::LightVoice;
-use hearth_proto::rate::{LossMeter, MAX_VIDEO, MAX_WIRE};
+use clos_proto::LightVoice;
+use clos_proto::rate::{LossMeter, MAX_VIDEO, MAX_WIRE};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 /// What a member's downlink can take, as it reported it
-/// ([`ClientMsg::DownlinkBudget`](hearth_proto::ClientMsg)), the loss we
+/// ([`ClientMsg::DownlinkBudget`](clos_proto::ClientMsg)), the loss we
 /// measure on it, and the cap and loss last sent to it as a sender.
 pub struct DownlinkRate {
     pub(super) reported: Option<(u32, Instant)>,
     /// The connection's packet counters at the last measure.
     pub(super) counters: Option<(u64, u64)>,
     pub(super) loss: LossMeter,
-    /// What it can take of each video sent to it, [`SOUND_ONLY`](hearth_proto::rate::SOUND_ONLY) if it does
+    /// What it can take of each video sent to it, [`SOUND_ONLY`](clos_proto::rate::SOUND_ONLY) if it does
     /// not look; `None`: it gets none.
     pub(super) video: Option<u32>,
     pub(super) sent: Caps,
@@ -32,7 +32,7 @@ impl Default for DownlinkRate {
 }
 
 /// What a sender is told of the others
-/// ([`RateCap`](hearth_proto::ServerMsg::RateCap)).
+/// ([`RateCap`](clos_proto::ServerMsg::RateCap)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Caps {
     pub(super) voice: LightVoice,

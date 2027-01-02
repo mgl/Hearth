@@ -3,8 +3,8 @@
 //! read at most once and as it was written.
 #![no_main]
 
-use hearth_crypto::sender_key::{GroupKeyStore, OwnSenderKey, SenderKeyDistribution, Tagged};
-use hearth_proto::{decode, encode};
+use clos_crypto::sender_key::{GroupKeyStore, OwnSenderKey, SenderKeyDistribution, Tagged};
+use clos_proto::{decode, encode};
 use libfuzzer_sys::fuzz_target;
 
 const GROUP: [u8; 16] = [3; 16];

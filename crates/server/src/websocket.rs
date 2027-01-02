@@ -1,9 +1,9 @@
 //! Browsers whose network blocks UDP: a WebSocket on the TCP port, at
 //! [`WEB_PATH`], whose binary messages carry the records of the TCP fallback
-//! ([`hearth_proto::tcp`]) as a byte stream.
+//! ([`clos_proto::tcp`]) as a byte stream.
 
+use clos_proto::WEB_PATH;
 use futures_util::{SinkExt, StreamExt};
-use hearth_proto::WEB_PATH;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};

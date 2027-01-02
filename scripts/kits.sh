@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Tests the kits that bots are written with (sdk/): each alone, against what
-# hearth-bot says (sdk/protocol/), then a new bot of each on a real relay. Bots
+# clos-bot says (sdk/protocol/), then a new bot of each on a real relay. Bots
 # written for Discord too (sdk/discord/, with its requirements.txt).
 # Needs Python 3.10 with sdk/python/requirements-test.txt, Node.js 22.18 with pnpm, and Go
 # 1.24.
 #
-# CARGO_ARGS says how to build hearth-bot, when it is built already.
+# CARGO_ARGS says how to build clos-bot, when it is built already.
 #
 #   scripts/kits.sh [python|typescript|go|rust|discord]...
 set -euo pipefail
@@ -15,7 +15,7 @@ python() (
   cd sdk/python
   ruff check .
   ruff format --check .
-  mypy hearth_bot tests/tour.py
+  mypy clos_bot tests/tour.py
   PYTHONPATH=. python3 -m pytest -q tests
 )
 typescript() (
@@ -30,7 +30,7 @@ go_() (
   go vet . ./internal/...
   go test -race . ./internal/...
 )
-rust() { cargo test --locked -p hearth-bot-sdk; }
+rust() { cargo test --locked -p clos-bot-sdk; }
 discord() (
   cd sdk/discord
   ruff check --config ../python/pyproject.toml . ../../crates/bot/src/discord
@@ -50,5 +50,5 @@ case " ${kits[*]} " in *" discord "*) tests+=(a_bot_for_discord_works bots_for_d
 mapfile -t kits < <(printf '%s\n' "${kits[@]}" | grep -vx discord)
 [ ${#kits[@]} -eq 0 ] || tests+=(the_kits_make_bots_that_work)
 # shellcheck disable=SC2086 # several arguments: the features of the rest of CI
-HEARTH_KITS=$(IFS=,; echo "${kits[*]}") cargo test --locked ${CARGO_ARGS:--p hearth-bot} --test bot -- \
+CLOS_KITS=$(IFS=,; echo "${kits[*]}") cargo test --locked ${CARGO_ARGS:--p clos-bot} --test bot -- \
   --ignored --exact "${tests[@]}"

@@ -1,4 +1,4 @@
-(* The signatures of Hearth: Ed25519 and ML-DSA-44 together, and the ID that
+(* The signatures of Clos: Ed25519 and ML-DSA-44 together, and the ID that
    they are checked against.
 
    Code: crates/crypto/src/identity.rs (Identity::sign, signed_message,

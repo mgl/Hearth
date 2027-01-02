@@ -1422,7 +1422,7 @@ mod tests {
     #[tokio::test]
     async fn a_search_is_narrowed_by_person_date_and_content() {
         let mut b = Bench::new("search-filters");
-        b.hears(Message::text([1; 16], 1, "see https://hearth.test".into()));
+        b.hears(Message::text([1; 16], 1, "see https://clos.test".into()));
         for (id, name, mime) in [(2, "cat.png", "image/png"), (3, "a.pdf", "application/pdf")] {
             let mut m = Message::text([id; 16], id.into(), String::new());
             m.file = Some(file(name, mime));
@@ -1507,7 +1507,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_preview_is_of_the_link_of_its_message() {
-        const URL: &str = "https://hearth.test/a";
+        const URL: &str = "https://clos.test/a";
         let mut b = Bench::new("preview");
         b.hears(text(1, &format!("see {URL}")));
         let id = [1; 16];
@@ -1547,7 +1547,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_a_link_leads_to_is_sent_once_seen() {
-        const URL: &str = "https://hearth.test/a";
+        const URL: &str = "https://clos.test/a";
         let mut b = Bench::new("previewed");
         b.e.command(Command::SetLinkPreviews(false));
         assert!(!b.e.snapshot().link_previews);

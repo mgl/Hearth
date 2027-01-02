@@ -26,15 +26,15 @@ key in your profile folder. If you lose it, only a
 
 | System | Profile folder |
 |---|---|
-| Linux | `~/.local/share/hearth` |
-| macOS | `~/Library/Application Support/hearth` |
-| Windows | `%LOCALAPPDATA%\hearth` |
+| Linux | `~/.local/share/clos` |
+| macOS | `~/Library/Application Support/clos` |
+| Windows | `%LOCALAPPDATA%\clos` |
 | Browser | the site's storage (IndexedDB) |
 
 **Passphrase**: without one, anyone who can read the folder can open your
 profile. Set it in **Settings › Security**: Clos then asks for it
 at each start, and can [lock](../settings/#lock-clos) while it runs. Nobody can
-recover a forgotten passphrase. On the desktop, `HEARTH_PASSPHRASE` gives it
+recover a forgotten passphrase. On the desktop, `CLOS_PASSPHRASE` gives it
 without the prompt; Clos takes it out of its environment at start, so that
 the programs it opens, a browser for a link, do not get it.
 
@@ -55,17 +55,17 @@ A link can also be pasted, in the first window or in **Add contact**
 (<kbd>Ctrl</kbd>+<kbd>N</kbd>), which takes a bare ID and
 [links to groups](../groups/#invite-with-a-link) too.
 
-It looks like `https://mgl.github.io/Hearth/invite/#add/7Hq3…?relay=relay.example.org:7443&pin=…&name=Alice`
+It looks like `https://mgl.github.io/clos/invite/#add/7Hq3…?relay=relay.example.org:7443&pin=…&name=Alice`
 and holds your ID, your relay, the fingerprint of the relay's certificate and your
 name. All this comes after the `#`, which browsers do not send: whoever hosts the
 page learns neither who invites nor whom. With the fingerprint, your friend's app
 accepts your relay only with that certificate, from the first connection.
 
 Without the page, the same link opens the app alone when it starts with
-`hearth://` in place of `https://…/#`. The packages register these links: the
+`clos://` in place of `https://…/#`. The packages register these links: the
 macOS app on its first launch, the Windows app at each start, and `install.sh` on
 Linux (through `xdg-mime`). Either can be given as the app's argument:
-`hearth 'hearth://add/…'`. Each profile runs in one app at a time: a second
+`clos 'clos://add/…'`. Each profile runs in one app at a time: a second
 launch hands its link to the open app and exits.
 
 ## Contacts

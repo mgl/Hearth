@@ -7,7 +7,7 @@ use super::proxy::Route;
 use super::{Connected, NetConfig, Pins};
 use crate::api::ProxyMode;
 use anyhow::{Context, Result, anyhow};
-use hearth_proto::*;
+use clos_proto::*;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -51,7 +51,7 @@ struct Addresses {
 impl Default for Addresses {
     fn default() -> Self {
         Self {
-            turn: u16::from_be_bytes(hearth_crypto::prims::random()).into(),
+            turn: u16::from_be_bytes(clos_crypto::prims::random()).into(),
             failed: 0,
         }
     }
@@ -292,7 +292,7 @@ async fn dial(routes: &[Route], server: &str, addr: Option<SocketAddr>) -> Resul
 }
 
 async fn open_tcp(stream: TcpStream, server: &str, pins: Pins) -> Result<Opened> {
-    hearth_proto::tcp::tune(&stream);
+    clos_proto::tcp::tune(&stream);
     let mut config = tls_config(pins)?;
     config.alpn_protocols = TCP_ALPN.map(<[u8]>::to_vec).into();
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
@@ -305,7 +305,7 @@ async fn open_tcp(stream: TcpStream, server: &str, pins: Pins) -> Result<Opened>
         .1
         .export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, Some(b""))
         .map_err(|_| anyhow!("exporter"))?;
-    let (session, send, recv) = hearth_proto::tcp::start(tls, DATAGRAM_SEND_BUFFER, TCP_IDLE);
+    let (session, send, recv) = clos_proto::tcp::start(tls, DATAGRAM_SEND_BUFFER, TCP_IDLE);
     Ok((
         NativeLink::Tcp(session),
         NativeSend::Tcp(send),
@@ -337,10 +337,10 @@ fn quic_config(pins: Pins, small: bool) -> Result<quinn::ClientConfig> {
     let mut t = quinn::TransportConfig::default();
     t.max_idle_timeout(Some(Duration::from_secs(IDLE_SECS).try_into().unwrap()))
         .keep_alive_interval(Some(Duration::from_secs(KEEP_ALIVE_SECS)))
-        .mtu_discovery_config((!small).then(hearth_proto::quic::mtu_discovery))
+        .mtu_discovery_config((!small).then(clos_proto::quic::mtu_discovery))
         .datagram_receive_buffer_size(Some(256 * 1024))
         .datagram_send_buffer_size(DATAGRAM_SEND_BUFFER)
-        .congestion_controller_factory(Arc::new(hearth_proto::quic::ProbedFactory(Arc::new(
+        .congestion_controller_factory(Arc::new(clos_proto::quic::ProbedFactory(Arc::new(
             quinn::congestion::BbrConfig::default(),
         ))));
     cc.transport_config(Arc::new(t));
@@ -363,7 +363,7 @@ impl ServerCertVerifier for PinVerifier {
         _ocsp: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        let fp = hearth_crypto::prims::sha256(&[end_entity.as_ref()]);
+        let fp = clos_crypto::prims::sha256(&[end_entity.as_ref()]);
         let mut pins = self.pins.lock();
         if pins.is_empty() {
             // trust on first use
@@ -531,13 +531,13 @@ mod tests {
         }
     }
 
-    async fn relay() -> hearth_server::ServerHandle {
+    async fn relay() -> clos_server::ServerHandle {
         let listen = "127.0.0.1:0".parse().unwrap();
-        let config = hearth_server::Config {
+        let config = clos_server::Config {
             listen,
             ..Default::default()
         };
-        hearth_server::start(config).await.unwrap()
+        clos_server::start(config).await.unwrap()
     }
 
     /// What anyone on the way can read of a connection.
@@ -553,7 +553,7 @@ mod tests {
         let holds = |what: &[u8]| hello[..n].windows(what.len()).any(|w| w == what);
         assert!(holds(b"localhost"), "the name of the relay");
         assert!(holds(b"\x02h2\x08http/1.1"), "as browsers");
-        assert!(!holds(b"hearth"));
+        assert!(!holds(b"clos"));
         client.abort();
 
         assert_eq!(tls_config(Pins::default()).unwrap().alpn_protocols, [b"h3"]);
@@ -614,7 +614,7 @@ mod tests {
     /// reached around it, even when it does not work.
     #[tokio::test]
     async fn nothing_goes_around_a_chosen_proxy() {
-        let relay = hearth_server::start(hearth_server::Config {
+        let relay = clos_server::start(clos_server::Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             ..Default::default()
         })

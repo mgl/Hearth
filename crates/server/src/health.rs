@@ -7,7 +7,7 @@ use crate::store::replace;
 use crate::telemetry::{memory, memory_left, open_files};
 use crate::{Shared, alerts};
 use bytesize::ByteSize;
-use hearth_proto::{Health, Maintenance, Trouble, now_millis};
+use clos_proto::{Health, Maintenance, Trouble, now_millis};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -383,7 +383,7 @@ impl Alarms {
     }
 }
 
-/// What `hearth-server status` shows.
+/// What `clos-server status` shows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     pub version: String,
@@ -695,7 +695,7 @@ mod tests {
     use super::*;
     use crate::cluster::tests::relays;
     use crate::sessions::tests::session;
-    use hearth_proto::ServerMsg;
+    use clos_proto::ServerMsg;
 
     fn share(used: u64, max: u64) -> Share {
         Share { used, max }

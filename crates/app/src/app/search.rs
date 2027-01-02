@@ -31,7 +31,7 @@ fn rank(name: &str, query: &str) -> (bool, String) {
     (!name.starts_with(query), name)
 }
 
-impl HearthApp {
+impl ClosApp {
     fn query(&self, cx: &App) -> String {
         self.search.read(cx).value().trim().to_lowercase()
     }

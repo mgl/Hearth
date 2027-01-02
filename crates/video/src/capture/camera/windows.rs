@@ -80,7 +80,7 @@ pub fn camera(wanted: Option<&str>, format: Format, to: Arc<Slot>) -> Result<Cap
     let (ready, ready_rx) = mpsc::channel();
     // the camera stays on the thread that opened it
     thread::Builder::new()
-        .name("hearth-camera".into())
+        .name("clos-camera".into())
         .spawn(move || {
             let opened = Started::new().and_then(|started| {
                 let mut camera = Camera::open(wanted.as_deref(), format)?;

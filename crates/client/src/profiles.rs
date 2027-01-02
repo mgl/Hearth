@@ -39,8 +39,8 @@ impl Profiles {
 
     /// The name of one more profile, which exists once a client opened it.
     pub fn fresh() -> String {
-        let name: [u8; 8] = hearth_crypto::prims::random();
-        hearth_proto::hex(&name)
+        let name: [u8; 8] = clos_crypto::prims::random();
+        clos_proto::hex(&name)
     }
 
     /// Those to open, in order: a first one for who has none.
@@ -92,7 +92,7 @@ mod tests {
     use crate::store::{Storage, cut};
 
     fn root(name: &str) -> PathBuf {
-        let name = format!("hearth-profiles-{name}-{}", std::process::id());
+        let name = format!("clos-profiles-{name}-{}", std::process::id());
         let dir = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&dir);
         dir
@@ -152,7 +152,7 @@ mod tests {
 
         // a state that cannot be deleted is not said to be
         let stuck = Profiles::fresh();
-        std::fs::create_dir_all(all.path(&stuck).join("state.hearth")).unwrap();
+        std::fs::create_dir_all(all.path(&stuck).join("state.clos")).unwrap();
         assert!(all.erase(&stuck).await.is_err());
         std::fs::remove_dir_all(all.path(&stuck)).unwrap();
 

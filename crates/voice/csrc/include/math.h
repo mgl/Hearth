@@ -1,7 +1,7 @@
 /* Math for libopus on wasm32: the wasm instructions where they exist,
    the rest from Rust's `libm` (src/wasm_libc.rs). */
-#ifndef HEARTH_MATH_H
-#define HEARTH_MATH_H
+#ifndef CLOS_MATH_H
+#define CLOS_MATH_H
 #define M_PI 3.14159265358979323846
 #define HUGE_VALF __builtin_huge_valf()
 #define INFINITY __builtin_inff()

@@ -6,7 +6,7 @@
 //! connection: it gets the packets of the new client, who is never answered.
 
 use aws_lc_rs::hmac;
-use hearth_crypto::prims::random;
+use clos_crypto::prims::random;
 use quinn::{ConnectionId, ConnectionIdGenerator};
 use quinn_proto::InvalidCid;
 use std::time::Duration;

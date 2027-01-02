@@ -7,6 +7,6 @@ In Go:
 - `Trial`: `trial.Command("roll", map[string]any{"dice": "2d6"})`,
   `trial.Press("again:2d6")`, `trial.Choose("color", "red")`,
   `trial.Fill("because", map[string]string{"reason": "fun"})`, `trial.Says("hi")`,
-  `trial.Joins(hearthbot.Person{ID: "eve", Name: "Eve"})`. Set `trial.Author = trial.Bob`
+  `trial.Joins(closbot.Person{ID: "eve", Name: "Eve"})`. Set `trial.Author = trial.Bob`
   for what Bob does, and `trial.Refuses = []string{"edit"}`. Each gives a slice of `Did`:
   `Do`, `Text`, `Buttons`, and all of it in `All`.

@@ -2,14 +2,14 @@
 
 mod common;
 
+use clos_crypto::identity::Identity;
+use clos_proto::frame::{read_frame, write_frame};
+use clos_proto::*;
 use common::Peer;
-use hearth_crypto::identity::Identity;
-use hearth_proto::frame::{read_frame, write_frame};
-use hearth_proto::*;
 use std::net::SocketAddr;
 
-async fn relay() -> hearth_server::ServerHandle {
-    hearth_server::start(hearth_server::Config {
+async fn relay() -> clos_server::ServerHandle {
+    clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })
@@ -69,7 +69,7 @@ async fn only_the_owner_of_an_identity_signs_in_with_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn browsers_connect_to_the_path_of_hearth_only() {
+async fn browsers_connect_to_the_path_of_clos_only() {
     let server = relay().await;
     let connect = async |path: &str| {
         let conn = common::quic(server.addr).await.unwrap();

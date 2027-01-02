@@ -7,9 +7,9 @@
 
 use crate::content::GroupState;
 use crate::group::Wish;
-use hearth_crypto::prims::sha256;
-use hearth_crypto::sender_key::GroupId;
-use hearth_proto::IdentityKey;
+use clos_crypto::prims::sha256;
+use clos_crypto::sender_key::GroupId;
+use clos_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -227,7 +227,7 @@ impl GroupState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::prims::random;
+    use clos_crypto::prims::random;
 
     const MODERATOR: RoleId = 1;
     const GUEST: RoleId = 2;

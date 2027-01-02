@@ -7,7 +7,7 @@
 //! a folder of its own.
 
 use anyhow::{Context, Result, anyhow, ensure};
-use hearth_client::{WakeAddress, WakeKey};
+use clos_client::{WakeAddress, WakeKey};
 use js_sys::{Array, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;

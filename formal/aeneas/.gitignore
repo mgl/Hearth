@@ -1,5 +1,5 @@
 .lake/
 # translated from the Rust code by scripts/aeneas.sh
-Hearth/*/Types.lean
-Hearth/*/Funs.lean
-Hearth/*/*_Template.lean
+Clos/*/Types.lean
+Clos/*/Funs.lean
+Clos/*/*_Template.lean

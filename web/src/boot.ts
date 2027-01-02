@@ -1,6 +1,6 @@
 // Starts the app (a file of its own, not inline: the page's
 // Content-Security-Policy allows scripts from this origin only).
-import init from './pkg/hearth_app.js';
+import init from './pkg/clos_app.js';
 import { advise, missing, tell } from './unsupported.js';
 
 // notifications on a phone, and the page without a network
@@ -9,8 +9,8 @@ navigator.serviceWorker?.register('sw.js', { type: 'module' }).catch(console.war
 /** All that the app loads from its host. */
 const files = [
   './', 'boot.css', 'boot.js', 'unsupported.js', 'worker.js', 'voice-worklet.js',
-  'hearth.webmanifest', 'icon-192.png', 'icon-512.png',
-  ...['hearth_app', 'hearth_client_web', 'hearth_voice'].flatMap((m) => [`pkg/${m}.js`, `pkg/${m}_bg.wasm`]),
+  'clos.webmanifest', 'icon-192.png', 'icon-512.png',
+  ...['clos_app', 'clos_client_web', 'clos_voice'].flatMap((m) => [`pkg/${m}.js`, `pkg/${m}_bg.wasm`]),
 ];
 
 /** Keep a copy of this version, which just started, for when the host does not

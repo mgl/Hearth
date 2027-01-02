@@ -1,6 +1,6 @@
 //! Plaintext application messages carried inside the E2E layers.
 //!
-//! What the relay carries is a sealed envelope ([`hearth_crypto::seal`]): a
+//! What the relay carries is a sealed envelope ([`clos_crypto::seal`]): a
 //! `DirectMessage` sealed to its recipient, or a `GroupMessage` sealed under
 //! its group's key. Nothing tells the relay which of the two it is.
 
@@ -13,11 +13,11 @@ use crate::delta::GroupDelta;
 use crate::group::Wish;
 use crate::parts::{Act, ActOn, Answer, Parts};
 use crate::rights::{BotAccess, Channel, Role, RoleId, Room};
-use hearth_crypto::devices::SignedDevices;
-use hearth_crypto::media::MediaKey;
-use hearth_crypto::prims::{random, sha256};
-use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
-use hearth_proto::{BlobId, IdentityKey, Pass};
+use clos_crypto::devices::SignedDevices;
+use clos_crypto::media::MediaKey;
+use clos_crypto::prims::{random, sha256};
+use clos_crypto::sender_key::{GroupId, SenderKeyDistribution};
+use clos_proto::{BlobId, IdentityKey, Pass};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

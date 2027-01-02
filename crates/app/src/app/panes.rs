@@ -1,7 +1,7 @@
 //! The two halves of the window, each drawn again only when what it shows
 //! may have changed.
 //!
-//! `cx.notify()` on [`HearthApp`] draws both. What changes many times a
+//! `cx.notify()` on [`ClosApp`] draws both. What changes many times a
 //! second draws one: the videos and the pointer over a message, the main
 //! pane; who is speaking, the sidebar.
 
@@ -11,8 +11,8 @@ use gpui_base::cached_unless_a11y;
 
 /// Half of the window: a view of its own, drawn by the app.
 struct Pane {
-    app: WeakEntity<HearthApp>,
-    draw: fn(&HearthApp, Pal, &mut Context<HearthApp>) -> Div,
+    app: WeakEntity<ClosApp>,
+    draw: fn(&ClosApp, Pal, &mut Context<ClosApp>) -> Div,
 }
 
 impl Render for Pane {
@@ -32,21 +32,21 @@ impl Panes {
     pub(super) fn new(
         search: &Entity<InputState>,
         composer: &Entity<TextareaState>,
-        cx: &mut Context<HearthApp>,
+        cx: &mut Context<ClosApp>,
     ) -> Self {
         let (this, app) = (cx.entity(), cx.weak_entity());
         let sidebar = cx.new(|cx| {
             cx.observe(&this, |_, _, cx| cx.notify()).detach();
             // text fields are not views: nothing else tells of what is typed
             cx.observe(search, |_, _, cx| cx.notify()).detach();
-            let draw = HearthApp::render_sidebar;
+            let draw = ClosApp::render_sidebar;
             let app = app.clone();
             Pane { app, draw }
         });
         let main = cx.new(|cx| {
             cx.observe(&this, |_, _, cx| cx.notify()).detach();
             cx.observe(composer, |_, _, cx| cx.notify()).detach();
-            let draw = HearthApp::render_main;
+            let draw = ClosApp::render_main;
             Pane { app, draw }
         });
         Self { sidebar, main }

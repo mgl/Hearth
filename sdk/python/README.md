@@ -3,7 +3,7 @@
 No dependency, and typed. Python 3.10 or later.
 
 ```python
-from hearth_bot import Bot, Message
+from clos_bot import Bot, Message
 
 bot = Bot()
 
@@ -17,8 +17,8 @@ async def hello(message: Message, word: str = "Hello") -> None:
 bot.run()
 ```
 
-`hearth-bot` starts the program and connects it to Clos: `hearth-bot new my-bot
+`clos-bot` starts the program and connects it to Clos: `clos-bot new my-bot
 --lang python` makes a folder that is ready to run, with this kit in it.
 
-- [Create a bot](https://mgl.github.io/Hearth/bots/create/)
-- [What a bot can do](https://mgl.github.io/Hearth/bots/features/)
+- [Create a bot](https://mgl.github.io/clos/bots/create/)
+- [What a bot can do](https://mgl.github.io/clos/bots/features/)

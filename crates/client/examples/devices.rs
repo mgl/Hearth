@@ -1,11 +1,11 @@
-//! Sound device check: `cargo run -p hearth-client --example devices -- <server> <scratch-dir>`.
+//! Sound device check: `cargo run -p clos-client --example devices -- <server> <scratch-dir>`.
 //! Lists microphones and speakers, joins a voice channel alone with real
 //! audio, then switches to each listed microphone and speaker in turn,
 //! three seconds each (printing `step <n> input <id> output <id>`), and ends
 //! back on the system default. Watch which device the call is linked to
 //! with the platform's tools (e.g. `pw-link -l` under PipeWire).
 
-use hearth_client::*;
+use clos_client::*;
 use std::time::Duration;
 
 async fn wait<T>(h: &ClientHandle, what: &str, mut f: impl FnMut(&Event) -> Option<T>) -> T {
@@ -62,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "hearth_client=info".into()),
+                .unwrap_or_else(|_| "clos_client=info".into()),
         )
         .init();
     let args: Vec<String> = std::env::args().collect();
@@ -136,10 +136,10 @@ async fn main() -> anyhow::Result<()> {
         step += 1;
     }
     // a device that is not plugged in: the call falls back to the default,
-    // then returns to it when it shows up (plug `pipewire:hearth_test_late`
+    // then returns to it when it shows up (plug `pipewire:clos_test_late`
     // in within 8 s to see it)
     let late = AudioDevice {
-        id: "pipewire:hearth_test_late".into(),
+        id: "pipewire:clos_test_late".into(),
         name: "Late microphone".into(),
     };
     choose(

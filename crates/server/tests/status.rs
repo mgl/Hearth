@@ -32,14 +32,14 @@ async fn the_log_tells_of_limits_and_how_the_relay_does() {
     let _guard = tracing::subscriber::set_default(
         tracing_subscriber::registry()
             .with(fmt)
-            .with(hearth_server::CountProblems),
+            .with(clos_server::CountProblems),
     );
     let lines = |what: &str| -> Vec<String> {
         let out = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
         let lines = out.lines().filter(|l| l.contains(what));
         lines.map(String::from).collect()
     };
-    let dir = std::env::temp_dir().join(format!("hearth-status-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("clos-status-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let mut params = rcgen::CertificateParams::new(vec!["relay.example".into()]).unwrap();
@@ -47,7 +47,7 @@ async fn the_log_tells_of_limits_and_how_the_relay_does() {
     let certificate = params.self_signed(&key).unwrap();
     std::fs::write(dir.join("cert.pem"), certificate.pem()).unwrap();
     std::fs::write(dir.join("key.pem"), key.serialize_pem()).unwrap();
-    let mut config = hearth_server::Config {
+    let mut config = clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     };
@@ -55,7 +55,7 @@ async fn the_log_tells_of_limits_and_how_the_relay_does() {
     config.browsers.certificate = Some(dir.join("cert.pem"));
     config.browsers.key = Some(dir.join("key.pem"));
     config.browsers.hosts = vec!["relay.example".into()];
-    let server = hearth_server::start(config).await.unwrap();
+    let server = clos_server::start(config).await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     let peer = Peer::new(server.addr).await;
     let other = Peer::new(server.addr).await;
@@ -78,9 +78,9 @@ async fn the_log_tells_of_limits_and_how_the_relay_does() {
 
     // others' problems are not the relay's
     tracing::error!(target: "another", "not counted");
-    tracing::error!(target: "hearth_server", "counted");
+    tracing::error!(target: "clos_server", "counted");
     assert_eq!(
-        metrics.now("hearth.relay.logged"),
+        metrics.now("clos.relay.logged"),
         [("level=error".into(), 1), ("level=warn".into(), 2)]
     );
     for p in [peer, other] {
@@ -90,13 +90,13 @@ async fn the_log_tells_of_limits_and_how_the_relay_does() {
 
     // the disk has no room for what the settings allow
     if cfg!(unix) {
-        let mut config = hearth_server::Config {
+        let mut config = clos_server::Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             data: Some(dir.clone()),
             ..Default::default()
         };
         config.files.storage = u64::MAX;
-        let server = hearth_server::start(config).await.unwrap();
+        let server = clos_server::start(config).await.unwrap();
         let start = std::time::Instant::now();
         while lines("but the disk has room for").is_empty() {
             assert!(start.elapsed() < Duration::from_secs(10));

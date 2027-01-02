@@ -3,10 +3,10 @@
 use crate::Command;
 use anyhow::{Result, bail};
 use bytesize::ByteSize;
-use hearth_proto::{Decision, MAX_NOTE, Maintenance, MemberInfo, Standing, now_millis, short_code};
-use hearth_server::admin::{self, Ask, Told};
-use hearth_server::config::Config;
-use hearth_server::health::{Share, Status};
+use clos_proto::{Decision, MAX_NOTE, Maintenance, MemberInfo, Standing, now_millis, short_code};
+use clos_server::admin::{self, Ask, Told};
+use clos_server::config::Config;
+use clos_server::health::{Share, Status};
 use std::fmt::Write;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -109,7 +109,7 @@ fn requests(all: &[MemberInfo], now: u64) -> String {
             let _ = writeln!(out, "           {}", m.note);
         }
     }
-    out.push_str("\nAnswer with `hearth-server accept CODE` or `hearth-server refuse CODE`.\n");
+    out.push_str("\nAnswer with `clos-server accept CODE` or `clos-server refuse CODE`.\n");
     out
 }
 
@@ -298,7 +298,7 @@ mod tests {
             "0202-0202  Bob, 3 minutes ago\n\
              0101-0101  Zoé, 2 minutes ago\n\
              \x20          from school\n\n\
-             Answer with `hearth-server accept CODE` or `hearth-server refuse CODE`.\n"
+             Answer with `clos-server accept CODE` or `clos-server refuse CODE`.\n"
         );
         assert_eq!(
             people(&all),

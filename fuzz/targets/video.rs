@@ -2,8 +2,8 @@
 //! waits is bounded, and frames come out in order.
 #![no_main]
 
-use hearth_video::packet::{Control, Piece};
-use hearth_video::receive::Receiver;
+use clos_video::packet::{Control, Piece};
+use clos_video::receive::Receiver;
 use libfuzzer_sys::fuzz_target;
 use std::time::{Duration, Instant};
 

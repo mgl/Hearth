@@ -9,18 +9,18 @@ mod workers {
     /// The client core.
     #[wasm_bindgen]
     pub fn client_worker() {
-        hearth_client::worker_main();
+        clos_client::worker_main();
     }
 
     /// The browser's video codec.
     #[wasm_bindgen]
     pub fn video_worker() {
-        hearth_client::video_worker_main();
+        clos_client::video_worker_main();
     }
 
     /// Photos made small.
     #[wasm_bindgen]
     pub fn picture_worker() {
-        hearth_client::picture_worker_main();
+        clos_client::picture_worker_main();
     }
 }

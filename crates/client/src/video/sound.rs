@@ -2,9 +2,9 @@
 //! encoded, and sent ahead of the pictures.
 
 use crate::media::MediaShared;
-use hearth_video::capture;
-use hearth_voice::pipeline::SoundEncoder;
-use hearth_voice::{FRAME, RATE, codec};
+use clos_video::capture;
+use clos_voice::pipeline::SoundEncoder;
+use clos_voice::{FRAME, RATE, codec};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
@@ -43,7 +43,7 @@ impl Sound {
             })
         };
         let spawned = thread::Builder::new()
-            .name("hearth-screen-sound".into())
+            .name("clos-screen-sound".into())
             .spawn(move || {
                 if let Err(e) = run(&media, &stop, open) {
                     tracing::warn!("the sound of the screen is not shared: {e}");
@@ -142,7 +142,7 @@ fn tone(mut to: impl FnMut(&[f32]) + Send + 'static) -> Tone {
 mod tests {
     use super::*;
     use crate::video::tests::{Member, pair};
-    use hearth_video::Source;
+    use clos_video::Source;
 
     const SOON: Duration = Duration::from_secs(10);
 

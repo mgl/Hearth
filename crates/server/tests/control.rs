@@ -4,15 +4,15 @@
 
 mod common;
 
-use common::Peer;
-use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::{
+use clos_crypto::x3dh::PrekeyStore;
+use clos_proto::{
     ClientMsg, ErrorCode, MAX_ONE_TIME_PREKEYS, MAX_PAYLOAD, MAX_RECIPIENTS, Recipient, ServerMsg,
     WakeAddress, WakeKey,
 };
+use common::Peer;
 
-async fn relay() -> hearth_server::ServerHandle {
-    hearth_server::start(hearth_server::Config {
+async fn relay() -> clos_server::ServerHandle {
+    clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })
@@ -25,7 +25,7 @@ fn error(code: ErrorCode) -> impl Fn(&ServerMsg) -> bool {
 }
 
 async fn publish(p: &mut Peer, spoil_key: bool, spoil_spk: bool) {
-    let prekeys = PrekeyStore::new(hearth_proto::now_millis());
+    let prekeys = PrekeyStore::new(clos_proto::now_millis());
     let mut signed_prekey = prekeys.signed_prekey(&p.id);
     let mut key = Box::new(p.id.key().clone());
     if spoil_key {
@@ -44,7 +44,7 @@ async fn publish(p: &mut Peer, spoil_key: bool, spoil_spk: bool) {
 }
 
 async fn upload(p: &mut Peer, n: usize) {
-    let mut prekeys = PrekeyStore::new(hearth_proto::now_millis());
+    let mut prekeys = PrekeyStore::new(clos_proto::now_millis());
     p.send(&ClientMsg::UploadOneTime {
         keys: prekeys.generate_one_time(n),
     })
@@ -90,7 +90,7 @@ async fn bundles_need_the_right_key_and_signature() {
 async fn a_device_says_where_to_wake_it() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
-    let prekeys = PrekeyStore::new(hearth_proto::now_millis());
+    let prekeys = PrekeyStore::new(clos_proto::now_millis());
     let address = |url: &str| {
         let url = url.to_string();
         let (key, auth) = (WakeKey([4; 65]), [1; 16]);

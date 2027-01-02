@@ -3,13 +3,13 @@
 use super::picker::PickFor;
 use super::*;
 use crate::frame::ABOVE_DIALOGS;
+use clos_client::markup::plain;
 use gpui::{
     HitboxBehavior, LongPressEvent, MouseButton, MouseDownEvent, Point, TouchPhase, anchored,
     canvas, deferred,
 };
 use gpui_base::TextSelection;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use hearth_client::markup::plain;
 use std::rc::Rc;
 
 /// The menu on screen.
@@ -106,7 +106,7 @@ pub(super) trait OnMenu: InteractiveElement + ParentElement + Sized {
 
 impl<E: InteractiveElement + ParentElement> OnMenu for E {}
 
-impl HearthApp {
+impl ClosApp {
     /// An item that acts on the app.
     pub(super) fn acts(
         item: PopupMenuItem,
