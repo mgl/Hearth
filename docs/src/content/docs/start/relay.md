@@ -1,5 +1,5 @@
 ---
-title: A relay in five minutes
+title: Set up a relay
 description: Set up the small server that your friends share, then invite them.
 sidebar:
   label: Set up a relay

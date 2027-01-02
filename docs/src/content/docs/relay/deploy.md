@@ -6,7 +6,7 @@ description: Run a Clos relay for people on other networks.
 The relay carries messages and calls, keeps messages for people who are offline,
 and stores files until they expire, all of it encrypted. Everyone in a
 conversation uses the same one: run it on a machine that stays up. For a group of
-friends, [a relay in five minutes](../../start/relay/) has the shortest way.
+friends, [Set up a relay](../../start/relay/) has the shortest way.
 
 ## What it needs
 

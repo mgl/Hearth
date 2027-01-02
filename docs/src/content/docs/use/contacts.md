@@ -14,7 +14,7 @@ The **relay** is the server that carries your encrypted messages and calls:
 `host:port`, for example `relay.example.org:7443`. You and your contacts must
 use the same one. If a friend sent you an invite link, open it, or paste it:
 Clos takes their relay and adds them as a contact. Otherwise
-[set one up in five minutes](../../start/relay/). Change it in the settings; the browser version
+[set one up](../../start/relay/). Change it in the settings; the browser version
 uses the relay of the page it was opened from.
 
 Your **ID** is how people reach you: a base58 string derived from your public

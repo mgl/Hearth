@@ -15,7 +15,7 @@ The first release. Clos has:
 - **Invite links** that open in any messenger, also as a QR code: they lead to a
   page that opens the app or the browser version, with the invitation filled in.
   On first launch it leaves only a name to type. Without one, Clos takes the
-  address of a relay, or shows how to set one up in five minutes.
+  address of a relay, or shows how to set one up.
 - **Roles and moderation** in groups: roles with a color, channels that only some
   read or write in, moderators who delete messages, remove and ban members. Who
   joins gets the last 200 messages and the pinned ones, if the group wants it.

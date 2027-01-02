@@ -249,7 +249,7 @@ impl ClosApp {
         ];
         let help = among((d.way == Way::Alone).into(), helps);
         let guide = Button::new("setup-guide")
-            .label(t!("Set up a relay in five minutes"))
+            .label(t!("Set up a relay"))
             .link()
             .small();
         let asked = match d.way {
