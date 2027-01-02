@@ -171,12 +171,21 @@ impl ClosApp {
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
                 );
-            rows.push(row(
-                t!("Restore a backup"),
-                t!("Its profile takes the place of this new one."),
-                restore,
-                p,
-            ));
+            let title = t!("Restore a backup");
+            let help = t!("Its profile takes the place of this new one.");
+            #[cfg(target_arch = "wasm32")]
+            rows.push(row(title, help, restore, p));
+            // the two ways do not fit beside the text
+            #[cfg(not(target_arch = "wasm32"))]
+            rows.push(
+                v_flex().gap_2().child(row(title, help, div(), p)).child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(restore)
+                        .child(Self::restore_online("restore-online", cx)),
+                ),
+            );
         }
         card(rows, p)
     }
@@ -185,22 +194,24 @@ impl ClosApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn daily_row(&self, b: &Backups, p: Pal, cx: &mut Context<Self>) -> Div {
         let title = t!("Back up every day");
-        let choose = |id, label| {
-            Button::new(id).label(label).outline().on_click(cx.listener(
-                |_, _: &ClickEvent, window, cx| {
-                    Self::choose_folder(window, cx, |this, folder, window, cx| {
-                        this.open_passphrase(Sealed::Daily(folder), window, cx)
-                    })
-                },
-            ))
-        };
         let Some(daily) = &b.daily else {
             let help = t!(
-                "By itself, in a folder you choose: on another disk, or one that is synchronised. \
-                 Each backup takes the place of the last."
+                "By itself, online or in a folder you choose. Online, the service only gets a \
+                 sealed file, that nothing opens without your passphrase. Each backup takes the \
+                 place of the last."
             );
-            return row(title, help, choose("daily-on", t!("Choose a folder…")), p);
+            return v_flex()
+                .gap_2()
+                .child(row(title, help, div(), p))
+                .child(self.backup_places(cx));
         };
+        let change = Button::new("daily-change")
+            .label(t!("Change…"))
+            .outline()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.backup_places = !this.backup_places;
+                cx.notify();
+            }));
         let check = Button::new("daily-check")
             .label(t!("Check the passphrase…"))
             .outline()
@@ -209,6 +220,7 @@ impl ClosApp {
             .label(t!("Turn off"))
             .outline()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.backup_places = false;
                 this.change_backups(|b, _| b.daily = None);
                 cx.notify();
             }));
@@ -218,14 +230,60 @@ impl ClosApp {
         let buttons = h_flex()
             .flex_wrap()
             .gap_1()
-            .child(choose("daily-on", t!("Change…")))
+            .child(change)
             .child(check)
             .child(off);
         v_flex()
             .gap_2()
-            .child(row(title, daily.file.display().to_string(), div(), p))
+            .child(row(title, daily.place.shown(), div(), p))
             .children(trouble)
             .child(buttons)
+            .when(self.backup_places, |d| d.child(self.backup_places(cx)))
+    }
+
+    /// Where the backup of each day can go: the folders of this computer
+    /// that a service keeps online, any other folder, and a storage service
+    /// that the app writes to itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn backup_places(&self, cx: &mut Context<Self>) -> Div {
+        let clouds = crate::daily::clouds(cx).iter().enumerate();
+        let clouds: Vec<_> = clouds
+            .map(|(i, (cloud, folder))| {
+                let folder = folder.clone();
+                Button::new(("daily-cloud", i))
+                    .label(cloud.name())
+                    .outline()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        match crate::clouds::ours(&folder) {
+                            Ok(ours) => this.open_passphrase(Sealed::Daily(ours), window, cx),
+                            Err(e) => {
+                                let told = t!("Could not back up: %{error}", error = e);
+                                window.push_notification(Notification::error(told), cx)
+                            }
+                        }
+                    }))
+            })
+            .collect();
+        let folder = Button::new("daily-on")
+            .label(t!("Choose a folder…"))
+            .outline()
+            .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+                Self::choose_folder(window, cx, |this, folder, window, cx| {
+                    this.open_passphrase(Sealed::Daily(folder), window, cx)
+                })
+            }));
+        let online = Button::new("daily-online")
+            .label(t!("Online storage (S3)…"))
+            .outline()
+            .on_click(
+                cx.listener(|this, _: &ClickEvent, window, cx| this.open_online(false, window, cx)),
+            );
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .children(clouds)
+            .child(folder)
+            .child(online)
     }
 }
 

@@ -15,6 +15,8 @@ mod forward;
 mod groups;
 mod invite;
 mod kept;
+#[cfg(not(target_arch = "wasm32"))]
+mod online;
 mod people;
 mod picker;
 mod profile;
@@ -30,6 +32,8 @@ pub(super) use groups::fmt_lifetime;
 pub(super) use invite::ShownLink;
 use kept::KeptDialog;
 pub(super) use kept::KeptPart;
+#[cfg(not(target_arch = "wasm32"))]
+use online::OnlineDialog;
 use people::AddContactDialog;
 pub(super) use people::verified_mark;
 pub(super) use picker::Picker;
@@ -86,6 +90,9 @@ pub(super) enum Modal {
     },
     Passphrase(PassphraseDialog),
     Check(CheckDialog),
+    /// The storage service of backups kept online.
+    #[cfg(not(target_arch = "wasm32"))]
+    Online(OnlineDialog),
     /// What we say of ourselves.
     Status(StatusDialog),
     RemoveDevice(IdentityKey, SharedString),
@@ -132,6 +139,8 @@ impl Modal {
             Self::Restore { passphrase, .. } => Some(passphrase),
             Self::Passphrase(d) => Some(&d.new[0]),
             Self::Check(d) => Some(&d.typed),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Online(d) => Some(d.first_field()),
             Self::Status(d) => Some(&d.text),
             Self::Join([code, _]) => Some(code),
             Self::Forward(d) => Some(&d.search),
@@ -380,6 +389,11 @@ impl ClosApp {
                 self.apply_check(d, window, cx);
                 return false; // until it was tried
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Modal::Online(d) => {
+                self.apply_online(d, window, cx);
+                return false; // until the service answered
+            }
             Modal::CreateGroup(d) => {
                 if !members_fit(1 + d.selected.len(), window, cx) {
                     return false;
@@ -572,6 +586,8 @@ impl ClosApp {
             Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),
             Modal::Status(d) => self.status_dialog(dialog, d, p, cx),
             Modal::Check(d) => self.check_dialog(dialog, d, p, cx),
+            #[cfg(not(target_arch = "wasm32"))]
+            Modal::Online(d) => self.online_dialog(dialog, d, p, cx),
             Modal::RemoveDevice(_, name) => dialog
                 .titled(t!("Remove this device?"))
                 .body(div().text_sm().child(t!(

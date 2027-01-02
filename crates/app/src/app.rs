@@ -281,6 +281,8 @@ pub struct ClosApp {
     choosing_key: Option<Subscription>,
     /// Set while the keys of a shortcut are being chosen.
     choosing_shortcut: Option<shortcuts::Choosing>,
+    /// The places where the backup of each day can go are shown, to change it.
+    backup_places: bool,
     faces: Faces,
     /// Look for updates (desktop).
     updates: bool,
@@ -557,6 +559,7 @@ impl ClosApp {
             hotkey: None,
             choosing_key: None,
             choosing_shortcut: None,
+            backup_places: false,
             faces: Faces::default(),
             updates: true,
             loudness: Loudness::default(),

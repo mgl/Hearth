@@ -9,6 +9,8 @@ pub mod autostart;
 mod background;
 mod boot;
 #[cfg(not(target_arch = "wasm32"))]
+mod clouds;
+#[cfg(not(target_arch = "wasm32"))]
 mod daily;
 mod frame;
 mod hotkey;

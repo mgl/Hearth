@@ -55,6 +55,14 @@ struct BotCommand
   about: str
   options: [Opt]
 
+struct Bucket
+  endpoint: str
+  region: str
+  name: str
+  access_key: str
+  secret_key: str
+  object: str
+
 struct Button
   label: str
   look: Look
@@ -100,7 +108,7 @@ struct ConvAlerts
   everyone: option bool
 
 struct DailyBackup
-  file: str
+  place: BackupPlace
   key: BackupKey
   last: option u64
   check: u64
@@ -684,6 +692,10 @@ enum Audience
   0 Nobody
   1 Contacts
   2 Groups
+
+enum BackupPlace
+  0 File str
+  1 Bucket Bucket
 
 enum CallEnd
   0 Missed

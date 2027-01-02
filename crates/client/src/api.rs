@@ -1575,12 +1575,73 @@ pub struct Backups {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DailyBackup {
     /// Each one takes the place of the last.
-    pub file: PathBuf,
+    pub place: BackupPlace,
     pub key: BackupKey,
     /// When the last one was made, in ms.
     pub last: Option<u64>,
     /// When to ask whether the user still knows the passphrase, in ms.
     pub check: u64,
+}
+
+/// Where the backup of each day goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BackupPlace {
+    /// A file of this computer: on another disk, or in a folder that a
+    /// service keeps online.
+    File(PathBuf),
+    /// Online, sent by the app itself.
+    Bucket(Box<Bucket>),
+}
+
+impl BackupPlace {
+    /// As the user reads it.
+    pub fn shown(&self) -> String {
+        match self {
+            Self::File(file) => file.display().to_string(),
+            Self::Bucket(b) => b.shown(),
+        }
+    }
+}
+
+/// An object of a storage service that speaks the S3 protocol, and what lets
+/// us write it. The service only gets what the passphrase of the backup
+/// sealed.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bucket {
+    /// `https://` and the name of the service, without the bucket.
+    pub endpoint: String,
+    /// Empty where the service has none: it is then signed for `us-east-1`.
+    pub region: String,
+    pub name: String,
+    pub access_key: String,
+    pub secret_key: String,
+    /// The name of the backup in the bucket.
+    pub object: String,
+}
+
+impl Bucket {
+    /// The start of the name of each backup, in a folder or in a bucket.
+    pub const PREFIX: &str = "clos-backup-";
+
+    /// A name of its own for the backups of this device: others may use the
+    /// same place.
+    pub fn fresh_name() -> String {
+        let name: [u8; 4] = clos_crypto::prims::random();
+        format!("{}{}.clos", Self::PREFIX, hex(&name))
+    }
+
+    pub fn shown(&self) -> String {
+        let service = self.endpoint.trim_start_matches("https://");
+        let service = service.trim_start_matches("http://").trim_end_matches('/');
+        format!("{service}/{}/{}", self.name, self.object)
+    }
+}
+
+/// Without its keys: it goes to logs.
+impl std::fmt::Debug for Bucket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Bucket({})", self.shown())
+    }
 }
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
@@ -1638,9 +1699,13 @@ impl DailyBackup {
     /// In `folder`, under a name of its own: other devices may use the same
     /// folder.
     pub fn new(folder: &std::path::Path, key: BackupKey, now: u64) -> Self {
-        let name: [u8; 4] = clos_crypto::prims::random();
+        let file = folder.join(Bucket::fresh_name());
+        Self::at(BackupPlace::File(file), key, now)
+    }
+
+    pub fn at(place: BackupPlace, key: BackupKey, now: u64) -> Self {
         Self {
-            file: folder.join(format!("clos-backup-{}.clos", hex(&name))),
+            place,
             key,
             last: None,
             check: now + 7 * DAY_MS,
@@ -2143,10 +2208,31 @@ mod tests {
         let key = BackupKey::new("p").unwrap();
         let of = |key: &BackupKey| DailyBackup::new("folder".as_ref(), key.clone(), 10);
         assert_ne!(
-            of(&key).file,
-            of(&key).file,
+            of(&key).place,
+            of(&key).place,
             "another device may write there"
         );
+        let BackupPlace::File(file) = of(&key).place else {
+            panic!("a folder was given");
+        };
+        let name = file.strip_prefix("folder").unwrap().to_str().unwrap();
+        assert!(name.starts_with(Bucket::PREFIX) && name.ends_with(".clos"));
+        assert_eq!(name.len(), "clos-backup-01234567.clos".len());
+        let bucket = Bucket {
+            endpoint: "https://s3.example.com/".into(),
+            region: String::new(),
+            name: "mine".into(),
+            access_key: "id".into(),
+            secret_key: "never shown".into(),
+            object: "clos-backup-0a.clos".into(),
+        };
+        let place = BackupPlace::Bucket(Box::new(bucket));
+        assert_eq!(place.shown(), "s3.example.com/mine/clos-backup-0a.clos");
+        assert_eq!(
+            format!("{place:?}"),
+            format!("Bucket(Bucket({}))", place.shown())
+        );
+        assert_eq!(BackupPlace::File("a/b".into()).shown(), "a/b");
         let mut b = Backups {
             daily: Some(of(&key)),
             ..Backups::default()
