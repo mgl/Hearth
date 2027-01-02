@@ -1,0 +1,137 @@
+(* A channel that not everyone reads.
+
+   Code: GroupState::key_of, readers and reads in crates/client/src/rights.rs,
+   group_send and seal_to in crates/client/src/engine/send.rs,
+   forget_channel_keys, member_left and group_changed in
+   crates/client/src/engine/groups.rs, said_in in
+   crates/client/src/engine/receive.rs, part_from and let_back_in in
+   crates/client/src/content.rs.
+
+   The channel has sender keys of its own, named by a hash of the group and
+   of its name (key_of): a writer gives their chain to those who read the
+   channel, over the sessions, and seals what they say there in the envelope
+   of the group, under the secret that all members have. The name of the
+   channel is in the state of the group: everyone knows it.
+
+   Alice writes in such a channel, which Bob and Carol read by a role. Eve is
+   a member without that role. Carol and Eve are malicious, and the relay is
+   the attacker: it has every envelope, whoever it is for. Alice says s1.
+   Then an administrator takes the role from Carol, who stays a member: Alice
+   takes another key for the channel (forget_channel_keys), gives it to Bob,
+   and says s2.
+
+   Properties: s2 stays secret; and s1 too, from Eve, when Carol is honest
+   (variant carol-honest).
+
+   Carol may also read the channel no more because she is out of the group.
+   The group then takes a new secret, that every member has, Eve too, and
+   Alice keeps a key only as long as every member reads what it seals
+   (forget_keys_of_gone, GroupState::all_read):
+     - removed: Carol is removed from the group. Eve does not read the
+       channel: Alice takes another key for it, and says s2.
+     - back (Eve honest, and given the role): all who stay read the channel,
+       and Alice keeps her key, under which she says s3 in the new secret.
+       Then Carol comes back without the role, and is given the secret that
+       the group takes then: Alice takes another key, and says s2. Both
+       stay secret.
+
+   Mutants: m-no-rotation (Alice keeps the key of the channel when Carol
+   loses the role), m-group-key (the channel is sealed under the sender key
+   of the group, which every member has), m-key-kept (Alice keeps the key
+   of the channel when Carol is removed from the group).
+   (*@ m-group-key: carol-honest *)
+   (*@ m-key-kept: removed *) *)
+
+free s1, s2, s3: bitstring [private].
+free toBob: channel [private].
+const group, staff, alice, info_key, info_hint, one, two, ctx_group, ctx_channel,
+      i1, i2, i3: bitstring.
+
+event Read(bitstring).
+
+query
+  attacker(s2);
+  (*+back
+  attacker(s3);
+  *)
+  attacker(s1);
+  event(Read(s1));
+  event(Read(s2)).
+
+letfun next(ck: key) = hmac(ck, two).
+letfun mkey(ck: key) = hmac(ck, one).
+
+(* GroupState::key_of *)
+letfun key_name() = hash((ctx_channel, group, staff)).
+
+(* OwnSenderKey::encrypt under the key of that name, then SharedSeal::seal.
+   Without the tags of the readers: groups.pv has them. *)
+letfun channel_message(gsec: key, ck: key, i: bitstring, m: bitstring, nonce: bitstring) =
+  let name = key_name() in
+  let ct = aead(mkey(ck), (ctx_group, name, alice, i), m) in
+  let hint = hmac(hmac(gsec, info_hint), nonce) in
+  (nonce, k2b(hint), aead(hmac(gsec, info_key), (nonce, hint), (name, alice, i, ct))).
+
+let Alice(gs1: key, gs2: key, gs3: key, ckg: key) =
+  new cks: key; new cks2: key;
+  new n1: bitstring; new n2: bitstring; new n3: bitstring;
+  (*+m-group-key
+  let cks = ckg in
+  *)
+  (*+m-no-rotation
+  let cks2 = next(cks) in
+  *)
+  (*+m-key-kept
+  let cks2 = next(cks) in
+  *)
+  out(toBob, (cks, cks2));
+  (* Carol reads the channel: she is given its key *)
+  out(c, k2b(cks));  (*-carol-honest*) (*-m-group-key*)
+  out(c, channel_message(gs1, cks, i1, s1, n1));
+  (* she loses the role: another key, and the same secret *)
+  out(c, channel_message(gs1, cks2, i2, s2, n2)).  (*-removed*) (*-back*) (*-m-key-kept*)
+  (*+removed
+  out(c, channel_message(gs2, cks2, i2, s2, n2)).
+  *)
+  (*+m-key-kept
+  out(c, channel_message(gs2, cks2, i2, s2, n2)).
+  *)
+  (*+back
+  out(c, channel_message(gs2, next(cks), i3, s3, n3));
+  out(c, channel_message(gs3, cks2, i2, s2, n2)).
+  *)
+
+let Bob(gs1: key, gs2: key, gs3: key) =
+  in(toBob, (cka: key, ckb: key));
+  ! in(c, (nonce: bitstring, hint: bitstring, sealed: bitstring));
+    in(c, (which: bool, sec: bitstring, late: bool));
+    let ck0 = if which then cka else ckb in
+    let ck = if late then next(ck0) else ck0 in
+    let gs = if sec = i1 then gs1 else if sec = i2 then gs2 else gs3 in
+    let name = key_name() in
+    let (=name, =alice, i: bitstring, ct: bitstring) =
+      open(hmac(gs, info_key), (nonce, hmac(hmac(gs, info_hint), nonce)), sealed) in
+    let m = open(mkey(ck), (ctx_group, name, alice, i), ct) in
+    event Read(m).
+
+process
+  (* gs1: the secret of the group; gs2: the one it takes when Carol is
+     removed; gs3: when she comes back. ckg: Alice's sender key of the group
+     itself. *)
+  new gs1: key; new gs2: key; new gs3: key; new ckg: key;
+  (  Alice(gs1, gs2, gs3, ckg) | Bob(gs1, gs2, gs3)
+   (* Carol and Eve are members: they have the secret, and Alice's key of
+      the group *)
+   | out(c, (gs1, ckg))
+(*+removed
+   (* Eve stays, and is given the new secret *)
+   | out(c, gs2)
+*)
+(*+m-key-kept
+   | out(c, gs2)
+*)
+(*+back
+   (* Carol comes back, and is given the secret of then *)
+   | out(c, gs3)
+*)
+  )

@@ -201,6 +201,12 @@ impl Engine {
                 d => devices.extend(d.iter().map(|d| (*d, m))),
             }
         }
+        // a key that has served for all its messages makes way for another,
+        // given to everyone as the first was
+        let ended = |own: &OwnGroupKey| own.key.ended();
+        if self.st.own_keys.get(&key_name).is_some_and(ended) {
+            self.st.own_keys.remove(&key_name);
+        }
         let own = self
             .st
             .own_keys
@@ -208,6 +214,7 @@ impl Engine {
             .or_insert_with(|| OwnGroupKey {
                 key: OwnSenderKey::generate(),
                 sent_to: BTreeSet::new(),
+                gone: false,
             });
         let first = own.sent_to.is_empty();
         let key = own.key.clone();
@@ -231,7 +238,10 @@ impl Engine {
         }
         let Ok(plain) = encode(&content) else { return };
         let own = self.st.own_keys.get_mut(&key_name).unwrap();
-        let gm = own.key.encrypt(key_name, self.id.public, &plain);
+        // it has not ended: see above
+        let Ok(gm) = own.key.encrypt(key_name, self.id.public, &plain) else {
+            return;
+        };
         let tagger = own.key.taggers(&gm);
         if devices.is_empty() && unknown.is_empty() {
             if let Some((conv, id)) = msg {

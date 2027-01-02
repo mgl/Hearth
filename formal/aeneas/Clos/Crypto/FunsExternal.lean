@@ -212,6 +212,10 @@ def zeroize.__internal.AssertZeroize.Blanket.zeroize_or_on_drop
   {T : Type _} (inst : zeroize.Zeroize T) (x : T) : Result T :=
   inst.zeroize x
 
+/-- `same` of `prims.rs`: whether these are the same bytes. That it takes as
+long wherever they differ is not said here. -/
+def prims.same (a b : Slice Std.U8) : Result Bool := ok (decide (a.val = b.val))
+
 /-- SHA-256 and HMAC-SHA-256: functions of their bytes, of which nothing
 else is said. -/
 opaque prims.sha256Of : List (List Std.U8) → Array Std.U8 32#usize

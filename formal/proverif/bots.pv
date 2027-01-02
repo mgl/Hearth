@@ -16,6 +16,15 @@
 
    Properties: m1 and m4 stay secret, from the bot too.
 
+   What a bot may do to the group, by the roles that it asks the
+   administrators to give, is in wishes.pv and Rights.lean.
+
+   The same holds of a bot that read everything, is removed and added
+   again: it comes back limited, and Alice, who kept her key while every
+   member read what it seals, takes another then (forget_keys_of_gone in
+   crates/client/src/engine/groups.rs). The new secret of the group is the
+   bot's to know, as this one.
+
    Mutants: m-given (the bot is given Alice's key like anyone else, and is
    trusted to ignore what is not for it), m-no-rotation (Alice keeps her
    sender key once the bot reads no more). *)

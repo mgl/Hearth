@@ -3,4 +3,5 @@ RESULT not attacker_p1(m2[]) is false.
 RESULT not attacker_p1(m3[]) is true.
 RESULT not attacker_p1(m4[]) is false.
 RESULT event(Received(i,m,h)) ==> event(Sent(i,m,h)) is true.
+RESULT event(Agreed(k,t)) ==> event(Mixed(k,t)) is true.
 RESULT not event(Received(n4,m,h)) is false.

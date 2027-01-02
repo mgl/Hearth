@@ -176,9 +176,16 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
             }
             Reply::Bundle(Some(Box::new(bundle)))
         }
-        Request::Grant { identity, blinded } => {
+        Request::Grant {
+            identity,
+            blinded,
+            entries,
+        } => {
             let shared = shared.clone();
             let grant = tokio::task::spawn_blocking(move || {
+                if entries {
+                    return shared.members.grant(&identity, &blinded);
+                }
                 let daily = shared.blobs.limits.read().daily_upload;
                 shared.tokens.grant(identity, &blinded, daily, now)
             });
@@ -188,7 +195,10 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
                 Err(_) => Reply::Refused(ErrorCode::Internal),
             }
         }
-        Request::Spend { nonces } => Reply::Spent(shared.tokens.spend(&nonces, now)),
+        Request::Spend { nonces, entries } => Reply::Spent(match entries {
+            true => shared.members.spend(&nonces),
+            false => shared.tokens.spend(&nonces, now),
+        }),
         Request::Keep {
             identity,
             bundle,

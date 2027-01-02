@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::content::MAX_GONE;
+use crate::delta::GroupDelta;
 use crate::group::{GroupEdit, Person};
 use crate::picture::is_picture;
 
@@ -108,6 +109,7 @@ impl Engine {
             self.member_left(g, m, before, rekeyed);
         }
         self.forget_channel_keys(g, before);
+        self.forget_keys_of_gone(g);
         let state = &self.st.groups[g].state;
         if state.era != before.era {
             for key in state.keys() {
@@ -147,6 +149,19 @@ impl Engine {
             // who left is seen to otherwise ([`Engine::member_left`])
             let out = |m: &IdentityKey| members.contains(m) && !readers.contains(m);
             if before.readers(c).any(|m| out(&m)) {
+                self.st.own_keys.remove(&key);
+            }
+        }
+    }
+
+    /// Whoever left has the keys that we gave them, and lacks only the secret
+    /// of the group: take other keys where a member who has that secret does
+    /// not read what they seal, now or when such a member comes.
+    fn forget_keys_of_gone(&mut self, g: &GroupId) {
+        let state = &self.st.groups[g].state;
+        for key in state.keys() {
+            let kept = self.st.own_keys.get(&key).is_some_and(|own| own.gone);
+            if kept && !state.all_read(&key) {
                 self.st.own_keys.remove(&key);
             }
         }
@@ -317,26 +332,41 @@ impl Engine {
         if let Some(gr) = self.st.groups.get_mut(&g) {
             let before = gr.state.clone();
             let s = &gr.state;
-            // the last administrator names another first
-            let alone = s.rank(&me).is_some() && s.active().count() == 1;
+            // the last administrator names another first, and an
+            // administrator gives the role up: nobody does it for them
+            let runs = s.rank(&me).is_some();
+            let alone = runs && s.active().count() == 1;
             let next = s.heir(&me);
             // our other devices are leaving it too, and need not hear of it
-            let named = next.filter(|_| alone);
-            let named = named.is_some_and(|member| {
-                let edit = GroupEdit::Admin { member, on: true };
-                gr.edit(&me, edit)
-            });
-            let state = gr.state.clone();
-            if named {
-                self.tell_change(&before, &state);
+            if let Some(member) = next.filter(|_| alone) {
+                gr.edit(&me, GroupEdit::Admin { member, on: true });
             }
+            let told = runs
+                && gr.edit(
+                    &me,
+                    GroupEdit::Admin {
+                        member: me,
+                        on: false,
+                    },
+                );
+            let state = gr.state.clone();
             // in a large group, who runs it tells the others
             let large = state.is_large();
+            let delta = GroupDelta::between(&before, &state).filter(|_| told);
+            if told && (large || delta.is_none()) {
+                self.tell_change(&before, &state);
+            }
             let told = state.members.iter();
             for m in told.filter(|m| !large || state.rank(m).is_some()).copied() {
+                // first, in the same session: they take us off once we no
+                // longer run the group
+                if let Some(delta) = delta.clone() {
+                    self.send_direct(m, DirectContent::GroupChanged(delta), None);
+                }
                 self.send_direct(m, DirectContent::GroupLeave { group: g }, None);
             }
         }
+        self.st.joining.remove(&g);
         self.drop_group(&g);
     }
 
@@ -358,10 +388,6 @@ impl Engine {
         let before = gr.state.clone();
         let mut after = before.clone();
         after.depart(&who);
-        if after.rank(&me).is_some() {
-            // they may have been the last one, and we the next
-            gr.state.set_admin(me, true);
-        }
         let ours = gr.edit(&me, edit);
         if !ours {
             gr.update(after);
@@ -390,7 +416,12 @@ impl Engine {
         let Some(gr) = self.st.groups.get_mut(&g) else {
             if state.invites(&from, &me) {
                 if asked {
-                    self.st.joining.remove(&g);
+                    // the others that the link names may still say that it
+                    // was no longer good ([`Engine::join_refused`])
+                    let others = self.st.joining.get_mut(&g);
+                    if others.is_some_and(|o| o.remove(&from) && o.is_empty()) {
+                        self.st.joining.remove(&g);
+                    }
                 }
                 // or made on another of our devices
                 let accepted = asked || from == me || self.st.takes_groups_of(&from);
@@ -408,9 +439,18 @@ impl Engine {
         let before = gr.state.clone();
         if !gr.receive(&me, from, state) {
             self.dirty = true; // it may be kept for later
+            // made from a change of someone named before them, that they
+            // alone tell
+            if let Some(earlier) = gr.lacks(&from) {
+                self.ask_group(g, earlier);
+            }
             return;
         }
         if !gr.state.members.contains(&me) {
+            // what we are told then names no channel but one
+            for key in before.keys() {
+                self.st.forget_keys(&key);
+            }
             return self.put_out(&g);
         }
         let theirs = gr.state.clone();
@@ -488,19 +528,31 @@ impl Engine {
         }
     }
 
-    /// An administrator will not let us in: give up once none is left to.
+    /// An administrator will not let us in: the link is no longer good, for
+    /// all of those that it names have the same group.
     pub(super) fn join_refused(&mut self, from: IdentityKey, group: GroupId) {
         let Some(asked) = self.st.joining.get_mut(&group) else {
             return;
         };
-        if asked.remove(&from) {
-            self.dirty = true;
-            if asked.is_empty() {
-                self.st.joining.remove(&group);
-                self.error(text!(
-                    "This link to a group no longer works. Ask for a new one."
-                ));
-            }
+        if !asked.remove(&from) {
+            return;
+        }
+        self.dirty = true;
+        // another one that the link names let us in all the same, who may
+        // run the group no more: what they sent is theirs alone
+        let joined = self.st.groups.get(&group).filter(|gr| gr.accepted);
+        if let Some(name) = joined.map(|gr| gr.state.name.clone()) {
+            self.st.joining.remove(&group);
+            self.emit(Event::Notice(text!(
+                "An administrator named by the link says that it no longer works. “%{group}” may not be the group you meant: ask who gave you the link.",
+                group = name
+            )));
+        } else {
+            // nor do we take it from one who answers after this
+            self.st.joining.remove(&group);
+            self.error(text!(
+                "This link to a group no longer works. Ask for a new one."
+            ));
         }
     }
 
@@ -572,8 +624,10 @@ impl Engine {
 
     /// `member` is out of the group: they are heard and shown no more. If the
     /// group is `rekeyed`, they open nothing that is sealed from now on, even
-    /// if they come back ([`GroupState::gone`]), and our keys may stay; or
-    /// else we take new ones if we write before it is.
+    /// if they come back ([`GroupState::gone`]), and our keys may stay as long
+    /// as every member reads what they seal
+    /// ([`Engine::forget_keys_of_gone`]); or else we take new ones if we write
+    /// before it is.
     fn member_left(
         &mut self,
         g: &GroupId,
@@ -588,7 +642,9 @@ impl Engine {
                 self.st.group_keys.remove_member(&key, d);
             }
             if let Some(own) = self.st.own_keys.get_mut(&key) {
+                let before = own.sent_to.len();
                 own.sent_to.retain(|d| !devices.contains(d));
+                own.gone |= own.sent_to.len() < before;
             }
         }
         if let Some(gr) = self.st.groups.get_mut(g).filter(|_| !rekeyed) {
@@ -680,7 +736,7 @@ fn sensible(s: &mut GroupState) -> bool {
 mod tests {
     use super::super::bench::{Bench, PEER};
     use super::*;
-    use crate::admins::Admin;
+    use crate::admins::{self, Admin};
     use crate::picture::tests::picture;
     use std::sync::LazyLock;
 
@@ -816,40 +872,61 @@ mod tests {
                 matches!(asked[..], [DirectContent::Join { group, link }] if group == state.id && link == *LINK)
             );
         }
-        // one refuses, not the other
+        // one lets us in
         let group = state.id;
-        b.e.direct(other, 0, DirectContent::JoinRefused { group });
-        assert!(!failed(&b) && b.e.st.joining.contains_key(&group));
         b.e.st.display_name = "Zoe".into();
-        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
-        assert!(b.e.st.groups[&group].accepted && b.e.st.joining.is_empty());
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state.clone()));
+        assert!(b.e.st.groups[&group].accepted);
+        assert_eq!(b.e.st.joining[&group], [other].into(), "still to answer");
         assert!(matches!(
             &waiting(&mut b, *PEER)[..],
             [DirectContent::Member { name, hello: true, .. }] if name == "Zoe"
         ));
         b.e.command(Command::JoinGroup(invite.clone()));
         assert!(waiting(&mut b, *PEER).is_empty(), "already there");
+        // and the other says that the link is no longer good: we are told
+        let warned = |b: &Bench| {
+            let told = std::iter::from_fn(|| b.events.try_recv().ok());
+            told.filter(|e| matches!(e, Event::Notice(t) if t.key.contains("may not be the group")))
+                .count()
+        };
+        assert_eq!(warned(&b), 0);
+        b.e.direct(random(), 0, DirectContent::JoinRefused { group });
+        assert_eq!(warned(&b), 0, "not one we asked");
+        b.e.direct(other, 0, DirectContent::JoinRefused { group });
+        assert_eq!(warned(&b), 1);
+        assert!(b.e.st.joining.is_empty() && b.e.st.groups[&group].accepted);
+        b.e.direct(other, 0, DirectContent::JoinRefused { group });
+        assert_eq!(warned(&b), 0, "once");
 
+        // whoever leaves waits for nobody's answer
+        b.e.command(Command::JoinGroup(invite.clone()));
+        b.e.st.groups.remove(&group);
+        b.e.command(Command::JoinGroup(invite.clone()));
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state.clone()));
+        assert!(b.e.st.joining.contains_key(&group));
         b.e.command(Command::LeaveGroup(group));
+        assert!(b.e.st.joining.is_empty());
+
+        // one refuses first: the link is no longer good, and what another
+        // sends then is not the group we asked for
         b.e.command(Command::JoinGroup(invite));
         failed(&b);
-        for (from, over) in [
-            (random(), false),
-            (*PEER, false),
-            (other, true),
-            (*PEER, false),
-        ] {
-            b.e.direct(from, 0, DirectContent::JoinRefused { group });
-            assert_eq!(failed(&b), over);
-        }
-        assert!(b.e.st.joining.is_empty());
+        b.e.direct(random(), 0, DirectContent::JoinRefused { group });
+        assert!(!failed(&b) && b.e.st.joining.contains_key(&group));
+        b.e.direct(other, 0, DirectContent::JoinRefused { group });
+        assert!(failed(&b) && b.e.st.joining.is_empty());
+        b.e.direct(*PEER, 0, DirectContent::JoinRefused { group });
+        assert!(!failed(&b));
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
+        assert!(b.e.st.groups.get(&group).is_none_or(|gr| !gr.accepted));
     }
 
     #[tokio::test]
     async fn the_members_of_a_group_say_who_they_are() {
         let mut b = Bench::new("people");
         let me = b.e.me();
-        let g = group(&mut b, *PEER, &[me]);
+        let g = group(&mut b, random(), &[*PEER, me]);
         b.e.st.display_name = "Zoe".into();
         let shown = Arc::new(picture(9));
         let says = |name: &str, picture: &Arc<Vec<u8>>, hello| DirectContent::Member {
@@ -1052,10 +1129,17 @@ mod tests {
             failed(&b);
             b.e.command(Command::LeaveGroup(g));
             assert!(!failed(&b));
+            // one who runs the group gives that up first
+            let told = waiting(&mut b, other);
+            assert_eq!(told.len(), 1 + usize::from(two));
             assert!(matches!(
-                waiting(&mut b, other)[..],
-                [DirectContent::GroupLeave { group }] if group == g
+                told[..],
+                [.., DirectContent::GroupLeave { group }] if group == g
             ));
+            if let [DirectContent::GroupChanged(delta), _] = &told[..] {
+                assert_eq!(delta.admins.iter().filter(|a| a.active).count(), 1);
+                assert_eq!(admins::rank(&delta.admins, &me), None);
+            }
         }
     }
 

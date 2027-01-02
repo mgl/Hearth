@@ -130,7 +130,7 @@ impl Bench {
         from: IdentityKey,
         content: &[u8],
     ) -> Tagged {
-        let message = key.encrypt(g, from, content);
+        let message = key.encrypt(g, from, content).unwrap();
         let tag = key.taggers(&message)(&self.e.me()).tag(&self.e.id.public);
         Tagged { message, tag }
     }

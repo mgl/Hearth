@@ -183,7 +183,7 @@ fn encryption() {
     members.add(from.public, &own.distribution(group, &to.public));
     let mut sent = Vec::with_capacity(TEXT + 1);
     case("group_encrypt", TEXT, |_| {
-        let message = own.encrypt(group, from.public, &text);
+        let message = own.encrypt(group, from.public, &text).unwrap();
         let tag = own.taggers(&message)(&to.public).tag(&to.public);
         sent.push(Tagged { message, tag });
     });

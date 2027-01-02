@@ -388,3 +388,89 @@ async fn a_message_is_forwarded_only_where_one_may_write() {
     c.all[ANN].e.group_content(g, eve, now_millis(), forged, &g);
     assert!(c.message(ANN, &[9; 16]).is_none());
 }
+
+/// The sender key that Ann has of this name, if any.
+fn chain(c: &Club, key: &GroupId) -> Option<u32> {
+    let own = c.all[ANN].e.st.own_keys.get(key);
+    own.map(|own| own.key.chain_id)
+}
+
+#[tokio::test]
+async fn who_leaves_a_group_takes_no_key_of_a_channel_with_them() {
+    let mut c = Club::new("gone-key").await;
+    c.channel("staff", only(&[HELPER]), Access::Everyone).await;
+    let state = c.state(ANN).unwrap();
+    let key = state.key_of(state.channel("staff").unwrap());
+    c.says(ANN, "staff", "to Bob").await;
+    c.says(ANN, "general", "to all").await;
+    let (staff, general) = (chain(&c, &key), chain(&c, &c.g));
+    assert!(staff.is_some() && general.is_some());
+    let (group, member) = (c.g, c.id(BOB));
+    c.does(ANN, Command::RemoveGroupMember { group, member })
+        .await;
+    // Eve has the new secret of the group, and no key of the channel
+    assert_eq!(chain(&c, &key), None);
+    assert_eq!(chain(&c, &c.g), general, "all who stay read it");
+    c.says(ANN, "staff", "to nobody").await;
+    assert!(chain(&c, &key).is_some_and(|new| Some(new) != staff));
+    // back without the role, he is given none
+    let members = vec![member];
+    c.does(ANN, Command::AddGroupMembers { group, members })
+        .await;
+    c.says(ANN, "staff", "still to nobody").await;
+    let hers = c.all[ANN].device();
+    let own = &c.all[ANN].e.st.own_keys[&key];
+    assert!(!own.gone && own.sent_to.is_empty());
+    assert!(c.texts(BOB).is_empty());
+    assert!(!c.all[BOB].e.st.group_keys.has(&key, &hers));
+}
+
+#[tokio::test]
+async fn a_key_that_someone_took_away_seals_nothing_once_a_member_does_not_read_it() {
+    let mut c = Club::new("gone-later").await;
+    c.channel("staff", only(&[HELPER]), Access::Everyone).await;
+    c.give(HELPER, EVE, true).await;
+    let state = c.state(ANN).unwrap();
+    let key = state.key_of(state.channel("staff").unwrap());
+    c.says(ANN, "staff", "to both").await;
+    let staff = chain(&c, &key);
+    let (group, member) = (c.g, c.id(BOB));
+    c.does(ANN, Command::RemoveGroupMember { group, member })
+        .await;
+    assert_eq!(
+        chain(&c, &key),
+        staff,
+        "Eve reads it, and nobody else is there"
+    );
+    assert!(c.all[ANN].e.st.own_keys[&key].gone);
+    c.says(ANN, "staff", "to Eve").await;
+    assert_eq!(chain(&c, &key), staff);
+    // Tom comes, and has the secret of the group
+    let members = vec![c.id(TOM)];
+    c.does(ANN, Command::AddGroupMembers { group, members })
+        .await;
+    assert_eq!(chain(&c, &key), None);
+    c.says(ANN, "staff", "to Eve again").await;
+    assert!(!c.all[ANN].e.st.own_keys[&key].gone);
+    assert_eq!(c.texts(EVE).last(), Some(&"to Eve again"));
+}
+
+#[tokio::test]
+async fn who_leaves_without_a_key_takes_none() {
+    let mut c = Club::new("gone-without").await;
+    c.channel("staff", only(&[HELPER]), Access::Everyone).await;
+    let state = c.state(ANN).unwrap();
+    let key = state.key_of(state.channel("staff").unwrap());
+    c.says(ANN, "staff", "to Bob").await;
+    let staff = chain(&c, &key);
+    // Eve never read it
+    let (group, member) = (c.g, c.id(EVE));
+    c.does(ANN, Command::RemoveGroupMember { group, member })
+        .await;
+    assert!(!c.all[ANN].e.st.own_keys[&key].gone);
+    // so Tom, who comes and does not read it either, changes nothing
+    let members = vec![c.id(TOM)];
+    c.does(ANN, Command::AddGroupMembers { group, members })
+        .await;
+    assert_eq!(chain(&c, &key), staff);
+}

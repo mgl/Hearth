@@ -58,8 +58,11 @@ operator lets it in (`crates/server/src/members.rs`, `conn/door.rs`).
 - A store that makes no sense is kept as `store.damaged`, and the relay
   starts empty. One that cannot be read stops the start.
 - The keys of the QUIC endpoint derive from the certificate's, so a relay that
-  starts again resets the connections of before, and the clients reconnect
-  within seconds.
+  starts again resets the connections of before at their next packet. An app
+  that is sending reconnects within a second. One that only listens sends a
+  keep-alive every 15 s, which is what its traffic at rest costs, so it is back
+  15 s after a crash at most. A relay that is stopped closes its connections,
+  and the apps reconnect at once.
 
 ## Several relays
 

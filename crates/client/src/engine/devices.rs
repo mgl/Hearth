@@ -5,9 +5,28 @@
 
 use super::*;
 
-/// Before asking a second time for the devices of someone the relay does not
-/// know. Later ones are left to maintenance.
-const RECORD_RETRY: Duration = Duration::from_secs(1);
+/// Before asking again for the devices or the keys of someone the relay does
+/// not have them of, in seconds: they have just joined, or their relay
+/// crashed before it kept them and they bring them back once they notice,
+/// within [`clos_proto::KEEP_ALIVE_SECS`]. Later ones are left to
+/// maintenance.
+const ASK_AGAIN: [u64; 4] = [1, 5, 5, 6];
+
+/// What the relay has, asked again a few times while it answers that it has
+/// nothing. No answer at all ends it: the connection is gone, and the next
+/// one asks.
+pub(super) async fn ask_again<T, F>(mut ask: impl FnMut() -> F) -> Option<T>
+where
+    F: Future<Output = Option<Option<T>>>,
+{
+    let mut answer = ask().await;
+    for wait in ASK_AGAIN {
+        let Some(None) = answer else { break };
+        rt::sleep(Duration::from_secs(wait)).await;
+        answer = ask().await;
+    }
+    answer.flatten()
+}
 /// How long we take the relay's word that it keeps our list, in ms: it forgets
 /// one that nobody asks for, long after.
 const RECORD_AGAIN_MS: u64 = 24 * 3600 * 1000;
@@ -214,12 +233,7 @@ impl Engine {
         }
         let (net, tx) = (self.anon.clone(), self.internal_tx.clone());
         rt::spawn(async move {
-            let mut data = get_record(&net, &person).await;
-            if data.is_none() {
-                // someone who has just joined: theirs may be on its way
-                rt::sleep(RECORD_RETRY).await;
-                data = get_record(&net, &person).await;
-            }
+            let data = ask_again(|| record_answer(&net, &person)).await;
             let _ = tx.send(Internal::Devices(person, data));
         });
     }
@@ -303,10 +317,15 @@ impl Engine {
 /// What the relay keeps for `person`. Nothing for an ID that is the one of
 /// nobody: there is nowhere to ask.
 async fn get_record(net: &Net, person: &IdentityKey) -> Option<Vec<u8>> {
+    record_answer(net, person).await.flatten()
+}
+
+/// The record of `person` if the relay answers, which it may not have.
+async fn record_answer(net: &Net, person: &IdentityKey) -> Option<Option<Vec<u8>>> {
     let (req, slot) = (transfer::next_req(), record_slot(person)?);
     let ask = ClientMsg::GetRecord { req, slot };
     match net.request(req, ask, Duration::from_secs(8)).await {
-        Some(ServerMsg::Record { data, .. }) => data,
+        Some(ServerMsg::Record { data, .. }) => Some(data),
         _ => None,
     }
 }
@@ -977,7 +996,9 @@ pub(super) mod tests {
             for answer in answers {
                 let (req, token) = match asked.recv().await.unwrap() {
                     ClientMsg::PutRecord { req, token, .. } => (req, token.is_some()),
-                    ClientMsg::GetRecord { req, .. } => (req, false),
+                    ClientMsg::GetRecord { req, .. } | ClientMsg::FetchBundle { req, .. } => {
+                        (req, false)
+                    }
                     m => panic!("{m:?}"),
                 };
                 tokens.push(token);
@@ -1163,8 +1184,123 @@ pub(super) mod tests {
         assert!(!b.e.devices_cost);
     }
 
+    #[tokio::test]
+    async fn our_devices_go_once_both_connections_are_back() {
+        let mut b = Bench::new("devices-back");
+        let welcome = |kept: bool| NetEvent::Connected {
+            one_time_remaining: 100,
+            signed_prekey: kept.then_some([0; 32]),
+            pass: None,
+            max_file: MAX_FILE,
+            keep_messages: 2_592_000,
+            keep_files: 2_592_000,
+            waking: Default::default(),
+            name: String::new(),
+            tcp: false,
+            standing: None,
+        };
+        let puts = async |b: &mut Bench| {
+            let asked = b.relay_asked().await;
+            let put = |m: &ClientMsg| matches!(m, ClientMsg::PutRecord { .. });
+            asked.iter().filter(|m| put(m)).count()
+        };
+        b.online();
+        assert_eq!(puts(&mut b).await, 1);
+        let version = b.e.st.own_devices.version();
+        b.e.internal(Internal::DevicesKept(version));
+        // the relay has them: the signed-in connection changes nothing
+        b.e.net_event(welcome(true));
+        assert_eq!(puts(&mut b).await, 0);
+        // the anonymous connection came back first and could not pay
+        b.e.internal(Internal::DevicesNotKept);
+        b.e.net_event(welcome(true));
+        assert_eq!(puts(&mut b).await, 1);
+        assert!(!b.e.publish_again, "once");
+        b.e.net_event(welcome(true));
+        assert_eq!(puts(&mut b).await, 0);
+        // or took a relay that lost everything to have them still
+        let token = Token {
+            nonce: random(),
+            mac: random(),
+        };
+        b.e.wallet.put_back(vec![token]);
+        b.e.net_event(welcome(false));
+        assert_eq!(puts(&mut b).await, 1);
+        // not over a connection that is not there
+        b.e.internal(Internal::DevicesKept(version));
+        b.e.anon_event(NetEvent::Offline {
+            retry_in_ms: Some(0),
+            reason: String::new(),
+        });
+        b.e.internal(Internal::DevicesNotKept);
+        b.e.net_event(welcome(false));
+        assert_eq!(puts(&mut b).await, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_the_relay_lacks_is_asked_again_a_few_times() {
+        // what it answers each time, and when it was asked
+        let asked = async |answers: &[Option<Option<u8>>]| {
+            let (start, mut at) = (tokio::time::Instant::now(), Vec::new());
+            let mut answers = answers.iter();
+            let ask = || {
+                at.push(start.elapsed().as_secs());
+                let answer = *answers.next().expect("asked once more");
+                async move { answer }
+            };
+            (ask_again(ask).await, at)
+        };
+        let (nothing, gone) = (Some(None), None);
+        assert_eq!(asked(&[Some(Some(7))]).await, (Some(7), vec![0]));
+        assert_eq!(asked(&[gone]).await, (None, vec![0]), "no connection");
+        let then = [nothing, nothing, Some(Some(7))];
+        assert_eq!(asked(&then).await, (Some(7), vec![0, 1, 6]));
+        let then = [nothing, gone];
+        assert_eq!(asked(&then).await, (None, vec![0, 1]), "it went");
+        // then it is left to maintenance
+        assert_eq!(asked(&[nothing; 5]).await, (None, vec![0, 1, 6, 11, 17]));
+        let last = [nothing, nothing, nothing, nothing, Some(Some(7))];
+        assert_eq!(asked(&last).await.0, Some(7));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_record_is_read_from_the_relay() {
+        let answer = async |w: Wallet| record_answer(&w.anon, &[1; 32]).await;
+        let there = |req| ServerMsg::Record {
+            req,
+            data: Some(vec![7]),
+        };
+        assert_eq!(
+            answered(vec![there], 0, answer).await.0,
+            Some(Some(vec![7]))
+        );
+        let none = |req| ServerMsg::Record { req, data: None };
+        assert_eq!(answered(vec![none], 0, answer).await.0, Some(None));
+        let other = |req| ServerMsg::RecordStored { req };
+        assert_eq!(answered(vec![other], 0, answer).await.0, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keys_are_asked_of_the_relay() {
+        let fetch = async |w: Wallet| {
+            let keys = crate::engine::relay::fetch_bundle(&w.anon, 5, [1; 32]).await;
+            keys.map(|k| k.is_some())
+        };
+        let there = |req| {
+            let b = Bench::new("keys-asked");
+            let bundle = PrekeyBundle {
+                key: b.e.id.key().clone(),
+                signed_prekey: b.e.st.prekeys.signed_prekey(&b.e.id),
+                one_time: None,
+            };
+            let bundle = Some(Box::new(bundle));
+            ServerMsg::Bundle { req, bundle }
+        };
+        assert_eq!(answered(vec![there], 0, fetch).await.0, Some(true));
+        let none = |req| ServerMsg::Bundle { req, bundle: None };
+        assert_eq!(answered(vec![none], 0, fetch).await.0, Some(false));
+        let other = |req| ServerMsg::RecordStored { req };
+        assert_eq!(answered(vec![other], 0, fetch).await.0, None);
         let get = async |w: Wallet| get_record(&w.anon, &[1; 32]).await;
         let there = |req| ServerMsg::Record {
             req,

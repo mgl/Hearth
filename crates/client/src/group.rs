@@ -154,7 +154,8 @@ impl GroupEdit {
                 known
             }
             Self::Admin { member, on } => {
-                if *on && s.bot(member).is_some() {
+                // a bot runs a group only if nobody else is left to
+                if *on && s.bot(member).is_some() && s.heir(by) != Some(*member) {
                     return false;
                 }
                 // an administrator may step down, not the last one
@@ -162,7 +163,12 @@ impl GroupEdit {
                     true => !on && s.active().count() > 1,
                     false => s.overrules(by, member) && s.members.contains(member),
                 };
-                may && s.set_admin(*member, *on)
+                let changed = may && s.set_admin(*member, *on);
+                if changed && !on {
+                    // a link may name them: whoever joins by it asks them
+                    s.link = s.link.map(|_| random());
+                }
+                changed
             }
             Self::AddChannel(name) => {
                 let new = !name.is_empty()
@@ -409,7 +415,14 @@ impl Group {
             return false;
         }
         if !state.respects(&self.state, &from) {
-            self.early.retain(|(f, _)| *f != from);
+            // of two that wait from one sender, the later one
+            let theirs = self.early.iter().position(|(f, _)| *f == from);
+            if let Some(i) = theirs {
+                if !state.follows(&self.early[i].1) {
+                    return false;
+                }
+                self.early.remove(i);
+            }
             if self.early.len() == EARLY_MAX {
                 self.early.remove(0);
             }
@@ -423,6 +436,15 @@ impl Group {
             .retain(|(n, _)| *n > known || twice && *n == known);
         self.update(state);
         true
+    }
+
+    /// The administrator whose change we lack, for which the state that `from`
+    /// sent waits: the first who made more changes there than we know of.
+    pub fn lacks(&self, from: &IdentityKey) -> Option<IdentityKey> {
+        let (_, waiting) = self.early.iter().find(|(f, _)| f == from)?;
+        let mut both = waiting.admins.iter().zip(&self.state.admins);
+        let (newer, _) = both.find(|(is, was)| is.id == was.id && is.changes > was.changes)?;
+        Some(newer.id).filter(|id| id != from)
     }
 
     /// Whether the state just received lacks changes of ours.
@@ -613,6 +635,28 @@ mod tests {
         assert!(g.no_room_for(&ANN, &longer));
         does(&mut g, [(longer, false), (GroupEdit::Remove(*EVE), true)]);
         assert!(!g.no_room_for(&ANN, &name("x")));
+    }
+
+    #[test]
+    fn a_link_does_not_outlive_the_role_of_who_it_may_name() {
+        let mut g = group();
+        let link = |g: &Group| g.state.link;
+        does(&mut g, [(admin(*BOB, true), true)]);
+        assert_eq!(link(&g), None, "there was none");
+        does(&mut g, [(GroupEdit::Link(Some([7; 16])), true)]);
+        does(
+            &mut g,
+            [(admin(*EVE, true), true), (admin(*EVE, true), false)],
+        );
+        assert_eq!(link(&g), Some([7; 16]), "nobody lost the role");
+        does(&mut g, [(admin(*EVE, false), true)]);
+        let after = link(&g);
+        assert!(after.is_some() && after != Some([7; 16]));
+        assert!(
+            g.edit(&BOB, admin(*BOB, false)),
+            "nor the one who gives it up"
+        );
+        assert!(link(&g).is_some() && link(&g) != after);
     }
 
     #[test]
@@ -1030,10 +1074,11 @@ mod tests {
     fn a_bot_is_marked_once_and_forgotten_as_it_goes() {
         let bots = |g: &Group| g.state.bots.iter().map(|b| b.id).collect::<Vec<_>>();
         let reads_all = |bot, reads_all| GroupEdit::Bot { bot, reads_all };
-        let mut g = group();
+        let (mut g, dan) = (group(), random());
         does(
             &mut g,
             [
+                (GroupEdit::Add(vec![dan]), true),
                 (GroupEdit::AddBots(vec![*BOB, *EVE]), true),
                 (GroupEdit::AddBots(vec![*BOB]), false),
                 (GroupEdit::AddBots(vec![*ANN]), false),
@@ -1046,6 +1091,53 @@ mod tests {
         assert_eq!(bots(&g), [*BOB, *EVE]);
         does(&mut g, [(GroupEdit::Remove(*BOB), true)]);
         assert_eq!(bots(&g), [*EVE]);
+        // with nobody else to run the group, a bot does, as a person would
+        does(
+            &mut g,
+            [
+                (GroupEdit::Remove(dan), true),
+                (GroupEdit::AddBots(vec![*BOB]), true),
+                (admin(*BOB, true), false),
+                (admin(*EVE, true), true),
+            ],
+        );
+        assert_eq!(bots(&g), [*BOB]);
+        assert!(g.state.rank(&EVE).is_some(), "the first of them");
+    }
+
+    #[test]
+    fn of_two_states_that_wait_from_one_sender_the_later_is_kept() {
+        let mut g = group();
+        does(&mut g, [(admin(*BOB, true), true)]);
+        let (mut bob, first) = (g.clone(), g.state.clone());
+        // Bob makes two changes of what Ann has yet to tell
+        does(&mut g, [(name("hers"), true)]);
+        bob.state = g.state.clone();
+        let mut his = Vec::new();
+        for called in ["one", "two"] {
+            assert!(bob.edit(&BOB, name(called)));
+            his.push(bob.state.clone());
+        }
+        for order in [[0, 1], [1, 0]] {
+            let mut eve = Group::new(first.clone(), *ANN, true);
+            for i in order {
+                assert!(!eve.receive(&EVE, *BOB, his[i].clone()));
+                assert_eq!(eve.lacks(&BOB), Some(*ANN), "her change, that Bob built on");
+            }
+            assert_eq!(eve.early.len(), 1);
+            assert!(eve.receive(&EVE, *ANN, g.state.clone()));
+            assert_eq!(eve.state.name, "two");
+            assert_eq!(eve.lacks(&BOB), None, "nothing waits");
+        }
+        // a state that no change of someone else explains asks nobody
+        let (mut was, mut odd) = (first.clone(), first);
+        was.admins[1].active = false;
+        odd.admins[1].changes = 9;
+        let mut eve = Group::new(was, *ANN, true);
+        assert!(!eve.receive(&EVE, *BOB, odd));
+        assert_eq!(eve.early.len(), 1);
+        assert_eq!(eve.lacks(&BOB), None, "no change but his own");
+        assert_eq!(eve.lacks(&ANN), None, "she sent nothing");
     }
 
     #[test]

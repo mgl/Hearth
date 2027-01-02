@@ -21,7 +21,7 @@ use clos_proto::{KEM_CIPHERTEXT, OneTimePrekey, PrekeyBundle, PublicKey, Signatu
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 use std::collections::BTreeMap;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const HANDSHAKE_CONTEXT: &[u8] = b"hearth-handshake-v1";
 const SPK_CONTEXT: &[u8] = b"hearth-signed-prekey-v3";
@@ -174,18 +174,16 @@ fn associated_data(initiator: &IdentityKey, responder: &IdentityKey) -> Vec<u8> 
 /// `KDF(F || DH(EK, SPK) [|| DH(EK, OPK)] || SS)`, as in PQXDH, salted with
 /// the handshake (see [`transcript`]) where the spec salts with zeros: the
 /// session key is bound to all that both sides saw.
-fn derive_sk(dhs: &[[u8; 32]], ss: &[u8; 32], transcript: &[u8; 32]) -> [u8; 32] {
+fn derive_sk(dhs: &[[u8; 32]], ss: &[u8; 32], transcript: &[u8; 32]) -> Zeroizing<[u8; 32]> {
     let mut ikm = Vec::with_capacity(32 * (dhs.len() + 2));
     ikm.extend_from_slice(&[0xffu8; 32]);
     for d in dhs {
         ikm.extend_from_slice(d);
     }
     ikm.extend_from_slice(ss);
-    let mut okm = [0u8; 32];
-    hkdf(transcript, &ikm, b"hearth-pqxdh-v2", &mut okm);
-    let sk = okm[..].try_into().unwrap();
+    let mut sk = Zeroizing::new([0u8; 32]);
+    hkdf(transcript, &ikm, b"hearth-pqxdh-v2", sk.as_mut());
     ikm.zeroize();
-    okm.zeroize();
     sk
 }
 
@@ -219,7 +217,7 @@ fn handshake_message(transcript: &[u8; 32]) -> Vec<u8> {
 }
 
 pub struct InitiatorResult {
-    pub sk: [u8; 32],
+    pub sk: Zeroizing<[u8; 32]>,
     pub ad: Vec<u8>,
     pub header: PrekeyHeader,
 }
@@ -256,7 +254,7 @@ pub fn initiate(me: &Identity, bundle: &PrekeyBundle) -> Result<InitiatorResult>
 pub struct ResponderResult {
     /// Who started the session, proved.
     pub initiator: IdentityKey,
-    pub sk: [u8; 32],
+    pub sk: Zeroizing<[u8; 32]>,
     pub ad: Vec<u8>,
     pub spk: XKeyPair,
 }
@@ -409,8 +407,8 @@ mod tests {
         assert_ne!(ad, associated_data(&[2; 32], &[1; 32]));
         let (t, other) = (random::<32>(), random::<32>());
         let sk = derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32], &t);
-        assert_ne!(sk, [0; 32]);
-        assert_ne!(sk, [1; 32]);
+        assert_ne!(*sk, [0; 32]);
+        assert_ne!(*sk, [1; 32]);
         assert_ne!(sk, derive_sk(&[[1; 32], [2; 32]], &[9; 32], &t));
         assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [4; 32]], &[9; 32], &t));
         assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[8; 32], &t));

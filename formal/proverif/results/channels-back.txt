@@ -1,0 +1,5 @@
+RESULT not attacker(s2[]) is true.
+RESULT not attacker(s3[]) is true.
+RESULT not attacker(s1[]) is false.
+RESULT not event(Read(s1[])) is false.
+RESULT not event(Read(s2[])) is false.

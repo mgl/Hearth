@@ -83,8 +83,9 @@ admins have the same rights over the group and its members, but over each
 other the oldest decides: an admin can remove, or take the role from, only
 those who became admins after them. If two admins change the group at the same
 moment, both changes are kept; where they contradict each other, the one of
-the older admin holds. When the last admin leaves, the next member takes over,
-so a group always has one.
+the older admin holds. An admin who leaves gives the role up first; when the
+last one leaves, the next member takes over. An admin who simply stops using
+Clos stays on the list: an older one can take the role back.
 
 ## Invite with a link
 
@@ -97,4 +98,5 @@ Whether they get the last messages is [for the admins to choose](#members).
 Anyone who gets hold of the link can use it, so send it as you would a key.
 An admin can replace it, or remove it, and the old one stops working. It also
 changes when an admin removes someone from the group, so that they cannot come
-back with it.
+back with it, and when an admin loses the role. If Clos says that a link may
+not have led to the group you meant, ask whoever gave it to you.

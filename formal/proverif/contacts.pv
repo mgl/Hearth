@@ -1,0 +1,147 @@
+(* Contacts: an ID that comes in a link or is typed, and the number that
+   two people compare.
+
+   Code: crates/client/src/api/links.rs (Invite: the ID, a name, a relay
+   and the hash of its certificate), crates/client/src/engine/people.rs
+   (add_contact, ensure_contact, set_verified, peer_profile),
+   crates/crypto/src/safety.rs (safety_number), crates/app/src/app/dialogs/
+   people.rs (the number on the screen, and the switch under it),
+   crates/client/src/engine/devices.rs (speaker, learn, devices_answer).
+
+   Alice and Bob each have a root, whose public half is their ID, and one
+   device that it lists. Each is given the ID of the other: in a link, or
+   typed. Mallory is the relay, and whatever the link went through: she
+   reads it and puts another in its place, with an ID of her own. From
+   then on the ID that someone has is their contact: they ask the relay
+   for its devices, take a list only if that ID signed it, write to the
+   devices on it, and take as said by the contact what one of them signs
+   for them (the sessions of pqxdh.pv, where a message is taken only from
+   who sent it and by whom it was sent to: here a signature that names
+   whom it is for, and one ML-KEM key a device).
+
+   The number is a hash of each of the two IDs, the smaller first
+   (safety_number): the same for both, whoever computes it. It covers
+   nothing else: no device, no list, no relay, no name. Alice and Bob
+   read theirs to each other (a channel that Mallory hears and cannot
+   speak on), and each marks the contact as verified if they are the
+   same.
+
+   Properties, for a contact marked as verified:
+     1. what one takes as said by the contact was said by the other, for
+        them;
+     2. what one writes to the contact stays secret: it goes to keys of
+        the other, and no one else's;
+     3. the contact is the other, who has one's own ID for contact.
+   For a contact that is not (expected to fail: the link is Mallory's):
+     4. the contact is the other;
+     5. what one writes to the contact stays secret.
+
+   Variant link-seen: Mallory reads the link and cannot change it (it was
+   shown on a screen, or sent where she only listens). Expected: 4 and 5
+   hold. What she has of it is the ID: she can ask the relay for the
+   devices, and write to its owner as anyone who has the ID can.
+
+   Mutants: m-no-compare (the contact is marked whatever number the
+   other reads), m-one-id (the number is made of Alice's ID alone: Bob
+   knows he has hers, she does not know she has his), m-list-unsigned (the
+   devices of a contact are those the relay says).
+
+   Left out: the ID as a point of the curve and the ID of a device under
+   its root (signature.pv, devices.pv); the name in a link, which is shown
+   with a mark of doubt until the contact is verified; the relay in a
+   link, which a profile without one joins: the relay is Mallory here in
+   any case, and what a relay learns is not a matter for this model; the
+   60 digits as digits (a hash here: finding another ID with the same 30
+   digits takes about 10^30 tries, which a symbolic model does not count);
+   links that join a group (groups.pv has what the secret of a group
+   gives). *)
+
+free rA, rB: sigkey [private].     (* the roots of Alice and Bob *)
+free dA, dB: sigkey [private].     (* their devices *)
+free kA, kB: kemsk [private].
+free aloud_a, aloud_b: channel [private].  (* what each reads to the other *)
+free shown: channel [private].     (* a link that Mallory cannot change *)
+(* what each writes to a verified contact, and to one that is not *)
+free sureA, sureB, unsureA, unsureB: bitstring [private].
+const ctx_list, ctx_say, info_to, none, alice, bob: bitstring.
+fun dev(verkey, kempk): bitstring [data].
+
+(* safety_number: the halves of the two IDs, the smaller ID first, so the
+   same number for both *)
+fun safety(verkey, verkey): bitstring.
+equation forall a: verkey, b: verkey; safety(a, b) = safety(b, a).
+fun half(verkey): bitstring.
+
+(* one's ID, then the contact *)
+event Added(verkey, verkey).
+event Shows(verkey, verkey).
+event Verified(verkey, verkey).
+(* who says, to whom, what *)
+event Says(verkey, verkey, bitstring).
+(* who hears, from whom, what *)
+event Heard(verkey, verkey, bitstring).
+event HeardUnsure(verkey, verkey, bitstring).
+
+query me: verkey, x: verkey, m: bitstring;
+  event(Heard(me, x, m)) ==> event(Says(x, me, m));
+  attacker(sureA);
+  attacker(sureB);
+  event(Verified(me, x)) ==> event(Shows(x, me));
+  event(Added(me, x)) ==> x = vk(rA) || x = vk(rB);
+  attacker(unsureA);
+  attacker(unsureB);
+  event(Heard(vk(rA), x, m));
+  event(Heard(vk(rB), x, m));
+  event(HeardUnsure(me, x, m)).
+
+(* the number that who looks at the contact x sees *)
+letfun seen(who: bitstring, id: verkey, x: verkey) =
+  safety(id, x).   (*-m-one-id*)
+(*+m-one-id
+  if who = alice then half(id) else half(x).
+*)
+
+(* the devices of the contact x, as the relay or a claim gives them *)
+let Reach(id: verkey, x: verkey, sure: bool, what: bitstring) =
+  in(c, (a: bitstring, sig: bitstring));
+  if checksig(x, (ctx_list, a), sig) = true then   (*-m-list-unsigned*)
+  let dev(dk: verkey, kk: kempk) = a in
+  ( new r: bitstring;
+    out(c, (kemct(kk, r), aead(hkdf(kemss(r), v2b(dk), info_to), none, what))) )
+  | ( in(c, (m: bitstring, s: bitstring));
+      if checksig(dk, (ctx_say, id, m), s) = true then
+      if sure then (event Heard(id, x, m)) else (event HeardUnsure(id, x, m)) ).
+
+let Person(who: bitstring, r: sigkey, d: sigkey, k: kemsk, mine: channel,
+           theirs: channel, sure: bitstring, unsure: bitstring) =
+  let id = vk(r) in
+  (* what the relay keeps for who has the ID *)
+  out(c, (dev(vk(d), kempub(k)), sign(r, (ctx_list, dev(vk(d), kempub(k))))));
+  (* the link *)
+  out(c, id);
+  (*+link-seen
+  (out(shown, id)) |
+  *)
+  in(c, x: verkey);        (*-link-seen*)
+  (*+link-seen
+  in(shown, x: verkey);
+  if x <> id then
+  *)
+  event Added(id, x);
+  ( (* the device says to the contact what it is asked to *)
+    ! in(c, m: bitstring);
+      event Says(id, x, m);
+      out(c, sign(d, (ctx_say, x, m)))
+  ) | Reach(id, x, false, unsure)
+  | ( let n = seen(who, id, x) in
+      event Shows(id, x);
+      out(c, n);
+      ( out(mine, n)
+      | ( in(theirs, y: bitstring);
+          if y = n then    (*-m-no-compare*)
+          event Verified(id, x);
+          Reach(id, x, true, sure) ) ) ).
+
+process
+  Person(alice, rA, dA, kA, aloud_a, aloud_b, sureA, unsureA)
+  | Person(bob, rB, dB, kB, aloud_b, aloud_a, sureB, unsureB)

@@ -1,0 +1,10 @@
+RESULT event(Served(id,m)) ==> event(Accepted(id)) is true.
+RESULT event(Granted(id,b)) ==> event(Accepted(id)) is false.
+RESULT event(Accepted(id)) ==> event(Asked(id)) is true.
+RESULT event(Accepted(id)) ==> id = vk(ikA[]) || id = vk(ikE[]) is true.
+RESULT event(Entered(n)) ==> event(Granted(id,blind(n,r))) || event(Granted(id,hashed(n))) is true.
+RESULT event(ServedLate(id,m)) ==> event(Accepted(id)) && id ≠ vk(ikE[]) is true.
+RESULT event(GrantedLate(id,b)) ==> event(Accepted(id)) && id ≠ vk(ikE[]) is true.
+RESULT event(EnteredLate(n)) ==> event(GrantedLate(id,blind(n,r))) || event(GrantedLate(id,hashed(n))) is true.
+RESULT event(EnteredLate(n)) ==> event(AliceEnters(n)) is true.
+RESULT not event(Done) is false.

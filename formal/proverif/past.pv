@@ -1,0 +1,81 @@
+(* The last messages of a group, given to who joins it.
+
+   Code: give_past and past in crates/client/src/engine/past.rs, Said in
+   crates/client/src/content.rs, let_in_group in
+   crates/client/src/engine/groups.rs, Group::by in
+   crates/client/src/group.rs.
+
+   A newcomer has no key to what was said before (groups.pv: Dave). If the
+   group says so (GroupState::past), the administrator who lets them in sends
+   them a copy of the last messages of the channels that they read
+   (DirectContent::Past), in the session between the two: for each, who
+   wrote it, where, and what. The newcomer takes them only from the one who
+   let them in, while that one runs the group, and shows them as given by
+   that one (MessageView::given). Nothing in a copy comes from its author:
+   no tag, no signature.
+
+   Ann runs the group; Bob wrote p1 in a channel for all and p2 in one that
+   newcomers do not read, and Ann took both as his (groups.pv). Dave joins,
+   let in by Ann. Nina joins too, and is malicious, as is Eve, a member; the
+   relay is the attacker.
+
+   Properties:
+     - Dave holds a message as given only by Ann, who let him in;
+     - and as written by whom she says, which is true of what Ann gives;
+     - p2, of a channel that Nina does not read, stays secret from her;
+       p1 does not: it is given to her on purpose (expected false).
+
+   Variants:
+     - past-off: the group gives nothing to who joins (GroupEdit::Past):
+       p1 stays secret from Nina too.
+     - ann-malicious: Ann gives Dave a message that Bob never wrote, under
+       his name. The second property fails, as the code says: only who
+       gave them vouches for them.
+
+   Mutants: m-anyone-gives (Dave takes the past from any member: Eve writes
+   it), m-all-channels (Ann gives what was said in every channel). *)
+
+type id.
+free ann, bob, dave, nina, eve: id.
+const past, general, staff: bitstring.
+free p1, p2: bitstring [private].
+
+(* The session of a member with Ann, or with Dave. *)
+fun session(id, id): key [private].
+
+event Wrote(id, bitstring, bitstring).          (* author, channel, text *)
+event Shown(id, id, bitstring, bitstring).      (* given by, author, channel, text *)
+
+query by: id, a: id, ch: bitstring, m: bitstring;
+  event(Shown(by, a, ch, m)) ==> by = ann;
+  event(Shown(by, a, ch, m)) ==> event(Wrote(a, ch, m));
+  attacker(p2);
+  attacker(p1);
+  event(Shown(by, a, ch, m)).
+
+(* give_past: to whoever she lets in, what they read *)
+let Ann(to: id) =
+  event Wrote(bob, general, p1);
+  event Wrote(bob, staff, p2);
+  out(c, aead(session(to, ann), past, (bob, general, p1)))  (*-past-off*) (*-m-all-channels*)
+(*+past-off
+  0
+*)
+(*+m-all-channels
+  out(c, aead(session(to, ann), past, ((bob, general, p1), (bob, staff, p2))))
+*)
+  .
+
+(* past: only from who let us in (Group::by) *)
+let Dave(let_in: id) =
+  in(c, (from: id, x: bitstring));
+  if from = let_in then  (*-m-anyone-gives*)
+  let (a: id, ch: bitstring, m: bitstring) = open(session(dave, from), past, x) in
+  event Shown(from, a, ch, m).
+
+process
+  out(c, (session(nina, ann), session(eve, ann), session(dave, eve), session(dave, nina)));
+(*+ann-malicious
+  out(c, session(dave, ann));
+*)
+  ( Ann(dave) | Ann(nina) | Dave(ann) )

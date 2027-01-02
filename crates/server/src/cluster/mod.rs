@@ -336,14 +336,16 @@ pub enum Request {
     FetchBundle {
         identity: IdentityKey,
     },
-    /// Upload tokens for `identity`.
+    /// Upload tokens for `identity`, or `entries` to a private relay.
     Grant {
         identity: IdentityKey,
         blinded: Vec<[u8; 32]>,
+        entries: bool,
     },
-    /// Spend upload tokens, already checked.
+    /// Spend upload tokens, or `entries`, already checked.
     Spend {
         nonces: Vec<[u8; 32]>,
+        entries: bool,
     },
     /// Keep what another owner of `identity` holds.
     Keep {

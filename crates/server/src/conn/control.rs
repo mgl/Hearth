@@ -153,10 +153,7 @@ impl<'a> Control<'a> {
                 if me.standing().is_none() {
                     return self.refuse(req, ErrorCode::BadRequest);
                 }
-                let (shared, id) = (self.shared.clone(), me.identity);
-                let grant = move || shared.members.grant(&id, &blinded);
-                let granted = tokio::task::spawn_blocking(grant).await;
-                let granted = granted.unwrap_or(Err(ErrorCode::Internal));
+                let granted = front::grant_tokens(self.shared, me.identity, blinded, true).await;
                 let tokens = |Grant { evaluated, proof }| ServerMsg::Tokens {
                     req,
                     evaluated,
@@ -370,7 +367,7 @@ impl<'a> Control<'a> {
             return Err(ErrorCode::NetworkLimit);
         }
         blinded.truncate(taken);
-        let granted = front::grant_tokens(self.shared, me.identity, blinded).await;
+        let granted = front::grant_tokens(self.shared, me.identity, blinded, false).await;
         let got = granted.as_ref().map_or(0, |g| g.evaluated.len());
         networks.untake_tokens(self.client.network, taken.saturating_sub(got), now);
         granted

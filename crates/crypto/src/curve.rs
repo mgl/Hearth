@@ -9,9 +9,11 @@
 //! * [`SigningKey`] signs with such a number as RFC 8032 says, so that what
 //!   checks any Ed25519 signature checks these.
 //! * The public keys of honest people are in the subgroup of prime order.
-//!   Nothing here refuses the others: a point with a part of small order is
-//!   moved and multiplied like any other, and gives whoever made it a key
-//!   that is of no use against anyone else.
+//!   The eight points of small order are no keys, nor are bytes that RFC 8032
+//!   does not write for a point ([`point`]): every check of a signature
+//!   refuses them, whatever the library. A point with a part of small order
+//!   beside one of prime order is moved and multiplied like any other, and
+//!   gives whoever made it a key that is of no use against anyone else.
 
 use crate::backend::sha512;
 use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
@@ -26,8 +28,47 @@ pub fn scalar(parts: &[&[u8]]) -> Scalar {
     Scalar::from_bytes_mod_order_wide(&Zeroizing::new(sha512(parts)))
 }
 
-fn point(bytes: &[u8; 32]) -> Option<EdwardsPoint> {
-    CompressedEdwardsY(*bytes).decompress()
+/// The eight points that, added to themselves eight times at most, give the
+/// neutral one, as RFC 8032 writes them. A key that is one of them would have
+/// signatures that anyone can make.
+const SMALL: [[u8; 32]; 8] = {
+    let mut all = [[0; 32]; 8];
+    // the neutral point, and the one of order 2
+    all[0][0] = 1;
+    all[1] = [0xff; 32];
+    all[1][0] = 0xec;
+    all[1][31] = 0x7f;
+    // order 4: all[2] is zeros
+    all[3][31] = 0x80;
+    // order 8
+    all[4] = [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x05,
+    ];
+    all[5] = all[4];
+    all[5][31] |= 0x80;
+    all[6] = [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0x7a,
+    ];
+    all[7] = all[6];
+    all[7][31] |= 0x80;
+    all
+};
+
+/// Whether `bytes` are one of the eight points of small order, as RFC 8032
+/// writes them.
+pub fn small(bytes: &[u8; 32]) -> bool {
+    SMALL.contains(bytes)
+}
+
+/// The point that `bytes` are, if they are what RFC 8032 writes for a point
+/// and that point is not one of small order: the only bytes that are a key.
+pub fn point(bytes: &[u8; 32]) -> Option<EdwardsPoint> {
+    let point = CompressedEdwardsY(*bytes).decompress()?;
+    (point.compress().0 == *bytes && !small(bytes)).then_some(point)
 }
 
 /// `key + by·G`, if `key` is a point.
@@ -174,6 +215,45 @@ mod tests {
         // all 64 bytes of SHA-512("clos"), modulo the order of the curve
         let whole = "da7941800452e84e788d94cd9b80204e2d89208e59de027968dd2a77233d3408";
         assert_eq!(scalar(&[b"hearth"]).to_bytes().to_vec(), hex(whole));
+    }
+
+    #[test]
+    fn the_points_of_small_order_are_the_eight_of_the_curve() {
+        use curve25519_dalek::constants::EIGHT_TORSION;
+        let all = EIGHT_TORSION.map(|p| p.compress().0);
+        for bytes in all {
+            assert!(small(&bytes) && point(&bytes).is_none());
+        }
+        assert!(SMALL.iter().all(|s| all.contains(s)));
+        // with one of them added, a key is still one
+        let key = EdwardsPoint::mul_base(&scalar(&[b"a"]));
+        assert!(point(&key.compress().0).is_some());
+        for part in &EIGHT_TORSION[1..] {
+            let mixed = (key + part).compress().0;
+            assert!(!small(&mixed) && point(&mixed).is_some());
+        }
+    }
+
+    #[test]
+    fn points_of_small_order_and_points_written_otherwise_give_no_key() {
+        let by = scalar(&[b"by"]);
+        // the neutral point; the same with the sign of its x, which is 0;
+        // the same with p added to its y
+        let neutral: [u8; 32] = std::array::from_fn(|i| u8::from(i == 0));
+        let mut signed = neutral;
+        signed[31] = 0x80;
+        let mut above = [0xff; 32];
+        (above[0], above[31]) = (0xee, 0x7f);
+        // y = 3 is on the curve, and so is p + 3
+        let three: [u8; 32] = std::array::from_fn(|i| if i == 0 { 3 } else { 0 });
+        let mut three_above = [0xff; 32];
+        (three_above[0], three_above[31]) = (0xf0, 0x7f);
+        assert!(point(&three).is_some());
+        assert_eq!(moved(&three, &by).map(|_| ()), Some(()));
+        for none in [neutral, signed, above, three_above] {
+            assert!(point(&none).is_none(), "{none:02x?}");
+            assert_eq!((moved(&none, &by), times(&none, &by)), (None, None));
+        }
     }
 
     #[test]

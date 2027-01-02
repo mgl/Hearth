@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 /// The oldest one that opens.
-pub const FIRST: u8 = 18;
+pub const FIRST: u8 = 19;
 
 /// A state with one of each, as a map gives its entries in no set order.
 fn filled() -> State {
@@ -56,7 +56,8 @@ fn filled() -> State {
     st.contacts.insert(other, contact);
     join(&mut st, "a", id, [3; 32]);
     let (key, sent_to) = (OwnSenderKey::generate(), [other].into());
-    st.own_keys.insert(id, OwnGroupKey { key, sent_to });
+    let gone = false;
+    st.own_keys.insert(id, OwnGroupKey { key, sent_to, gone });
     st.joining.insert(id, [other].into());
     st.blocked.insert([8; 32], "Eve".into());
     st.push_history(message(1, Some(outgoing().view)));
@@ -114,7 +115,7 @@ fn filled() -> State {
     };
     st.pending_plain.insert(other, [plain].into());
     let mut key = OwnSenderKey::generate();
-    let m = key.encrypt(id, me.public, b"later");
+    let m = key.encrypt(id, me.public, b"later").unwrap();
     let tagger = key.taggers(&m)(&other);
     let envelope = PendingEnvelope {
         payload: vec![1],

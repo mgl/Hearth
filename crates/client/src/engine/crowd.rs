@@ -118,11 +118,19 @@ impl Engine {
             return self.group_state(from, state);
         }
         // made from a state that we never had
+        self.ask_group(g, from);
+    }
+
+    /// Ask `whom`, who changed a group, for all of it, as it is.
+    pub(super) fn ask_group(&mut self, g: GroupId, whom: IdentityKey) {
+        let Some(gr) = self.st.groups.get(&g) else {
+            return;
+        };
         let now = Instant::now();
         self.asked.retain(|_, at| now - *at < ASK_EVERY);
-        if gr.state.members.contains(&from) && !self.asked.contains_key(&(g, from)) {
-            self.asked.insert((g, from), now);
-            self.send_direct(from, DirectContent::WhichGroup { group: g }, None);
+        if gr.state.members.contains(&whom) && !self.asked.contains_key(&(g, whom)) {
+            self.asked.insert((g, whom), now);
+            self.send_direct(whom, DirectContent::WhichGroup { group: g }, None);
         }
     }
 

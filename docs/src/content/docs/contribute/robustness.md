@@ -108,12 +108,16 @@ relay's entry point.
 
 [formal/](https://github.com/mgl/clos/blob/main/formal/README.md) models the
 protocols in ProVerif: signatures, PQXDH, the Double Ratchet, sealed envelopes,
-groups, files, calls, devices and the record of their list, upload tokens and signing in to the relay. `scripts/formal.sh` proves
+groups, their changes, channels, links and bots, files, calls, devices, their
+lists and the record of them, contacts, upload tokens and the entries of a
+private relay, its door, signing in to the relay, waking, the links of a
+cluster, updates, and profiles and backups on disk. `scripts/formal.sh` proves
 each model, its scenarios and its mutants, and compares what ProVerif answers
 with `formal/proverif/results`; `CLOS_BLESS=1` records them again. A mutant
 drops one check that the code makes, and must break a property. CI
 ([formal.yml](https://github.com/mgl/clos/blob/main/.github/workflows/formal.yml))
-runs them on changes to `crates/crypto` or to the models, and every week.
+runs them on changes to the models or to the code that they name, and every
+week: a model that names another file adds it to the paths of that workflow.
 
 ```bash
 scripts/formal.sh            # all of them, a few minutes on four cores

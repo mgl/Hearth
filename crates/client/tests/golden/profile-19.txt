@@ -313,6 +313,7 @@ struct Outgoing
 struct OwnGroupKey
   key: OwnSenderKey
   sent_to: [[u8; 32]]
+  gone: bool
 
 struct OwnSenderKey
   chain_id: u32

@@ -1,0 +1,3 @@
+RESULT event(TakenUpload(n)) ==> event(EvaluatedUpload(blind(n,r))) || event(EvaluatedUpload(hashed(n))) is false.
+RESULT event(TakenEntry(n)) ==> event(EvaluatedEntry(blind(n,r))) || event(EvaluatedEntry(hashed(n))) is false.
+RESULT not event(Done) is false.

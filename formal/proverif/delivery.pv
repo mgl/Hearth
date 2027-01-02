@@ -1,0 +1,112 @@
+(* Who is no stranger to a recipient, and what wakes a device that is away.
+
+   Code: crates/proto/src/lib.rs (Pass, Recipient, WakeAddress, WakeKey),
+   crates/client/src/engine/guard.rs (welcome, pass_for, new_pass),
+   engine/people.rs (block), engine/waking.rs (set_wake),
+   crates/server/src/store.rs (Share::pass, the `stranger` mark of a queued
+   message), crates/server/src/cluster/owner.rs (deliver: `wakes`, signal),
+   crates/server/src/wake.rs (Service::signature, ask, seal).
+
+   Bob draws a pass at random, tells the relay, signed in, and gives it to
+   those he welcomes (contacts and members of his groups), inside messages
+   sealed for them: here a channel that nobody else reads. Whoever sends to
+   Bob shows it or not, on an anonymous connection. The relay keeps the
+   messages that come without it in a small place of their own, and asks
+   the push service to wake Bob's device only for one that comes with it.
+   The push service takes a request for an address only if it is signed
+   with the key that the address was made for (RFC 8292): the app asks for
+   its address with the key of the relay.
+
+   The relay is honest here, and so is the push service; the attacker is
+   anyone else: it sends what it likes to Bob through the relay, knows the
+   address of Bob's device at the push service and the key of the relay
+   that it checks with, and has relays of its own. In phase 1 it is also
+   Eve, who had Bob's pass as a contact: Bob has blocked her, and drawn
+   another.
+
+   Properties:
+   1. the relay marks a message as that of someone known to Bob only if
+      someone to whom Bob gave the pass that counts then sent it; once she
+      is blocked, what Eve sends is a stranger's;
+   2. the push service wakes Bob's device only when the relay asked, and the
+      relay asks only for such a message: a stranger wakes nobody.
+
+   What the relay learns from the pass: that the sender is one of those Bob
+   welcomes, not which one (they all show the same; seal-privacy.pv has the
+   rest). It knows the pass, and can mark or wake as it likes. What the
+   push service learns: that this relay wakes this address, and when; the
+   content is the same byte each time, sealed for the device (RFC 8291). It
+   can wake the device by itself, which then connects and finds nothing.
+
+   Left out: the limits of rate; that a pass is the same for all contacts,
+   so that one of them can give it away (Bob then draws another only if he
+   blocks someone); the signature of a request to the push service, which
+   names the service and a time but not the address: it is sent to that
+   service alone, over TLS, which is not modelled.
+
+   Mutants: m-keep-pass (no new pass when someone is blocked),
+   m-wake-strangers (the relay wakes for any message), m-no-vapid (the
+   address is not made for the key of the relay). *)
+
+free wk: sigkey [private].          (* the relay's key for push services: wake.key *)
+free pass0: bitstring [private].    (* Bob's pass at first; Eve, a contact, has it in phase 1 *)
+free pass1: bitstring [private].    (* the one he draws when he blocks her *)  (*-m-keep-pass*)
+free address: bitstring.            (* of Bob's device at the push service *)
+free alice: channel [private].      (* Alice's anonymous connection to the relay *)
+const ctx_vapid, one: bitstring.
+
+event SentKnown(bitstring).
+event SentKnownLate(bitstring).
+event Known(bitstring).
+event KnownLate(bitstring).
+event Asked(bitstring, bitstring).
+event Woken(bitstring).
+event Done.
+
+query m: bitstring, a: bitstring;
+  event(Known(m)) ==> event(SentKnown(m));
+  event(KnownLate(m)) ==> event(SentKnownLate(m));
+  event(Woken(a)) ==> event(Asked(a, m));
+  event(Asked(a, m)) ==> event(SentKnown(m)) || event(SentKnownLate(m));
+  event(Done).
+
+(* owner.rs, deliver: the mark, and whether to wake *)
+let Relay(late: bool, pass: bitstring, from: channel) =
+  ! in(from, (shown: bitstring, wake: bool, m: bitstring));
+    if shown = pass then (
+      if late then event KnownLate(m) else event Known(m);
+      if wake then
+      event Asked(address, m);
+      out(c, (address, sign(wk, (ctx_vapid, address))))
+    )
+    (*+m-wake-strangers
+    else (
+      if wake then
+      event Asked(address, m);
+      out(c, (address, sign(wk, (ctx_vapid, address))))
+    )
+    *)
+    .
+
+(* The push service, for an address that was made for the key vk(wk). *)
+let PushService =
+  ! in(c, (=address, signed: bitstring));
+    if checksig(vk(wk), (ctx_vapid, address), signed) = true then   (*-m-no-vapid*)
+    event Woken(address);
+    event Done.
+
+(* Alice, whom Bob welcomes, before and after. *)
+let Alice(late: bool, pass: bitstring) =
+  ! new m: bitstring;
+    if late then event SentKnownLate(m) else event SentKnown(m);
+    out(alice, (pass, true, m)).
+
+process
+  (*+m-keep-pass
+  let pass1 = pass0 in
+  *)
+  out(c, vk(wk));
+  ( PushService
+  | Alice(false, pass0) | Relay(false, pass0, alice) | Relay(false, pass0, c)
+  | phase 1; ( out(c, pass0)
+             | Alice(true, pass1) | Relay(true, pass1, alice) | Relay(true, pass1, c) | PushService) )

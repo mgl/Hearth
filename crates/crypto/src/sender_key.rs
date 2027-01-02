@@ -14,7 +14,7 @@
 
 use crate::identity::IdentityKey;
 use crate::prims::{
-    hmac256, open_with_message_key, pad, random, seal_with_message_key, sha256, unpad,
+    hmac256, open_with_message_key, pad, random, same, seal_with_message_key, sha256, unpad,
 };
 use crate::ratchet::kdf_ck;
 use crate::{CryptoError, Result};
@@ -27,16 +27,43 @@ pub type GroupId = [u8; 16];
 const MAX_FORWARD: u32 = 2000;
 const MAX_SKIPPED: usize = 500;
 const CHAINS_PER_SENDER: usize = 2;
+/// No message has this number: the one after it could not be counted. A
+/// chain that comes to it has ended.
+const LAST: u32 = u32::MAX;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
 pub struct SenderKeyDistribution {
+    #[zeroize(skip)]
     pub group: GroupId,
+    #[zeroize(skip)]
     pub chain_id: u32,
+    #[zeroize(skip)]
     pub iteration: u32,
     pub chain_key: [u8; 32],
     /// Proves to this reader who writes. No other reader has it.
     pub reader_key: [u8; 32],
 }
+
+/// Which chain it is of, and no key.
+impl std::fmt::Debug for SenderKeyDistribution {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (group, chain, iteration) = (&self.group, self.chain_id, self.iteration);
+        write!(
+            f,
+            "SenderKeyDistribution({group:02x?}, {chain}, {iteration}, ..)"
+        )
+    }
+}
+
+impl PartialEq for SenderKeyDistribution {
+    fn eq(&self, other: &Self) -> bool {
+        let of = |d: &Self| (d.group, d.chain_id, d.iteration);
+        let keys = |d: &Self| [d.chain_key, d.reader_key].concat();
+        of(self) == of(other) && same(&keys(self), &keys(other))
+    }
+}
+
+impl Eq for SenderKeyDistribution {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupMessage {
@@ -132,15 +159,24 @@ impl OwnSenderKey {
         }
     }
 
+    /// Whether the chain has given all its keys: [`Self::encrypt`] makes no
+    /// more message, and another key is to be made in its place.
+    pub fn ended(&self) -> bool {
+        self.iteration == LAST
+    }
+
     /// `plaintext` from `sender`, one of our devices, to those who are given a
     /// tag with it ([`Self::taggers`]): others who have the chain do not take
-    /// it.
+    /// it. [`CryptoError::Internal`] once the chain has [`Self::ended`].
     pub fn encrypt(
         &mut self,
         group: GroupId,
         sender: IdentityKey,
         plaintext: &[u8],
-    ) -> GroupMessage {
+    ) -> Result<GroupMessage> {
+        if self.ended() {
+            return Err(CryptoError::Internal);
+        }
         let (next, mut mk) = kdf_ck(&self.chain_key);
         self.chain_key = next;
         let iteration = self.iteration;
@@ -148,13 +184,13 @@ impl OwnSenderKey {
         let ad = aad(&group, &sender, self.chain_id, iteration);
         let ciphertext = seal_with_message_key(&mk, &ad, &pad(plaintext, 64));
         mk.zeroize();
-        GroupMessage {
+        Ok(GroupMessage {
             group,
             sender,
             chain_id: self.chain_id,
             iteration,
             ciphertext,
-        }
+        })
     }
 
     /// For each reader of `m`, which this key made.
@@ -210,8 +246,12 @@ fn step(
         key: chain.reader_key,
         message: m.digest(),
     };
-    if ours.tag(me) != *tag {
+    if !same(&ours.tag(me), tag) {
         return Err(CryptoError::BadSignature);
+    }
+    // before anything changes
+    if m.iteration == LAST {
+        return Err(CryptoError::Malformed);
     }
     let ad = m.aad();
     let mut mk = if m.iteration < chain.iteration {
@@ -246,7 +286,13 @@ pub struct GroupKeyStore {
 }
 
 impl GroupKeyStore {
+    /// Take the chain that `sender` gave us. One that has ended already, in
+    /// which no message could be read, is left out: what `sender` writes
+    /// next finds no key, as if none had come.
     pub fn add(&mut self, sender: IdentityKey, d: &SenderKeyDistribution) {
+        if d.iteration == LAST {
+            return;
+        }
         let v = self.chains.entry((d.group, sender)).or_default();
         if let Some(existing) = v.iter().find(|c| c.chain_id == d.chain_id) {
             // never let a re-sent distribution rewind an existing chain
@@ -322,7 +368,7 @@ mod tests {
         reader: &IdentityKey,
         text: &[u8],
     ) -> Tagged {
-        let message = own.encrypt(group, from, text);
+        let message = own.encrypt(group, from, text).unwrap();
         let tag = own.taggers(&message)(reader).tag(reader);
         Tagged { message, tag }
     }
@@ -345,6 +391,105 @@ mod tests {
         assert!(bob.decrypt(&BOB, &forged).is_err());
         let ok = to(&mut own, g, alice, &BOB, b"ok");
         assert_eq!(bob.decrypt(&BOB, &ok).unwrap(), b"ok");
+    }
+
+    /// A key as it is after `sent` messages.
+    fn after(own: &OwnSenderKey, sent: u32) -> OwnSenderKey {
+        OwnSenderKey {
+            iteration: sent,
+            ..own.clone()
+        }
+    }
+
+    /// A chain holds the messages 0 to 2^32 - 2: the number after the last
+    /// one is still a number.
+    #[test]
+    fn a_chain_ends_before_its_numbers_do() {
+        let (g, alice) = ([3u8; 16], [1u8; 32]);
+        let mut own = after(&OwnSenderKey::generate(), LAST - 1);
+        let mut bob = GroupKeyStore::default();
+        bob.add(alice, &own.distribution(g, &BOB));
+        assert!(!own.ended());
+        let last = to(&mut own, g, alice, &BOB, b"last");
+        assert_eq!(last.message.iteration, LAST - 1);
+        assert_eq!(bob.decrypt(&BOB, &last).unwrap(), b"last");
+        assert_eq!(bob.decrypt(&BOB, &last), Err(CryptoError::Duplicate));
+        // the key writes no more, and does not change
+        assert!(own.ended());
+        let key = own.chain_key;
+        assert_eq!(own.encrypt(g, alice, b"x"), Err(CryptoError::Internal));
+        assert_eq!((own.chain_key, own.iteration), (key, LAST));
+        // nobody takes a chain in which nothing can be read
+        let mut carol = GroupKeyStore::default();
+        carol.add(alice, &own.distribution(g, &BOB));
+        assert!(!carol.has(&g, &alice));
+        carol.add(alice, &after(&own, LAST - 1).distribution(g, &BOB));
+        assert!(carol.has(&g, &alice));
+    }
+
+    /// A message that claims the number that none has, with a good tag, as
+    /// who has the key of the chain could make: refused, and nothing changes.
+    #[test]
+    fn a_message_with_a_number_that_none_has_is_refused() {
+        let (g, alice) = ([3u8; 16], [1u8; 32]);
+        let own = OwnSenderKey::generate();
+        let mut bob = GroupKeyStore::default();
+        for start in [LAST - 1, LAST - MAX_FORWARD, 0] {
+            bob.add(alice, &after(&own, start).distribution(g, &BOB));
+            let message = GroupMessage {
+                group: g,
+                sender: alice,
+                chain_id: own.chain_id,
+                iteration: LAST,
+                ciphertext: vec![0; 80],
+            };
+            let tag = own.taggers(&message)(&BOB).tag(&BOB);
+            let claimed = Tagged { message, tag };
+            let chain = &bob.chains[&(g, alice)][0];
+            let before = (chain.iteration, chain.chain_key, chain.skipped.len());
+            assert_eq!(bob.decrypt(&BOB, &claimed), Err(CryptoError::Malformed));
+            // by itself too, without the copy that the store works on
+            let mut chain = bob.chains[&(g, alice)][0].clone();
+            assert_eq!(
+                step(&mut chain, &BOB, &claimed),
+                Err(CryptoError::Malformed)
+            );
+            let now = (chain.iteration, chain.chain_key, chain.skipped.len());
+            assert_eq!(now, before);
+            bob.remove_sender(&alice);
+        }
+    }
+
+    #[test]
+    fn what_is_printed_of_a_chain_has_no_key() {
+        let own = OwnSenderKey::generate();
+        let given = own.distribution([3; 16], &BOB);
+        let printed = format!("{given:?}");
+        assert!(printed.contains(&given.chain_id.to_string()), "{printed}");
+        for key in [given.chain_key, given.reader_key] {
+            let digits = format!("{:?}", &key[..4]);
+            assert!(
+                !printed.contains(digits.trim_matches(['[', ']'])),
+                "{printed}"
+            );
+        }
+        assert_eq!(given, own.distribution([3; 16], &BOB));
+        let others = [
+            own.distribution([4; 16], &BOB),
+            own.distribution([3; 16], &[9; 32]),
+            after(&own, 1).distribution([3; 16], &BOB),
+            OwnSenderKey {
+                chain_key: [0; 32],
+                ..own.clone()
+            }
+            .distribution([3; 16], &BOB),
+            OwnSenderKey {
+                chain_id: own.chain_id ^ 1,
+                ..own.clone()
+            }
+            .distribution([3; 16], &BOB),
+        ];
+        assert!(others.iter().all(|other| *other != given));
     }
 
     #[test]
@@ -553,7 +698,7 @@ mod tests {
         let mut own = OwnSenderKey::generate();
         let mut bob = GroupKeyStore::default();
         bob.add(alice, &own.distribution(g, &BOB));
-        let message = own.encrypt(g, alice, b"to both");
+        let message = own.encrypt(g, alice, b"to both").unwrap();
         let tagger = own.taggers(&message)(&BOB);
         let [one, other] = [laptop, phone].map(|d| tagger.tag(&d));
         assert_ne!(one, other);
@@ -564,7 +709,7 @@ mod tests {
         assert_eq!(read(&laptop, other), Err(CryptoError::BadSignature));
         assert_eq!(read(&laptop, one).unwrap(), b"to both");
         assert_ne!(
-            own.taggers(&own.clone().encrypt(g, alice, b"to both"))(&BOB).tag(&laptop),
+            own.taggers(&own.clone().encrypt(g, alice, b"to both").unwrap())(&BOB).tag(&laptop),
             one
         );
     }

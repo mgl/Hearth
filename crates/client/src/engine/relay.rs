@@ -205,9 +205,17 @@ impl Engine {
                 if one_time_remaining < MIN_ONE_TIME || signed_prekey.is_none() {
                     self.upload_one_time();
                 }
+                // The anonymous connection may have come back first: it could
+                // then not pay for our list of devices, or took the relay to
+                // have it still.
+                let again = std::mem::take(&mut self.publish_again);
+                if self.anon_connected && (again || !self.devices_kept(now_millis())) {
+                    self.publish_devices();
+                }
             }
             NetEvent::Outside { name, state } => self.not_let_in(&name, state),
             NetEvent::TurnedAway(code) => self.turned_away_at_door(code),
+            NetEvent::EntriesDoubted => self.entries_doubted(),
             NetEvent::Msg(m) => self.server_msg(*m),
         }
     }
@@ -239,6 +247,7 @@ impl Engine {
                 self.st.outbox.iter_mut().for_each(|o| o.sent = false);
             }
             NetEvent::Msg(m) => self.server_msg(*m),
+            NetEvent::EntriesDoubted => self.entries_doubted(),
             NetEvent::Connecting { .. }
             | NetEvent::Rtt(_)
             | NetEvent::Pins
@@ -483,20 +492,8 @@ impl Engine {
         let req = self.st.alloc_req();
         let (net, tx) = (self.anon.clone(), self.internal_tx.clone());
         rt::spawn(async move {
-            let r = net
-                .request(
-                    req,
-                    ClientMsg::FetchBundle {
-                        req,
-                        identity: peer,
-                    },
-                    Duration::from_secs(8),
-                )
-                .await;
-            let bundle = match r {
-                Some(ServerMsg::Bundle { bundle, .. }) => bundle,
-                _ => None,
-            };
+            let ask = || fetch_bundle(&net, req, peer);
+            let bundle = super::devices::ask_again(ask).await;
             let _ = tx.send(Internal::Bundle(peer, bundle));
         });
     }
@@ -552,5 +549,18 @@ impl Engine {
                 error = e
             )),
         }
+    }
+}
+
+/// The keys of `peer` if the relay answers, which it may not have.
+pub(super) async fn fetch_bundle(
+    net: &Net,
+    req: u32,
+    identity: IdentityKey,
+) -> Option<Option<Box<PrekeyBundle>>> {
+    let fetch = ClientMsg::FetchBundle { req, identity };
+    match net.request(req, fetch, Duration::from_secs(8)).await {
+        Some(ServerMsg::Bundle { bundle, .. }) => Some(bundle),
+        _ => None,
     }
 }

@@ -1,0 +1,8 @@
+RESULT Weak secret pw is false.
+RESULT not attacker_p1(diary[]) is true.
+RESULT event(Opened(v,b)) ==> event(Saved(v,b)) || event(BackedUp(v,b)) is true.
+RESULT event(PageRead(b,m)) ==> event(PageSaved(b,m)) is false.
+RESULT event(Restored(v,b)) ==> event(BackedUp(v,b)) is true.
+RESULT event(OpenedLate(v,b)) ==> event(SavedLate(v,b)) is false.
+RESULT event(RestoredBoth(x,y)) ==> event(WroteFile(x,y)) is false.
+RESULT not event(Done) is false.

@@ -12,11 +12,20 @@
 //! device. So both show six digits ([`check`]) that the user compares, and
 //! that nobody can choose: each device adds a number drawn at random, and the
 //! new one commits to its own before it learns the other.
+//!
+//! The digits also cover keys that each device makes for this one exchange
+//! ([`Taker`], [`give`]). What they agree on ([`CopyKey`]) seals the way to
+//! the copy of the profile: only the two devices whose digits the user
+//! compared have it, whoever else has the code. It is made of X25519 and of
+//! ML-KEM, and goes under the keys of the code too.
 
 use crate::devices::Device;
 use crate::identity::{Identity, IdentityKey};
-use crate::prims::{Aead, hkdf, random, sha256};
+use crate::prims::{Aead, KemSecret, XKeyPair, encapsulate, hkdf, random, sha256};
 use crate::{CryptoError, Result};
+use clos_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
+use serde::{Deserialize, Serialize};
+use serde_big_array::BigArray;
 use zeroize::Zeroizing;
 
 /// Crockford's base 32: no I, L, O or U.
@@ -144,12 +153,122 @@ pub fn commit(share: &Share) -> [u8; 32] {
     sha256(&[b"hearth-link-commit-v1", share])
 }
 
+/// The keys that a new device makes for one exchange: what is sealed for
+/// them is for it alone.
+pub struct Taker {
+    x: XKeyPair,
+    kem: KemSecret,
+}
+
+/// The public half of a [`Taker`], which the new device says first.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakerKey {
+    x: [u8; 32],
+    #[serde(with = "BigArray")]
+    kem: [u8; KEM_PUBLIC],
+}
+
+/// What the device that made the code answers a [`TakerKey`] with.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GiverKey {
+    x: [u8; 32],
+    #[serde(with = "BigArray")]
+    ct: [u8; KEM_CIPHERTEXT],
+}
+
+/// What the two devices of an exchange agree on, and nobody else has,
+/// whoever has the code: it seals what the main one gives the new one.
+pub struct CopyKey(Zeroizing<[u8; 32]>);
+
+impl Taker {
+    pub fn generate() -> Self {
+        Self {
+            x: XKeyPair::generate(),
+            kem: KemSecret::generate(),
+        }
+    }
+
+    pub fn public(&self) -> TakerKey {
+        TakerKey {
+            x: self.x.public,
+            kem: self.kem.public(),
+        }
+    }
+
+    /// The key shared with the device that answered `giver`.
+    pub fn key(&self, giver: &GiverKey) -> Result<CopyKey> {
+        let dh = Zeroizing::new(self.x.dh(&giver.x)?);
+        let ss = Zeroizing::new(self.kem.decapsulate(&giver.ct));
+        Ok(CopyKey::new(&dh, &ss, &self.public(), giver))
+    }
+}
+
+/// Answer the keys of a new device: what to tell it, and the key shared with
+/// it then.
+pub fn give(taker: &TakerKey) -> Result<(GiverKey, CopyKey)> {
+    let x = XKeyPair::generate();
+    let dh = Zeroizing::new(x.dh(&taker.x)?);
+    let (ct, ss) = encapsulate(&taker.kem)?;
+    let ss = Zeroizing::new(ss);
+    let giver = GiverKey { x: x.public, ct };
+    let key = CopyKey::new(&dh, &ss, taker, &giver);
+    Ok((giver, key))
+}
+
+/// What the digits say of the keys of an exchange.
+fn exchanged(taker: &TakerKey, giver: &GiverKey) -> [u8; 32] {
+    let said: [&[u8]; 5] = [
+        b"hearth-link-keys-v1",
+        &taker.x,
+        &taker.kem,
+        &giver.x,
+        &giver.ct,
+    ];
+    sha256(&said)
+}
+
+impl CopyKey {
+    fn new(dh: &[u8; 32], ss: &[u8; 32], taker: &TakerKey, giver: &GiverKey) -> Self {
+        let mut ikm = Zeroizing::new([0u8; 64]);
+        ikm[..32].copy_from_slice(dh);
+        ikm[32..].copy_from_slice(ss);
+        let mut key = Zeroizing::new([0; 32]);
+        let salt = exchanged(taker, giver);
+        hkdf(&salt, ikm.as_ref(), b"hearth-link-v1 copy", key.as_mut());
+        Self(key)
+    }
+
+    pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
+        let nonce = random::<NONCE>();
+        let mut body = plain.to_vec();
+        Aead::new(&self.0).seal(nonce, &[], &mut body);
+        [nonce.as_slice(), &body].concat()
+    }
+
+    pub fn open(&self, sealed: &[u8]) -> Result<Vec<u8>> {
+        let (nonce, body) = sealed
+            .split_first_chunk::<NONCE>()
+            .ok_or(CryptoError::Malformed)?;
+        Aead::new(&self.0).open_to_vec(*nonce, &[], body)
+    }
+}
+
 /// The six digits that both devices show, in two groups: the same on both
-/// only if each heard the other. `new` is the share of `device`, `main` that
-/// of the device that made the code, whose ID is `root`.
-pub fn check(root: &IdentityKey, device: &Device, new: &Share, main: &Share) -> String {
+/// only if each heard the other. `new` is the share of `device`, whose keys
+/// for this exchange are `taker`; `main` is the share of the device that made
+/// the code, whose ID is `root` and which answered `giver`.
+pub fn check(
+    root: &IdentityKey,
+    device: &Device,
+    new: &Share,
+    main: &Share,
+    taker: &TakerKey,
+    giver: &GiverKey,
+) -> String {
     let keys = device.id(root);
-    let hash = sha256(&[b"hearth-link-digits-v1", root, &keys, new, main]);
+    let exchanged = exchanged(taker, giver);
+    let said: [&[u8]; 6] = [b"hearth-link-digits-v2", root, &keys, new, main, &exchanged];
+    let hash = sha256(&said);
     let n = u64::from_be_bytes(*hash.first_chunk().expect("32 bytes")) % 1_000_000;
     format!("{:03} {:03}", n / 1000, n % 1000)
 }
@@ -158,24 +277,40 @@ pub fn check(root: &IdentityKey, device: &Device, new: &Share, main: &Share) -> 
 mod tests {
     use super::*;
 
+    fn keys(x: u8) -> (TakerKey, GiverKey) {
+        let (kem, ct) = ([x; KEM_PUBLIC], [x; KEM_CIPHERTEXT]);
+        (TakerKey { x: [x; 32], kem }, GiverKey { x: [x; 32], ct })
+    }
+
     #[test]
     fn the_digits_follow_everything_both_devices_said() {
         let (root, other): (IdentityKey, IdentityKey) = ([1; 32], [2; 32]);
         let device = Device::of(&Identity::from_seed([3; 32]).unwrap());
         let another = Device::of(&Identity::from_seed([4; 32]).unwrap());
         let (new, main): (Share, Share) = ([5; 32], [6; 32]);
-        let digits = check(&root, &device, &new, &main);
-        assert_eq!(digits, check(&root, &device, &new, &main));
+        let (taker, giver) = keys(7);
+        let digits = check(&root, &device, &new, &main, &taker, &giver);
+        assert_eq!(digits, check(&root, &device, &new, &main, &taker, &giver));
         let shape: Vec<_> = digits.chars().map(|c| c.is_ascii_digit()).collect();
         assert_eq!(shape, [true, true, true, false, true, true, true]);
-        // one chance in 166,000 each that the test fails for a real change
-        for changed in [
-            check(&other, &device, &new, &main),
-            check(&root, &another, &new, &main),
-            check(&root, &device, &main, &main),
-            check(&root, &device, &new, &new),
-            check(&root, &device, &main, &new),
-        ] {
+        // each of the keys of the exchange, alone
+        let mut keys = vec![(taker.clone(), giver.clone()); 4];
+        keys[0].0.x[0] ^= 1;
+        keys[1].0.kem[KEM_PUBLIC - 1] ^= 1;
+        keys[2].1.x[31] ^= 1;
+        keys[3].1.ct[0] ^= 1;
+        let keys = keys
+            .iter()
+            .map(|(t, g)| check(&root, &device, &new, &main, t, g));
+        // one chance in 111,000 each that the test fails for a real change
+        let changed = [
+            check(&other, &device, &new, &main, &taker, &giver),
+            check(&root, &another, &new, &main, &taker, &giver),
+            check(&root, &device, &main, &main, &taker, &giver),
+            check(&root, &device, &new, &new, &taker, &giver),
+            check(&root, &device, &main, &new, &taker, &giver),
+        ];
+        for changed in changed.into_iter().chain(keys) {
             assert_ne!(changed, digits);
         }
     }
@@ -184,15 +319,67 @@ mod tests {
     #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn the_digits_are_those_of_a_known_exchange() {
         let device = Device::of(&Identity::from_seed([3; 32]).unwrap());
-        assert_eq!(check(&[1; 32], &device, &[5; 32], &[6; 32]), "347 788");
+        let (taker, giver) = keys(7);
+        let check = |root: u8| check(&[root; 32], &device, &[5; 32], &[6; 32], &taker, &giver);
+        assert_eq!(check(1), "796 738");
         // small numbers keep their zeros: every one of 200 has 7 characters
-        let short = (0..200u8).map(|i| check(&[i; 32], &device, &[5; 32], &[6; 32]));
         let mut groups = std::collections::HashSet::new();
-        for digits in short {
+        for digits in (0..200u8).map(check) {
             assert_eq!(digits.len(), 7, "{digits}");
             groups.extend(digits.split(' ').map(str::to_string));
         }
         assert!(groups.iter().any(|g| g.starts_with('0')));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn the_two_devices_of_an_exchange_share_a_key_and_nobody_else() {
+        let taker = Taker::generate();
+        let (giver, main) = give(&taker.public()).unwrap();
+        let new = taker.key(&giver).unwrap();
+        let sealed = main.seal(b"where the copy is");
+        assert_eq!(new.open(&sealed).unwrap(), b"where the copy is");
+        assert_ne!(main.seal(b"where the copy is"), sealed, "another nonce");
+        assert!(new.open(&sealed[..NONCE - 1]).is_err());
+        let mut other = sealed.clone();
+        *other.last_mut().unwrap() ^= 1;
+        assert!(new.open(&other).is_err());
+        // another answer to the same keys, and other keys for the same answer
+        let (again, others) = give(&taker.public()).unwrap();
+        assert!(again != giver && others.open(&sealed).is_err());
+        assert!(taker.key(&again).unwrap().open(&sealed).is_err());
+        let stranger = Taker::generate();
+        assert!(stranger.public() != taker.public());
+        assert!(stranger.key(&giver).unwrap().open(&sealed).is_err());
+        // each half of the answer counts
+        let mut half = giver.clone();
+        half.x = again.x;
+        assert!(taker.key(&half).unwrap().open(&sealed).is_err());
+        let mut half = giver.clone();
+        half.ct = again.ct;
+        assert!(taker.key(&half).unwrap().open(&sealed).is_err());
+        // and what was said of the keys, whatever they give
+        let (mut said, mut answered) = (taker.public(), giver.clone());
+        said.kem[0] ^= 1;
+        let (dh, ss) = ([1; 32], [2; 32]);
+        let key = CopyKey::new(&dh, &ss, &taker.public(), &giver);
+        let sealed = key.seal(b"x");
+        assert!(CopyKey::new(&dh, &ss, &said, &giver).open(&sealed).is_err());
+        answered.x[0] ^= 1;
+        let other = CopyKey::new(&dh, &ss, &taker.public(), &answered);
+        assert!(other.open(&sealed).is_err());
+        assert!(
+            CopyKey::new(&ss, &dh, &taker.public(), &giver)
+                .open(&sealed)
+                .is_err()
+        );
+        // a point that gives the same secret to everyone is no key
+        let mut weak = giver.clone();
+        weak.x = [0; 32];
+        assert!(taker.key(&weak).is_err());
+        let mut weak = taker.public();
+        weak.x = [0; 32];
+        assert!(give(&weak).is_err());
     }
 
     #[test]

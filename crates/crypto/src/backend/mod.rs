@@ -203,6 +203,20 @@ mod cross {
             assert!(!agreed(&pk, b"msg", &sig));
         }
 
+        // a key of small order, whose signatures anyone makes: the challenge
+        // is a multiple of its order, as it always is for the neutral point
+        for torsion in EIGHT_TORSION {
+            let small = torsion.compress().0;
+            let eighth = |n: &u8| challenge(&rb, &small, &[*n]).to_bytes()[0] & 7 == 0;
+            for n in (0..=255u8).filter(eighth).take(4) {
+                assert!(!agreed(&small, &[n], &signature(rb, r)));
+            }
+        }
+        // the neutral point as a commitment: the answer alone would do
+        let neutral = EIGHT_TORSION[0].compress().0;
+        let sig = signature(neutral, challenge(&neutral, &pk, b"msg") * a);
+        assert!(!agreed(&pk, b"msg", &sig));
+
         // the neutral point and one of order 4, written in ways that RFC
         // 8032 does not write them: as a key, then as a commitment
         for second in [
@@ -218,6 +232,110 @@ mod cross {
             let sig = signature(second, challenge(&second, &pk, b"msg") * a);
             assert!(!agreed(&pk, b"msg", &sig));
         }
+    }
+
+    /// Every way to write a point that RFC 8032 does not write: a `y` that
+    /// is not below `p = 2^255 - 19`, or the sign of an `x` that is zero.
+    fn written_otherwise() -> Vec<[u8; 32]> {
+        let mut all = Vec::new();
+        // with each sign
+        for top in [0x7f, 0xff] {
+            // p + y, for the y below 19
+            for y in 0..19 {
+                let mut bytes = [0xff; 32];
+                (bytes[0], bytes[31]) = (0xed + y, top);
+                all.push(bytes);
+            }
+        }
+        // x is zero where y is 1 or -1
+        let mut one = [0; 32];
+        (one[0], one[31]) = (1, 0x80);
+        let mut minus_one = [0xff; 32];
+        minus_one[0] = 0xec;
+        all.extend([one, minus_one]);
+        all
+    }
+
+    /// No signature is taken with a key or a commitment that RFC 8032 does
+    /// not write so, by either backend, and such bytes are no key.
+    #[test]
+    fn backends_refuse_points_written_otherwise() {
+        use crate::curve::{point, scalar};
+        use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
+
+        let (r, a) = (scalar(&[b"r"]), scalar(&[b"a"]));
+        let rb = EdwardsPoint::mul_base(&r).compress().0;
+        let pk = EdwardsPoint::mul_base(&a).compress().0;
+        let mut points = 0;
+        for bytes in written_otherwise() {
+            let read = CompressedEdwardsY(bytes).decompress();
+            points += usize::from(read.is_some());
+            assert!(read.is_none_or(|p| p.compress().0 != bytes));
+            assert!(point(&bytes).is_none());
+            for n in 0..32u8 {
+                // what a key of small order would sign, and any other
+                let mut sig = [0; 64];
+                sig[..32].copy_from_slice(&rb);
+                sig[32..].copy_from_slice(&r.to_bytes());
+                assert!(!agreed(&bytes, &[n], &sig));
+                // as a commitment, with the answer that the neutral point has
+                sig[..32].copy_from_slice(&bytes);
+                sig[32..].copy_from_slice(&(scalar(&[&bytes, &pk, &[n]]) * a).to_bytes());
+                assert!(!agreed(&pk, &[n], &sig));
+            }
+        }
+        assert!(points > 20, "{points} of them are points");
+    }
+
+    /// Signatures and keys changed at random, or to the bytes of a point
+    /// that is not a key: both backends take the same ones.
+    #[test]
+    fn backends_agree_on_signatures_changed_at_random() {
+        use crate::curve::{Scalar, scalar};
+        use curve25519_dalek::constants::EIGHT_TORSION;
+        use curve25519_dalek::edwards::EdwardsPoint;
+
+        let mut special = written_otherwise();
+        special.extend(EIGHT_TORSION.map(|t| t.compress().0));
+        let (mut taken, mut refused) = (0, 0);
+        for round in 0..4000u32 {
+            let (r, a) = (scalar(&[&rnd::<32>()]), scalar(&[&rnd::<32>()]));
+            let choice = rnd::<8>();
+            let torsion = |n: u8| EIGHT_TORSION[usize::from(n % 8)];
+            // one time in four, a part of small order in the key or the
+            // commitment
+            let key = match choice[0] % 4 {
+                0 => EdwardsPoint::mul_base(&a) + torsion(choice[1]),
+                _ => EdwardsPoint::mul_base(&a),
+            };
+            let commitment = match choice[2] % 4 {
+                0 => EdwardsPoint::mul_base(&r) + torsion(choice[3]),
+                _ => EdwardsPoint::mul_base(&r),
+            };
+            let (mut pk, mut rb) = (key.compress().0, commitment.compress().0);
+            let msg = round.to_be_bytes();
+            let answer: Scalar = r + scalar(&[&rb, &pk, &msg]) * a;
+            let mut s = answer.to_bytes();
+            let at = usize::from(choice[5]);
+            match choice[4] % 8 {
+                0 => pk[at % 32] ^= 1 << (choice[6] % 8),
+                1 => rb[at % 32] ^= 1 << (choice[6] % 8),
+                2 => s[at % 32] ^= 1 << (choice[6] % 8),
+                3 => pk = special[at % special.len()],
+                4 => rb = special[at % special.len()],
+                // the number that such a key or commitment leaves to find
+                5 => (pk, s) = (special[at % special.len()], r.to_bytes()),
+                _ => {}
+            }
+            let mut sig = [0; 64];
+            sig[..32].copy_from_slice(&rb);
+            sig[32..].copy_from_slice(&s);
+            match agreed(&pk, &msg, &sig) {
+                true => taken += 1,
+                false => refused += 1,
+            }
+        }
+        assert!(taken > 500 && refused > 500, "{taken} taken");
     }
 
     /// Keys that give the same secret to everyone.

@@ -110,10 +110,14 @@ impl ClosApp {
         })
     }
 
-    /// As the relay knows this device.
-    fn own_code(&self) -> String {
+    /// This device, as the relay knows it.
+    fn own_id(&self) -> IdentityKey {
         let this = self.own_devices.iter().find(|d| d.this);
-        short_code(&this.map_or(self.me, |d| d.key))
+        this.map_or(self.me, |d| d.key)
+    }
+
+    fn own_code(&self) -> String {
+        short_code(&self.own_id())
     }
 
     /// In the place of the conversations.
@@ -350,7 +354,8 @@ impl ClosApp {
         };
         // asked with any of our devices
         let ours = self.own_devices.iter().any(|d| d.key == m.id);
-        let own = ours || code == self.own_code();
+        // by the identity: the code is what people compare, not the app
+        let own = ours || m.id == self.own_id();
         let buttons = match m.standing {
             _ if own => vec![],
             Standing::Waiting => vec![

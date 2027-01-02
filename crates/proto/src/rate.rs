@@ -100,6 +100,8 @@ const PRIOR_PERIOD: Duration = Duration::from_secs(10);
 /// quiet time after a decrease before increasing again.
 const DOWN_EVERY: Duration = Duration::from_secs(1);
 const HOLD: Duration = Duration::from_secs(2);
+/// A video goes back to the budget that filled a queue after this long.
+const TRY_AGAIN: Duration = Duration::from_secs(30);
 /// The smallest budget that keeps a video beside a voice.
 const MIN_WITH_VIDEO: u32 = MAX_WIRE + MIN_VIDEO;
 /// A first queue that is gone this soon was not ours: we send almost as much
@@ -142,6 +144,9 @@ pub struct RateControl {
     /// With video, the budget that last proved too high: close to it, the
     /// climb is slow.
     ceiling: Option<u32>,
+    /// Somewhat below the budget that a queue last came at with a video, and
+    /// when.
+    too_much: Option<(u32, Instant)>,
     /// When the video last (re)started, and how long to wait before the next
     /// try if it fails.
     video_since: Option<Instant>,
@@ -206,6 +211,7 @@ impl RateControl {
             voices: 1,
             video: false,
             ceiling: None,
+            too_much: None,
             video_since: None,
             video_retry: VIDEO_RETRY,
             video_not_before: None,
@@ -245,6 +251,7 @@ impl RateControl {
         self.allow();
         if !on {
             self.ceiling = None;
+            self.too_much = None;
             self.video_since = None;
         }
     }
@@ -356,6 +363,11 @@ impl RateControl {
                 let fresh = now.duration_since(from) < HOLD;
                 let first = self.ceiling.filter(|_| same && fresh && self.video);
                 let rate = s.delivered_bps.map(|d| d.max(first.unwrap_or(0)));
+                if self.video && !same {
+                    // a budget without a limit says nothing: then what came
+                    let below = (self.budget / 5 * 4).min(rate.map_or(u32::MAX, |d| d / 4 * 3));
+                    self.too_much = Some((below, now));
+                }
                 let delivered = rate.map_or(u32::MAX, |d| d / 20 * 17);
                 let mut lower = (self.budget / 4 * 3).min(delivered);
                 if queue_ms > QUEUE_SEVERE_MS {
@@ -431,6 +443,13 @@ impl RateControl {
                 // not further than twice what is really sent
                 if let Some(sent) = s.sent_bps {
                     limit = limit.min((2 * sent).max(MAX_WIRE + START_VIDEO));
+                }
+                // nor back at once to what filled a queue: each try is heard
+                match self.too_much {
+                    Some((b, at)) if now.duration_since(at) < TRY_AGAIN => {
+                        limit = limit.min(b);
+                    }
+                    _ => self.too_much = None,
                 }
                 if self.video_since.is_none() {
                     if self.video_not_before.is_none_or(|t| now >= t) {
@@ -689,6 +708,53 @@ mod tests {
         assert_eq!(at(3250, 180, 218_840).0, MIN_WITH_VIDEO);
         // no longer
         assert_eq!(at(4250, 180, 218_820).0, 139_500);
+    }
+
+    #[test]
+    fn a_video_does_not_go_back_at_once_to_what_filled_a_queue() {
+        // every tick from `from` to `to` ms, without a queue
+        fn climb(rc: &mut RateControl, start: Instant, from: u64, to: u64) -> u32 {
+            for ms in (from..=to).step_by(250) {
+                let s = Sample {
+                    rtt_ms: Some(10),
+                    media_sent: ms,
+                    delivered_bps: Some(300_000),
+                    ..Sample::default()
+                };
+                rc.update(start + Duration::from_millis(ms), s);
+            }
+            rc.budget()
+        }
+        let queue = |delivered| Sample {
+            rtt_ms: Some(150),
+            delivered_bps: delivered,
+            ..Sample::default()
+        };
+        let mut rc = RateControl::one_way(MAX_WIRE);
+        rc.set_video(true);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        climb(&mut rc, start, 0, 0);
+        // no limit yet: three quarters of what came
+        rc.update(at(250), queue(Some(350_000)));
+        rc.update(at(1250), queue(Some(340_000)));
+        assert_eq!(climb(&mut rc, start, 1500, 30_000), 262_500);
+        assert!(climb(&mut rc, start, 30_250, 31_250) > 270_000);
+        // then four fifths of the budget, the lower of the two
+        assert_eq!(rc.budget(), 307_588);
+        rc.update(at(40_000), queue(Some(400_000)));
+        assert_eq!(climb(&mut rc, start, 40_250, 69_750), 246_068);
+        // forgotten with the video
+        rc.set_video(false);
+        rc.set_video(true);
+        assert!(climb(&mut rc, start, 70_000, 75_000) > 400_000);
+        // without a measure of what comes, the budget alone
+        let mut rc = RateControl::new(START_WIRE);
+        rc.set_video(true);
+        climb(&mut rc, start, 0, 0);
+        rc.budget = 500_000;
+        rc.update(at(250), queue(None));
+        assert_eq!(climb(&mut rc, start, 500, 30_000), 400_000);
     }
 
     #[test]

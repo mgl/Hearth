@@ -297,6 +297,27 @@ async fn who_leaves_or_is_removed_reads_nothing_more_with_our_old_key() {
 }
 
 #[tokio::test]
+async fn who_runs_a_crowd_and_leaves_tells_all_of_it() {
+    let mut c = crowd("crowd-leave").await;
+    let (group, member) = (c.g, c.id(BOB));
+    let admin = true;
+    let name = Command::SetGroupAdmin {
+        group,
+        member,
+        admin,
+    };
+    c.does(ANN, name).await;
+    c.does(ANN, Command::LeaveGroup(group)).await;
+    // those who do not run it hear from her that she gave the role up, and
+    // take from the other that she is gone
+    for who in [BOB, EVE] {
+        assert_eq!(c.members(who), [BOB, EVE]);
+        assert_eq!(c.state(who).unwrap().active().count(), 1);
+    }
+    assert_eq!(c.state(EVE), c.state(BOB));
+}
+
+#[tokio::test]
 async fn a_crowd_hears_who_is_in_its_voice_rooms() {
     let mut c = crowd("voice").await;
     let g = c.g;

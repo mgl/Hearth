@@ -1,0 +1,4 @@
+RESULT event(Heard(k,x)) ==> event(Says(k,x)) && k = vk(d1[]) is false.
+RESULT not attacker_p1(after[]) is false.
+RESULT not event(Heard(k,x)) is false.
+RESULT not event(Wrote(x)) is false.

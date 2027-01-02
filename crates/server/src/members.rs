@@ -52,6 +52,9 @@ const TICKET: u64 = 10 * 60 * 1000;
 /// How long that device stays before its owner names it: it copies a profile
 /// meanwhile.
 const GUEST: u64 = 3600 * 1000;
+/// How long after its time a guest is seen to be over, at most: twice what
+/// `tasks::maintain` waits between two looks.
+const EXPIRY_SEEN: u64 = 30_000;
 /// Devices, tickets and guests that one member vouches for.
 const MAX_VOUCHED: usize = 2 * MAX_OWN_DEVICES;
 /// Anonymous connections that one identity opens in a day: one a minute.
@@ -214,6 +217,10 @@ impl List {
             };
             if m.of == Some(*of) && m.standing.is_in() && gone {
                 m.set(Standing::Refused, now);
+                // a device had entries, a ticket had none
+                if !m.ticket {
+                    m.left = m.changed;
+                }
                 changed.push(*id);
             }
         }
@@ -228,12 +235,14 @@ impl List {
             if id == *of || !theirs || same {
                 continue;
             }
-            let after = old.map_or(0, |m| m.changed + 1);
+            let (after, left) = old.map_or((0, 0), |m| (m.changed + 1, m.left));
             let m = Member {
                 of: Some(*of),
                 until,
                 ticket: until.is_some(),
                 changed: now.max(after),
+                // the entries from before it left stay void
+                left,
                 ..Member::new(Standing::Member, now)
             };
             self.0.insert(id, m);
@@ -259,15 +268,32 @@ impl List {
         if old.is_some_and(|m| m.standing != Standing::Waiting && m.of != Some(of)) {
             return false;
         }
-        let after = old.map_or(0, |m| m.changed + 1);
+        let (after, left) = old.map_or((0, 0), |m| (m.changed + 1, m.left));
         let m = Member {
             of: Some(of),
             until: Some(now + GUEST),
             changed: now.max(after),
+            left,
             ..Member::new(Standing::Member, now)
         };
         self.0.insert(id, m);
         true
+    }
+
+    /// The guests whose time is over leave, as a device that its owner takes
+    /// off: as of the end of their time, which every relay of a cluster
+    /// knows. Who they are.
+    fn expire(&mut self, now: u64) -> Vec<IdentityKey> {
+        let over = |m: &Member| !m.ticket && m.of.is_some() && m.standing.is_in() && !m.there(now);
+        let mut gone = Vec::new();
+        for (id, m) in self.0.iter_mut().filter(|(_, m)| over(m)) {
+            // a little after: what entered until this is seen enters again
+            let until = m.until.take().unwrap_or(now) + EXPIRY_SEEN;
+            m.set(Standing::Refused, until);
+            m.left = m.changed;
+            gone.push(*id);
+        }
+        gone
     }
 
     /// Take what another relay knows. Whether it was newer.
@@ -500,7 +526,8 @@ impl Members {
         self.entries.key(now_millis())
     }
 
-    /// Entry tokens for `id`, who is a member. Takes milliseconds.
+    /// Entry tokens for `id`, who is a member. Takes milliseconds. In a
+    /// cluster, one relay counts those of an identity (`cluster::owner`).
     pub fn grant(&self, id: &IdentityKey, blinded: &[[u8; 32]]) -> Result<Grant, ErrorCode> {
         let daily = ENTRIES_A_DAY * TOKEN_BYTES;
         let grant = self.entries.grant(*id, blinded, daily, now_millis());
@@ -526,11 +553,18 @@ impl Members {
         g.entered.is_none_or(|at| at < self.entries.renewed())
     }
 
-    /// Spend `token`: as of when it is good, if it is. Takes milliseconds.
-    pub fn enter(&self, token: Token) -> Option<u64> {
-        let (as_of, now) = (self.entries.renewed(), now_millis());
-        let good = self.entries.check(&[token], now);
-        (good.len() == 1 && self.entries.spend(&good, now)).then_some(as_of)
+    /// Whether `token` is an entry of now: as of when it is good, and what to
+    /// [`Self::spend`]. Takes milliseconds.
+    pub fn check(&self, token: Token) -> Option<(u64, [u8; 32])> {
+        let as_of = self.entries.renewed();
+        let good = self.entries.check(&[token], now_millis());
+        good.first().map(|nonce| (as_of, *nonce))
+    }
+
+    /// Spend entries that were checked; false if one was spent before. In a
+    /// cluster, one relay remembers each (`cluster::owner`).
+    pub fn spend(&self, nonces: &[[u8; 32]]) -> bool {
+        self.entries.spend(nonces, now_millis())
     }
 
     /// An anonymous connection that entered so, until [`Self::gone`].
@@ -766,8 +800,13 @@ pub fn all(shared: &Shared) -> Vec<Event> {
         .collect()
 }
 
-/// Forget those who were refused long ago, and the devices that did not stay.
+/// Forget those who were refused long ago, and the devices that did not stay:
+/// a guest who had entries loses them first.
 pub async fn forget(shared: &Arc<Shared>) {
+    let gone = shared.members.list.write().expire(now_millis());
+    if !gone.is_empty() {
+        let _ = changed(shared, gone).await;
+    }
     let old = shared.members.list.write().forget(now_millis());
     if !old.is_empty() {
         look_again(shared);
@@ -829,6 +868,7 @@ mod tests {
     use super::*;
     use crate::cluster::tests::{relays, until};
     use crate::outbox;
+    use clos_crypto::token::Request;
 
     const ADA: IdentityKey = [1; 32];
     const BOB: IdentityKey = [2; 32];
@@ -1072,6 +1112,121 @@ mod tests {
         assert!(list.forget(30 + REMEMBERED).is_empty());
         assert_eq!(list.forget(31 + REMEMBERED), [BOB]);
         assert_eq!(list.0.len(), 1, "a member stays");
+    }
+
+    #[test]
+    fn a_device_that_is_taken_off_leaves_as_a_person_does() {
+        let mut list = two();
+        list.vouch(&ADA, &[PHONE], Some(CODE), 30).unwrap();
+        assert_eq!((list.0[&PHONE].left, list.0[&CODE].left), (0, 0));
+        // the device had entries; the ticket, that nobody signs in as, had none
+        assert_eq!(list.vouch(&ADA, &[], None, 40), Ok(vec![PHONE, CODE]));
+        assert_eq!((list.0[&PHONE].left, list.0[&CODE].left), (40, 0));
+        // back on the list, those from before stay void
+        list.vouch(&ADA, &[PHONE], None, 50).unwrap();
+        assert_eq!(list.standing(&PHONE, 50), Some(Standing::Operator));
+        assert_eq!(list.0[&PHONE].left, 40);
+    }
+
+    #[test]
+    fn a_guest_whose_time_is_over_leaves_as_a_person_does() {
+        let mut list = two();
+        list.vouch(&BOB, &[TABLET], Some(CODE), 30).unwrap();
+        assert!(list.guest(PHONE, &CODE, 31));
+        assert!(list.expire(30 + GUEST).is_empty(), "it has a moment left");
+        assert_eq!(list.expire(40 + GUEST), [PHONE]);
+        let guest = &list.0[&PHONE];
+        let left = 31 + GUEST + EXPIRY_SEEN;
+        assert_eq!((guest.standing, guest.left), (Standing::Refused, left));
+        assert_eq!((guest.changed, guest.until), (left, None));
+        // once, and neither a device that stays nor a ticket
+        assert!(list.expire(u64::MAX / 2).is_empty());
+        assert_eq!((list.0[&TABLET].left, list.0[&CODE].left), (0, 0));
+        // with a new ticket it comes back, and what it had stays void
+        assert_eq!(list.forget(50 + GUEST), [CODE]);
+        list.vouch(&BOB, &[TABLET], Some(CODE), 50 + GUEST).unwrap();
+        assert!(list.guest(PHONE, &CODE, 51 + GUEST));
+        assert_eq!(list.0[&PHONE].left, left);
+    }
+
+    #[tokio::test]
+    async fn entries_are_void_once_a_device_or_a_guest_is_gone() {
+        let relays = relays(1).await;
+        let shared = &relays[0].shared;
+        set_private(shared, true).await.unwrap();
+        let network = std::net::IpAddr::from([192, 0, 2, 1]).into();
+        ask(shared, network, BOB, "Bob", "").await.unwrap();
+        decide(shared, None, BOB, Decision::Accept).await.unwrap();
+        let entry = |id| {
+            let request = Request::new(1).unwrap();
+            let key = shared.members.entry_key();
+            let grant = shared.members.grant(id, &request.blinded).ok()?;
+            request.finish(&key, &grant).ok()?.pop()
+        };
+        vouch(shared, &BOB, &[PHONE], Some(CODE)).await.unwrap();
+        let (key, held) = (shared.members.entry_key(), entry(&PHONE).unwrap());
+        assert!(shared.members.check(held.clone()).is_some());
+        // a ticket that goes changes nothing for the others
+        vouch(shared, &BOB, &[PHONE], None).await.unwrap();
+        assert_eq!(shared.members.entry_key(), key);
+        vouch(shared, &BOB, &[], None).await.unwrap();
+        assert_ne!(shared.members.entry_key(), key);
+        assert!(entry(&PHONE).is_none() && shared.members.check(held).is_none());
+
+        // a guest, whose hour ended a moment ago
+        let (key, held) = (shared.members.entry_key(), entry(&BOB).unwrap());
+        let guest = Member {
+            of: Some(BOB),
+            until: Some(now_millis() - 1),
+            ..Member::new(Standing::Member, 0)
+        };
+        shared.members.list.write().0.insert(TABLET, guest);
+        forget(shared).await;
+        assert_ne!(shared.members.entry_key(), key);
+        assert!(shared.members.check(held).is_none());
+        assert_eq!(shared.members.outside(&TABLET), Some(Outside::Refused));
+        // and nothing more the next time
+        let key = shared.members.entry_key();
+        forget(shared).await;
+        assert_eq!(shared.members.entry_key(), key);
+    }
+
+    #[tokio::test]
+    async fn an_entry_is_counted_and_spent_once_in_a_cluster() {
+        use crate::cluster::front;
+        let relays = relays(2).await;
+        let [a, b] = [0, 1].map(|i| &relays[i].shared);
+        for r in [a, b] {
+            set_private(r, true).await.unwrap();
+        }
+        let network = std::net::IpAddr::from([192, 0, 2, 1]).into();
+        ask(a, network, BOB, "Bob", "").await.unwrap();
+        decide(a, None, BOB, Decision::Accept).await.unwrap();
+        until(|| b.members.outside(&BOB).is_none()).await;
+        let request = Request::new(2).unwrap();
+        let blinded = request.blinded.clone();
+        let grant = front::grant_tokens(a, BOB, blinded, true).await.unwrap();
+        let mut mine = request.finish(&a.members.entry_key(), &grant).unwrap();
+        // whichever relay it is shown to first
+        let (first, second) = (mine.pop().unwrap(), mine.pop().unwrap());
+        assert!(front::enter(a, first.clone()).await.is_some());
+        assert!(front::enter(b, first.clone()).await.is_none());
+        assert!(front::enter(a, first).await.is_none());
+        assert!(front::enter(b, second.clone()).await.is_some());
+        assert!(front::enter(a, second).await.is_none());
+        // what a day gives, whichever relay is asked
+        let mut left = ENTRIES_A_DAY as usize - 2;
+        for relay in [a, b].into_iter().cycle() {
+            let blinded = Request::new(TOKEN_BATCH).unwrap().blinded;
+            match front::grant_tokens(relay, BOB, blinded, true).await {
+                Ok(grant) => left -= grant.evaluated.len(),
+                Err(code) => {
+                    assert_eq!(code, ErrorCode::QuotaExceeded);
+                    break;
+                }
+            }
+        }
+        assert_eq!(left, 0);
     }
 
     #[tokio::test(start_paused = true)]

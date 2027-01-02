@@ -580,3 +580,24 @@ async fn a_bot_keeps_little_but_the_buttons_that_people_press() {
     assert!(kept.contains(&"Roles") && !kept.contains(&"50") && kept.contains(&"299"));
     assert!(!st.known(&first) && !st.known(&gone));
 }
+
+#[tokio::test]
+async fn a_bot_that_comes_back_has_no_key_of_what_it_read_before() {
+    let mut c = with_bot("bot-back").await;
+    c.does(ANN, reads_all(&c, true)).await;
+    c.says(EVE, "general", "for all to read").await;
+    assert!(has_key_of(&c, EVE));
+    let chain = |c: &Club| c.all[EVE].e.st.own_keys.get(&c.g).map(|k| k.key.chain_id);
+    let before = chain(&c);
+    let (group, member) = (c.g, c.id(BOT));
+    c.does(ANN, Command::RemoveGroupMember { group, member })
+        .await;
+    assert_eq!(chain(&c), before, "all who stay read it");
+    let members = vec![member];
+    c.does(ANN, Command::AddGroupMembers { group, members })
+        .await;
+    assert_eq!(chain(&c), None, "it reads little again, and had the key");
+    c.says(EVE, "general", "not for it").await;
+    assert!(chain(&c).is_some_and(|new| Some(new) != before));
+    assert!(c.texts(BOT).is_empty() && !has_key_of(&c, EVE));
+}

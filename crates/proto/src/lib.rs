@@ -119,8 +119,11 @@ pub type BlobId = [u8; 16];
 /// relays say how they do ([`Health`]). Version 28: private relays
 /// ([`Outside`]). Version 29: voices and videos in two versions
 /// ([`media::Version`]), and the recipients of a message are named once for a
-/// connection ([`ClientMsg::SendAgain`]).
-pub const PROTOCOL_VERSION: u16 = 29;
+/// connection ([`ClientMsg::SendAgain`]). Version 30: the ML-KEM secret of a
+/// ratchet is tied to its exchange, the two devices of a link make keys for
+/// the copy of a profile, and the code of a request to join
+/// ([`short_code`]) has sixteen characters.
+pub const PROTOCOL_VERSION: u16 = 30;
 /// The longest name, and note, of someone who asks to join a private relay, in
 /// characters.
 pub const MAX_ASKER_NAME: usize = 48;
@@ -589,11 +592,41 @@ impl Standing {
     }
 }
 
-/// The start of an identity, short enough to be read aloud: how someone who
-/// asks to join and an operator know that they speak of the same.
+/// The letters and digits of a [`short_code`]: none that is taken for another
+/// when read or heard (no I, L, O or U).
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// The bytes of an identity that its code shows: 80 bits, so that nobody makes
+/// an identity with the code of another.
+const CODE_BYTES: usize = 10;
+
+/// The start of an identity, to be read aloud: how someone who asks to join
+/// and an operator know that they speak of the same. Sixteen characters, in
+/// groups of four.
 pub fn short_code(id: &IdentityKey) -> String {
-    let code = hex(&id[..4]).to_uppercase();
-    format!("{}-{}", &code[..4], &code[4..])
+    let bits = id[..CODE_BYTES]
+        .iter()
+        .flat_map(|b| (0..8).rev().map(move |i| b >> i & 1));
+    let bits: Vec<u8> = bits.collect();
+    let letters = bits.chunks(5).map(|five| {
+        let n = five.iter().fold(0, |n, bit| n * 2 + bit);
+        char::from(CODE_ALPHABET[usize::from(n)])
+    });
+    let letters: Vec<char> = letters.collect();
+    let groups = letters.chunks(4).map(|g| g.iter().collect::<String>());
+    groups.collect::<Vec<_>>().join("-")
+}
+
+/// A [`short_code`] as someone typed it, to compare with one: without its
+/// dashes and spaces, in capitals, and with the letters that look like a
+/// digit read as that digit.
+pub fn typed_code(code: &str) -> String {
+    let letter = |c: char| match c.to_ascii_uppercase() {
+        'O' => '0',
+        'I' | 'L' => '1',
+        c => c,
+    };
+    let kept = code.chars().filter(|c| *c != '-' && !c.is_whitespace());
+    kept.map(letter).collect()
 }
 
 /// The right to upload [`TOKEN_BYTES`], once. The relay can tell that it
@@ -926,8 +959,30 @@ mod tests {
     #[test]
     fn a_short_code_is_the_start_of_an_identity() {
         let mut id = [0; 32];
-        id[..5].copy_from_slice(&[0x0a, 0xf1, 0x22, 0x3c, 0xff]);
-        assert_eq!(short_code(&id), "0AF1-223C");
+        id[..11].copy_from_slice(&[
+            0x0a, 0xf1, 0x22, 0x3c, 0xff, 0, 0x44, 0x32, 0x14, 0xc7, 0xff,
+        ]);
+        assert_eq!(short_code(&id), "1BRJ-4F7Z-0123-4567");
+        // 80 bits of it, and nothing after
+        for (byte, same) in [(9, false), (10, true), (31, true)] {
+            let mut other = id;
+            other[byte] ^= 1;
+            assert_eq!(short_code(&other) == short_code(&id), same, "{byte}");
+        }
+        assert_eq!(short_code(&[0xff; 32]), "ZZZZ-ZZZZ-ZZZZ-ZZZZ");
+    }
+
+    #[test]
+    fn a_code_is_read_however_it_is_typed() {
+        let plain = "1BRJ4F7Z01234567";
+        for typed in [
+            "1BRJ-4F7Z-0123-4567",
+            " lbrj 4f7z ol23-4567\n",
+            "ibrj4f7zO1234567",
+        ] {
+            assert_eq!(typed_code(typed), plain, "{typed}");
+        }
+        assert_ne!(typed_code("1BRJ-4F7Z-0123-4568"), plain);
     }
 
     #[test]

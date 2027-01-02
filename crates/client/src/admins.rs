@@ -58,21 +58,12 @@ pub fn respects(new: &[Admin], old: &[Admin], from: &IdentityKey) -> bool {
     };
     for (i, was) in old[..rank].iter().enumerate() {
         match new.get(i) {
-            Some(is) if is.id == was.id && is.changes > was.changes => return true,
             Some(is) if is.id == was.id && is.changes == was.changes && is.active >= was.active => {
             }
             _ => return false,
         }
     }
     true
-}
-
-/// `who`, if an administrator, is one no more, by a change of their own.
-pub fn leave(list: &mut [Admin], who: &IdentityKey) {
-    if let Some(i) = rank(list, who) {
-        list[i].active = false;
-        list[i].changes += 1;
-    }
 }
 
 /// Whether it changed anything.

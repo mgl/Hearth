@@ -23,6 +23,15 @@ known; to report anything else, see
   key. Blobs expire after the relay's retention period (30 days by default).
   A relay that keeps them in a bucket shows its provider the same sizes and
   times, but not who sends or fetches.
+- The envelope around each message, which hides its sender, its group and
+  its counters from the relay, is sealed with AES-256-GCM under a key that
+  lasts as long as its session or as the secret of its group, with 96 random
+  bits for each envelope. Past 2^32 envelopes under one key (four billion,
+  the bound that NIST gives for random numbers of that size), two of them
+  could come to share theirs: the relay could then read what these two
+  envelopes hide, and make envelopes of its own that open and hold nothing
+  anyone takes for a message. What people say is sealed again inside, with a
+  key for each message, and stays out of its reach.
 - The relay is not told which devices belong together, unless it is
   [private](../metadata/#private-relays), but it can guess when
   they get the same messages at the same time. It could also give someone who
@@ -51,8 +60,13 @@ known; to report anything else, see
   profile of theirs. The two devices then show different numbers, or the new
   one none: add a device, and go on with the new one, only when both show the
   same six digits. Someone who has the code and tries has one chance in a
-  million that they are the same. A device that is removed keeps what it had
-  received.
+  million that they are the same, once for each code: a code serves one
+  exchange, and the digits it gave do not change. When the digits are the
+  same, the two devices talk to each other and to nobody else: the copy of
+  the profile goes under a key that only these two have, so that it is
+  theirs alone even for someone who has the code and runs the relay. A code
+  that stays secret does the same by itself. A device that is removed keeps
+  what it had received.
 - A device that is offline for longer than the relay keeps messages misses
   them for good, even if your other devices have them.
 - Contacts can see how many devices someone has, and which one wrote.
@@ -61,6 +75,24 @@ known; to report anything else, see
   sends, so that a copy never uses a key twice: once restored, it starts new
   sessions with everyone. Without the passphrase, the file of several relays
   shows how many there are, and how large each profile is, not which ones.
+- A passphrase can be guessed away from your device. Whoever has one file, a
+  profile with a passphrase or a backup, tries passphrases on it for as long
+  as they like: the file itself says when one is right. Each try costs them
+  64 MiB of memory and a fraction of a second of one processor (Argon2id), and nothing
+  else slows them: a long passphrase that nobody else uses is the only
+  protection. The backups made each day are all sealed with one key, which
+  the profile keeps: whoever opens the profile opens them all.
+- Nothing tells the last saved state of a profile from an older one. If the
+  folder of a profile is put back as it was earlier, by a copy of the disk,
+  a tool that synchronises folders, or someone who can write there without
+  knowing the passphrase, Clos opens it. It then goes on from sessions that
+  have moved on since, and would seal new messages with keys that already
+  sealed others. Do not copy a profile folder back: restore a backup made by
+  Clos, which holds no key to send with, and starts new sessions.
+- The file that holds the backups of several relays puts them end to end.
+  Each one is sealed and cannot be changed, but someone who can write the
+  file can take one out, or put an older backup of the same profile in its
+  place: after a restoration, check that every relay you had is there.
 
 ## The people you talk to
 
@@ -94,6 +126,24 @@ or to whom. It could pass for the relay, whose TLS certificate is classical like
 all of them: it then sees what the relay sees. It could make itself upload
 tokens. From the ID of someone, or from their sealed device list as the relay
 sees it, it could compute the key that writes that list, and replace it with
-bytes that nobody accepts, for good if it gives them the highest version. A
-relay can do the same anyway. Updates of the desktop app are
+bytes that nobody accepts, for good if it gives them the highest version. It
+could also put back there an older list that the person signed, under a later
+version: the relay compares the version that this key signs, and cannot see
+the one of the list inside. Those who know a later list keep it; someone who
+asks for the first time takes the old one, with a device that was removed
+since. A relay can do the same anyway. Updates of the desktop app are
 signed as identities sign, with both algorithms.
+
+## Updates
+
+The desktop app installs only what the release key signed, for its system, as
+a version after its own: a version before a release (`1.2.0-rc.1`) takes that
+release and those after it, and nothing older. The signed list of a release
+has no date and is never withdrawn. So whoever serves the files to your app
+(GitHub, a mirror, a proxy on the way) can answer with an older list: the app
+then sees no update, and stays at its version for as long as they do it, or
+it installs a release between its own and the last one, with what was repaired
+since. It cannot be given anything older than what it runs, nor anything that
+the project did not release. **Settings**, **About** shows the version:
+compare it with the [releases](https://github.com/mgl/clos/releases) when
+in doubt.

@@ -2,8 +2,8 @@
 //! to each other, on the port clients use.
 //!
 //! Who connects checks that the other has the certificate that the secret
-//! gives, and proves in turn that it knows the secret, with a code bound to
-//! the TLS session. Then: a stream per request, one stream each way for the
+//! gives, and each proves to the other that it knows the secret, with a code
+//! bound to the TLS session. Then: a stream per request, one stream each way for the
 //! events, and the media of calls in datagrams. A link that breaks takes its
 //! events with it; the next one starts by saying all that still matters.
 
@@ -46,7 +46,7 @@ const _: () = assert!(
 const EXPORTER: &[u8] = b"EXPORTER-hearth-cluster-v1";
 const VERSION: u16 = 1;
 
-/// First frame of a link, answered by an empty one.
+/// First frame of a link, answered by the proof of the relay that accepts.
 #[derive(Serialize, Deserialize)]
 struct Hello {
     version: u16,
@@ -126,12 +126,30 @@ impl Link {
     }
 }
 
-fn proof(secret: &Secret, conn: &quinn::Connection, node: &str) -> Result<[u8; 32]> {
+/// What the relay `node` shows to link over `conn`, or what the other one
+/// `answers`: only who has the secret makes either, and neither is the other.
+fn proof(secret: &Secret, conn: &quinn::Connection, node: &str, answers: bool) -> Result<[u8; 32]> {
     let mut session = [0; 32];
     conn.export_keying_material(&mut session, EXPORTER, b"")
         .map_err(|_| anyhow::anyhow!("exporter"))?;
-    let key = secret.key("link", 0);
+    let key = secret.key("link", i64::from(answers));
     Ok(hmac256(&key, &[&session, node.as_bytes()].concat()))
+}
+
+/// Whether `answer` is that of a relay with our secret to the hello of `me`.
+fn welcomed(
+    secret: &Secret,
+    conn: &quinn::Connection,
+    me: &str,
+    answer: Option<[u8; 32]>,
+) -> Result<()> {
+    let answer = answer.context("refused")?;
+    let expected = proof(secret, conn, me, true)?;
+    ensure!(
+        aws_lc_rs::constant_time::verify_slices_are_equal(&expected, &answer).is_ok(),
+        "the other relay has another cluster.secret"
+    );
+    Ok(())
 }
 
 /// Accept only the certificate that the secret gives: ours.
@@ -305,12 +323,12 @@ async fn connect(
         let hello = Hello {
             version: VERSION,
             node: me.clone(),
-            proof: proof(secret, &conn, me)?,
+            proof: proof(secret, &conn, me, false)?,
         };
         let (mut send, mut recv) = conn.open_bi().await?;
         write_frame(&mut send, &hello).await?;
-        let answer: Option<()> = read_frame(&mut recv, &mut Vec::new()).await?;
-        answer.context("refused")?;
+        let answer = read_frame(&mut recv, &mut Vec::new()).await?;
+        welcomed(secret, &conn, me, answer)?;
         return Ok(conn);
     }
     Err(error)
@@ -351,13 +369,13 @@ async fn check(cluster: &Cluster, conn: &quinn::Connection) -> Result<String> {
         .context("no hello")?;
     ensure!(hello.version == VERSION, "version {}", hello.version);
     let secret = cluster.secret().context("not in a cluster")?;
-    let expected = proof(secret, conn, &hello.node)?;
+    let expected = proof(secret, conn, &hello.node, false)?;
     ensure!(
         aws_lc_rs::constant_time::verify_slices_are_equal(&expected, &hello.proof).is_ok(),
         "another cluster.secret"
     );
     conn.set_max_concurrent_bi_streams(REQUESTS.into());
-    write_frame(&mut send, &()).await?;
+    write_frame(&mut send, &proof(secret, conn, &hello.node, true)?).await?;
     Ok(hello.node)
 }
 
@@ -473,12 +491,42 @@ mod tests {
         let relays = relays(2).await;
         let [a, b] = [0, 1].map(|i| relays[i].shared.cluster.link(1 - i).unwrap());
         let [secret, other] = [(); 2].map(|_| Secret::new(&random::<32>()).unwrap());
-        let of = |s, l: &Link, node| proof(s, &l.conn, node).unwrap();
+        let of = |s, l: &Link, node| proof(s, &l.conn, node, false).unwrap();
         let good = of(&secret, &a, "a:1");
         assert_eq!(of(&secret, &a, "a:1"), good);
         assert_ne!(of(&other, &a, "a:1"), good);
         assert_ne!(of(&secret, &a, "b:1"), good);
         assert_ne!(of(&secret, &b, "a:1"), good);
+        // what answers is another: a hello sent back proves nothing
+        let answer = proof(&secret, &a.conn, "a:1", true).unwrap();
+        assert_ne!(answer, good);
+        assert!(welcomed(&secret, &a.conn, "a:1", Some(answer)).is_ok());
+        for wrong in [None, Some(good), Some(random())] {
+            assert!(welcomed(&secret, &a.conn, "a:1", wrong).is_err());
+        }
+        assert!(welcomed(&other, &a.conn, "a:1", Some(answer)).is_err());
+        assert!(welcomed(&secret, &a.conn, "b:1", Some(answer)).is_err());
+        assert!(welcomed(&secret, &b.conn, "a:1", Some(answer)).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_accepts_proves_the_secret_too() {
+        let relays = relays(2).await;
+        let shared = &relays[1].shared;
+        let (me, secret) = (&shared.cluster.nodes[1], shared.cluster.secret().unwrap());
+        let config = client_config(shared.certs.native_der.clone()).unwrap();
+        let endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        let conn = endpoint.connect_with(config, relays[0].addr, "localhost");
+        let conn = conn.unwrap().await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        let hello = Hello {
+            version: VERSION,
+            node: me.clone(),
+            proof: proof(secret, &conn, me, false).unwrap(),
+        };
+        write_frame(&mut send, &hello).await.unwrap();
+        let answer = read_frame(&mut recv, &mut Vec::new()).await.unwrap();
+        assert!(welcomed(secret, &conn, me, answer).is_ok());
     }
 
     #[tokio::test]
@@ -496,8 +544,8 @@ mod tests {
             proof: random(),
         };
         write_frame(&mut send, &hello).await.unwrap();
-        let answer = read_frame::<_, ()>(&mut recv, &mut Vec::new()).await;
-        assert!(!matches!(answer, Ok(Some(()))));
+        let answer = read_frame::<_, [u8; 32]>(&mut recv, &mut Vec::new()).await;
+        assert!(!matches!(answer, Ok(Some(_))));
         assert!(matches!(
             conn.closed().await,
             quinn::ConnectionError::ApplicationClosed(_)

@@ -40,10 +40,12 @@
 //! * A quantum computer finds `n` from an ID, and so can write at its slot.
 //!   What it writes there is either a list that the root signed, or bytes
 //!   that nobody takes for one: the relay itself can do as much.
-//! * An ID that is no point of the curve has no writer and no slot: there is
-//!   nothing to ask the relay for. One with a part of small order has both,
-//!   like any other point; only whoever made such an ID could write there,
-//!   which gives them nothing over anyone else.
+//! * An ID that is no point of the curve, or one of its eight points of
+//!   small order, has no writer and no slot: there is nothing to ask the
+//!   relay for, and the relay takes no record signed by such a key. An ID
+//!   with a part of small order beside one of prime order has both, like any
+//!   other point; only whoever made such an ID could write there, which
+//!   gives them nothing over anyone else.
 
 use crate::backend::ed25519_verify;
 use crate::curve::{self, Scalar, SigningKey};
@@ -281,7 +283,7 @@ fn replace(list: &mut Devices, newer: Devices) -> bool {
 }
 
 /// Where the relay keeps the list of `root`: where it keeps what the key
-/// made from that ID signs. Nowhere if `root` is no point of the curve, so
+/// made from that ID signs. Nowhere if `root` is no key (`curve::point`), so
 /// the ID of nobody.
 pub fn record_slot(root: &IdentityKey) -> Option<RecordSlot> {
     let writer = curve::times(root, &blind(root))?;
@@ -558,6 +560,27 @@ mod tests {
         assert_ne!(writer, a);
         assert_ne!(slot, writer);
         assert_ne!(blind(&a), blind(&b));
+    }
+
+    /// The relay keeps nothing signed by a key with which anyone signs, and
+    /// nobody looks for a record under such an ID.
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_point_of_small_order_writes_no_record() {
+        let neutral: [u8; 32] = std::array::from_fn(|i| u8::from(i == 0));
+        assert_eq!(record_slot(&neutral), None);
+        assert_eq!(record_slot(&[0; 32]), None, "of order 4");
+        // what the neutral point signs for any message: R = r·G, S = r
+        let r = curve::scalar(&[b"r"]);
+        let commitment = SigningKey::new(&r, Zeroizing::new([0; 32])).public();
+        let sig = [commitment, r.to_bytes()].concat();
+        let record = Record {
+            writer: neutral,
+            version: 1,
+            data: vec![0; RECORD_LEN],
+            sig: sig.try_into().unwrap(),
+        };
+        assert_eq!(verify_record(&record), Err(CryptoError::BadSignature));
     }
 
     #[test]
