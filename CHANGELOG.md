@@ -52,6 +52,9 @@ The first release. Clos has:
 - **Several relays** in one app, side by side: a bar at the left goes from one
   to another, or a menu when you hide it, and messages and calls arrive from all
   of them. Each relay knows you under another identity, and can announce its name.
+- **Several profiles** on one computer, home and work say: each has its own
+  relays, contacts, settings and passphrase, and opens in its own window, so
+  that two can be open at once. Nothing links one to another.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
   Videos and sounds play in the conversation, once clicked, on the graphics card

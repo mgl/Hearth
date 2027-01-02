@@ -20,11 +20,17 @@ const ORDER: &str = "relays.list";
 
 /// The lock of a profile. Closing the file is not enough to release it: a
 /// program that is being started holds the open files too, for an instant.
-struct Lock(File);
+pub(crate) struct Lock(File);
 
 impl Lock {
-    fn take(file: File) -> Option<Self> {
+    pub(crate) fn take(file: File) -> Option<Self> {
         file.try_lock().is_ok().then_some(Self(file))
+    }
+
+    /// That of the data folder `dir`, unless an app runs there.
+    pub(crate) fn of(dir: &Path) -> std::io::Result<Option<Self>> {
+        std::fs::create_dir_all(dir)?;
+        Ok(Self::take(File::create(dir.join("lock"))?))
     }
 }
 

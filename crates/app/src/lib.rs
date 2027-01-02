@@ -55,6 +55,55 @@ pub fn init(language: Option<String>, cx: &mut App) {
     app::bind_keys(cx);
 }
 
+/// The profile of the user that this app runs, among those they have.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod desk {
+    use clos_client::desks::Desks;
+    use std::sync::{Mutex, OnceLock};
+
+    static HERE: OnceLock<(Desks, String)> = OnceLock::new();
+    /// What the user calls it, which they may change.
+    static NAME: Mutex<String> = Mutex::new(String::new());
+
+    /// Once, as the app starts.
+    pub fn set(all: Desks, id: String) {
+        named(all.name(&id));
+        let _ = HERE.set((all, id));
+    }
+
+    /// All of them and the id of this one: none in a test.
+    pub(crate) fn here() -> Option<(Desks, String)> {
+        HERE.get().cloned()
+    }
+
+    pub(crate) fn named(name: String) {
+        *NAME.lock().unwrap() = name;
+    }
+
+    pub(crate) fn name() -> String {
+        NAME.lock().unwrap().clone()
+    }
+}
+
+/// The profile that this app runs, among `all` those of the user: to call
+/// before [`run`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_desk(all: clos_client::desks::Desks, id: String) {
+    desk::set(all, id);
+}
+
+/// What the window and the icon are called: the app, and the profile when the
+/// user named it, to tell two windows apart.
+pub fn title() -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let name = desk::name()
+        && !name.is_empty()
+    {
+        return format!("Clos · {name}");
+    }
+    "Clos".into()
+}
+
 /// Whether the person chooses the relay. In a browser, the page can be that of
 /// one relay.
 fn asks_relay() -> bool {

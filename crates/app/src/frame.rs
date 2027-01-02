@@ -40,7 +40,7 @@ impl Render for Frame {
                     .flex_none()
                     .text_color(fg),
             )
-            .child("Clos");
+            .child(div().min_w_0().truncate().child(crate::title()));
         let bar = TitleBar::new()
             .bg(bg)
             .text_color(fg)
