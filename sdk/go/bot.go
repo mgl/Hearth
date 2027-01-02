@@ -154,8 +154,7 @@ func optionsOf(t reflect.Type) ([]object, error) {
 		return nil, fmt.Errorf("options are the fields of a struct, not %v", t)
 	}
 	var all []object
-	for i := range t.NumField() {
-		f := t.Field(i)
+	for f := range t.Fields() {
 		of, optional := f.Type, f.Type.Kind() == reflect.Pointer
 		if optional {
 			of = of.Elem()
@@ -540,9 +539,7 @@ func hear[T any](b *Bot, all []func(T) error, what T) {
 }
 
 func (b *Bot) start(run func() error) {
-	b.running.Add(1)
-	go func() {
-		defer b.running.Done()
+	b.running.Go(func() {
 		// one handler does not take the others with it
 		defer func() {
 			if why := recover(); why != nil {
@@ -552,7 +549,7 @@ func (b *Bot) start(run func() error) {
 		if err := run(); err != nil {
 			log.Print(err)
 		}
-	}()
+	})
 }
 
 // Run talks with clos-bot until it stops.

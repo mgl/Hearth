@@ -1,6 +1,6 @@
 In Go:
 
-- Go 1.24 or later, and only the standard library. Run `gofmt` and `go vet`.
+- Go 1.26 or later, and only the standard library. Run `gofmt` and `go vet`.
 - Each event has its own goroutine: guard what they share with a `sync.Mutex`.
   Start what runs on its own with `go` in `bot.OnReady`.
 - An optional option is a pointer, nil when it is not given.

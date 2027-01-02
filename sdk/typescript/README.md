@@ -1,6 +1,6 @@
 # Bots for Clos, in TypeScript
 
-No dependency, and typed. Node.js 22.18 or later.
+No dependency, and typed. Node.js 24 or later.
 
 ```ts
 import { Bot, text } from "clos-bot";

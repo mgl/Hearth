@@ -11,7 +11,16 @@ import sys
 import threading
 import types
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Literal, TypeVar, Union, get_args, get_origin, get_type_hints
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    TypeAliasType,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from ._model import (
     Asked,
@@ -32,7 +41,6 @@ from ._model import (
 
 log = logging.getLogger("clos_bot")
 Handler = Callable[..., Any]
-H = TypeVar("H", bound=Handler)
 # clos-bot stops a program that takes 5 s to end
 TO_END = 3.0
 
@@ -40,6 +48,8 @@ TO_END = 3.0
 def option_of(name: str, param: inspect.Parameter, hint: Any) -> Json:
     """What a parameter of a command asks for, by its type."""
     about = ""
+    while isinstance(hint, TypeAliasType):
+        hint = hint.__value__
     if get_origin(hint) is Annotated:
         hint, *notes = get_args(hint)
         about = next((n for n in notes if isinstance(n, str)), "")
@@ -78,7 +88,9 @@ class Bot:
 
     # -------------------------------------------------- what it answers to
 
-    def command(self, name: str | None = None, about: str | None = None) -> Callable[[H], H]:
+    def command[H: Handler](
+        self, name: str | None = None, about: str | None = None
+    ) -> Callable[[H], H]:
         """`/name`. The other parameters of the function are its options:
 
         a `str`, an `int`, a `Person` or a `Literal` to choose from, optional
@@ -101,60 +113,60 @@ class Bot:
 
         return add
 
-    def _act(self, kind: str, name: str) -> Callable[[H], H]:
+    def _act[H: Handler](self, kind: str, name: str) -> Callable[[H], H]:
         def add(f: H) -> H:
             self._acts[kind, name] = f
             return f
 
         return add
 
-    def button(self, name: str) -> Callable[[H], H]:
+    def button[H: Handler](self, name: str) -> Callable[[H], H]:
         """A `Button` of this name, whatever follows a `:` in it."""
         return self._act("button", name)
 
-    def menu(self, name: str) -> Callable[[H], H]:
+    def menu[H: Handler](self, name: str) -> Callable[[H], H]:
         return self._act("menu", name)
 
-    def form(self, name: str) -> Callable[[H], H]:
+    def form[H: Handler](self, name: str) -> Callable[[H], H]:
         return self._act("form", name)
 
-    def _on(self, event: str, f: H) -> H:
+    def _on[H: Handler](self, event: str, f: H) -> H:
         self._heard.setdefault(event, []).append(f)
         return f
 
-    def on_ready(self, f: H) -> H:
+    def on_ready[H: Handler](self, f: H) -> H:
         """`f()`, each time the bot starts."""
         return self._on("ready", f)
 
-    def on_message(self, f: H) -> H:
+    def on_message[H: Handler](self, f: H) -> H:
         """`f(message)`: any but a command of the bot."""
         return self._on("message", f)
 
-    def on_change(self, f: H) -> H:
+    def on_change[H: Handler](self, f: H) -> H:
         """`f(message)`: its text or its reactions changed. The bot's own too."""
         return self._on("changed", f)
 
-    def on_delete(self, f: H) -> H:
+    def on_delete[H: Handler](self, f: H) -> H:
         """`f(sent)`."""
         return self._on("deleted", f)
 
-    def on_join(self, f: H) -> H:
+    def on_join[H: Handler](self, f: H) -> H:
         """`f(event)`: someone is new in a group."""
         return self._on("joined", f)
 
-    def on_leave(self, f: H) -> H:
+    def on_leave[H: Handler](self, f: H) -> H:
         """`f(event)`: someone is no longer in a group."""
         return self._on("gone", f)
 
-    def on_member(self, f: H) -> H:
+    def on_member[H: Handler](self, f: H) -> H:
         """`f(event)`: the name or the roles of someone changed."""
         return self._on("member", f)
 
-    def on_group(self, f: H) -> H:
+    def on_group[H: Handler](self, f: H) -> H:
         """`f(event)`: the bot is in a new group, or a group changed."""
         return self._on("group", f)
 
-    def on_left(self, f: H) -> H:
+    def on_left[H: Handler](self, f: H) -> H:
         """`f(event)`: the bot is no longer in a group."""
         return self._on("left", f)
 

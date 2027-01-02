@@ -19,6 +19,8 @@ from clos_bot import (
     Question,
 )
 
+type Paint = Literal["red", "blue"]
+
 bot = Bot()
 
 
@@ -50,7 +52,7 @@ async def roll(
 
 
 @bot.command("paint", "Choose a color")
-def paint(message: Message, color: Literal["red", "blue"]) -> None:
+def paint(message: Message, color: Paint) -> None:
     message.reply(color)
 
 

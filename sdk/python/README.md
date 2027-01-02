@@ -1,6 +1,6 @@
 # Bots for Clos, in Python
 
-No dependency, and typed. Python 3.10 or later.
+No dependency, and typed. Python 3.12 or later.
 
 ```python
 from clos_bot import Bot, Message

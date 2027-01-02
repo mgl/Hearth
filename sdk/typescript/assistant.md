@@ -1,6 +1,6 @@
 In TypeScript:
 
-- Node.js 22.18 or later runs the files as they are: there is nothing to build or to
+- Node.js 24 or later runs the files as they are: there is nothing to build or to
   install. Use only types that can be erased: no `enum`, no `namespace`, no parameter
   properties. Import files with their `.ts`.
 - `console.log` is safe: the kit sends it to the standard error.

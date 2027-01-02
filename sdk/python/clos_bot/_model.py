@@ -5,25 +5,24 @@ from __future__ import annotations
 import os
 from collections.abc import Awaitable, Generator, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Generic, Literal, TypeAlias, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     import asyncio
 
     from ._bot import Bot
 
-Json: TypeAlias = dict[str, Any]
-Color: TypeAlias = Literal["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"]
-Look: TypeAlias = Literal["plain", "primary", "danger"]
-Path: TypeAlias = Union[str, "os.PathLike[str]"]
-T = TypeVar("T")
+type Json = dict[str, Any]
+type Color = Literal["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"]
+type Look = Literal["plain", "primary", "danger"]
+type Path = str | "os.PathLike[str]"
 
 
 class Failed(Exception):
     """Something the bot asked could not be done; its text says why."""
 
 
-class Asked(Awaitable[T], Generic[T]):
+class Asked[T](Awaitable[T]):
     """Something asked, on its way already.
 
     `await` it to know that it is done, or to get `Failed`. Without that, a
@@ -98,7 +97,7 @@ class Menu:
     off: bool = False
 
 
-Row: TypeAlias = Sequence[Button | Link] | Menu
+type Row = Sequence[Button | Link] | Menu
 
 
 @dataclass

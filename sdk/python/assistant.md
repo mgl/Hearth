@@ -1,6 +1,6 @@
 In Python:
 
-- Python 3.10 or later, and only the standard library: there is nothing to install.
+- Python 3.12 or later, and only the standard library: there is nothing to install.
 - Handlers are `async`. Do not block in them: use `asyncio.sleep`, and
   `asyncio.to_thread` for what takes time.
 - `asyncio.create_task` in `@bot.on_ready` starts what runs on its own. Keep a
