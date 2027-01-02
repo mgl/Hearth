@@ -216,9 +216,10 @@ async fn who_has_not_the_secret_is_not_answered() {
     server.shutdown().await;
 }
 
-/// Takes one request: its content type and its body.
+/// Takes one request: its content type and its body. The relay looks at itself
+/// every 15 seconds: what it finds may wait for the next look.
 async fn posted(listener: &tokio::net::TcpListener, status: &str) -> (String, String) {
-    let asked = tokio::time::timeout(TEN, listener.accept()).await;
+    let asked = tokio::time::timeout(2 * TEN, listener.accept()).await;
     let (mut stream, _) = asked.expect("no request").unwrap();
     let (read, mut write) = stream.split();
     let mut read = BufReader::new(read);
