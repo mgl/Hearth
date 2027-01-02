@@ -52,6 +52,29 @@ pub struct Screen {
     pub minimized: bool,
 }
 
+/// The name of a program from that of its file: "firefox.exe" is Firefox to
+/// who looks for it. Empty for the program that only holds the windows of
+/// others, such as the system's settings.
+#[cfg(any(windows, test))]
+fn program(file: &str) -> String {
+    let name = match file
+        .len()
+        .checked_sub(4)
+        .and_then(|at| file.split_at_checked(at))
+    {
+        Some((name, end)) if end.eq_ignore_ascii_case(".exe") => name,
+        _ => file,
+    };
+    if name.eq_ignore_ascii_case("ApplicationFrameHost") {
+        return String::new();
+    }
+    let mut letters = name.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
 /// The system asks what to show itself, in a dialog of its own: there is no
 /// list to choose from.
 pub const SYSTEM_PICKS: bool = cfg!(target_os = "linux");
@@ -100,4 +123,26 @@ pub fn camera(id: Option<&str>, format: Format, to: Arc<Slot>) -> Result<Capture
 /// changed their mind.
 pub fn screen(id: Option<&str>, format: Format, to: Arc<Slot>) -> Result<Option<Capture>, String> {
     Ok(platform::screen(id, format, to)?.map(Capture))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::program;
+
+    #[test]
+    fn a_program_is_named_without_its_file_ending() {
+        for (file, name) in [
+            ("firefox.exe", "Firefox"),
+            ("Explorer.EXE", "Explorer"),
+            ("éditeur.Exe", "Éditeur"),
+            ("Code", "Code"),
+            ("exe", "Exe"),
+            (".exe", ""),
+            ("", ""),
+            ("ApplicationFrameHost.exe", ""),
+            ("applicationframehost", ""),
+        ] {
+            assert_eq!(program(file), name, "{file}");
+        }
+    }
 }
