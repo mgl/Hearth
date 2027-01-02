@@ -2,38 +2,70 @@
 //! the packets and the bytes of each thing that people do, with their IP and
 //! UDP headers. Each has a most that it may cost.
 //!
+//! The limits are on what the packets carry. A packet of [`SMALL`] bytes or
+//! fewer is an acknowledgement or a keep-alive of QUIC, or carries a few bytes
+//! of ours: whether it leaves alone or with the next content depends on the
+//! clocks of the system and on how busy the machine is, so these are counted
+//! apart and held to a number, loosely. At rest they are all there is.
+//!
 //! `cargo test -p hearth-client --test network_cost -- --nocapture` prints them.
 
 use hearth_client::*;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UdpSocket;
 
 /// Of IPv4 and UDP.
 const HEADERS: u64 = 28;
 
-/// Packets and bytes, to the relay and from it.
+/// The largest packet, with its headers, that counts as small: more than an
+/// acknowledgement, a keep-alive, or the 15 bytes of a `Sent` or an `Ack`.
+const SMALL: u64 = 100;
+
+/// One way: all packets and their bytes, and those of the small ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Way {
+    packets: u64,
+    bytes: u64,
+    small: u64,
+    small_bytes: u64,
+}
+
+impl Way {
+    /// The bytes of the packets that carry content.
+    fn content(&self) -> u64 {
+        self.bytes - self.small_bytes
+    }
+}
+
+/// To the relay and from it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Cost {
-    up: (u64, u64),
-    down: (u64, u64),
+    up: Way,
+    down: Way,
 }
 
 #[derive(Default)]
-struct Counters([AtomicU64; 4]);
+struct Counters([AtomicU64; 8]);
 
 impl Counters {
+    /// `way` is 0 to the relay, 4 from it.
     fn add(&self, way: usize, len: usize) {
+        let bytes = len as u64 + HEADERS;
         self.0[way].fetch_add(1, Relaxed);
-        self.0[way + 1].fetch_add(len as u64 + HEADERS, Relaxed);
+        self.0[way + 1].fetch_add(bytes, Relaxed);
+        if bytes <= SMALL {
+            self.0[way + 2].fetch_add(1, Relaxed);
+            self.0[way + 3].fetch_add(bytes, Relaxed);
+        }
     }
 
-    fn now(&self) -> [u64; 4] {
-        [0, 1, 2, 3].map(|i| self.0[i].load(Relaxed))
+    fn now(&self) -> [u64; 8] {
+        std::array::from_fn(|i| self.0[i].load(Relaxed))
     }
 }
 
@@ -56,7 +88,7 @@ async fn way(relay: SocketAddr, count: Arc<Counters>) -> SocketAddr {
                     tokio::spawn(async move {
                         let mut buf = vec![0; 65_536];
                         while let Ok(n) = answers.recv(&mut buf).await {
-                            count.add(2, n);
+                            count.add(4, n);
                             let _ = front.send_to(&buf[..n], from).await;
                         }
                     });
@@ -75,7 +107,7 @@ struct Peer {
     dir: PathBuf,
     server: String,
     count: Arc<Counters>,
-    at: [u64; 4],
+    at: [u64; 8],
 }
 
 impl Peer {
@@ -144,11 +176,17 @@ impl Peer {
     /// Since the last call.
     fn cost(&mut self) -> Cost {
         let now = self.count.now();
-        let d: [u64; 4] = std::array::from_fn(|i| now[i] - self.at[i]);
+        let d: [u64; 8] = std::array::from_fn(|i| now[i] - self.at[i]);
         self.at = now;
+        let way = |at: usize| Way {
+            packets: d[at],
+            bytes: d[at + 1],
+            small: d[at + 2],
+            small_bytes: d[at + 3],
+        };
         Cost {
-            up: (d[0], d[1]),
-            down: (d[2], d[3]),
+            up: way(0),
+            down: way(4),
         }
     }
 }
@@ -157,21 +195,45 @@ async fn quiet() {
     tokio::time::sleep(Duration::from_secs(4)).await;
 }
 
-/// Says what `what` cost each of `peers`, none of whom may have sent more
-/// than `up` bytes or received more than `down`.
-fn show(what: &str, peers: &mut [&mut Peer], up: u64, down: u64) {
+/// The limits that were passed: all of them are told at the end, not the
+/// first only.
+static OVER: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Says what `what` cost each of `peers`. The packets that carry content may
+/// not have more than `up` bytes for any of them to the relay or `down` from
+/// it, and there may not be more than `small` small packets either way.
+fn show(what: &str, peers: &mut [&mut Peer], up: u64, down: u64, small: u64) {
     eprintln!("== {what}");
-    let mut most = (0, 0);
+    let mut most = [0; 3];
     for p in peers {
         let c = p.cost();
-        eprintln!(
-            "   up {:4} packets {:7} bytes   down {:4} packets {:7} bytes",
-            c.up.0, c.up.1, c.down.0, c.down.1
-        );
-        most = (most.0.max(c.up.1), most.1.max(c.down.1));
+        for (name, w) in [("up  ", c.up), ("down", c.down)] {
+            eprintln!(
+                "   {name} {:4} packets {:7} bytes, of which {:7} of content and {:3} small",
+                w.packets,
+                w.bytes,
+                w.content(),
+                w.small
+            );
+        }
+        let now = [
+            c.up.content(),
+            c.down.content(),
+            c.up.small.max(c.down.small),
+        ];
+        most = std::array::from_fn(|i| most[i].max(now[i]));
     }
-    assert!(most.0 <= up, "{what}: {} bytes sent, over {up}", most.0);
-    assert!(most.1 <= down, "{what}: {} bytes got, over {down}", most.1);
+    let limits = [
+        (up, "bytes of content sent"),
+        (down, "bytes of content got"),
+        (small, "small packets one way"),
+    ];
+    for (most, (limit, of)) in most.into_iter().zip(limits) {
+        if most > limit {
+            let over = format!("{what}: {most} {of}, over {limit}");
+            OVER.lock().unwrap().push(over);
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -186,7 +248,13 @@ async fn costs() {
     let mut b = Peer::new(relay.addr, "b").await;
     let mut c = Peer::new(relay.addr, "c").await;
     quiet().await;
-    show("new profile", &mut [&mut a, &mut b, &mut c], 37_000, 15_000);
+    show(
+        "new profile",
+        &mut [&mut a, &mut b, &mut c],
+        37_000,
+        15_000,
+        40,
+    );
 
     a.h.send(Command::SetDisplayName("Alice".into()));
     b.h.send(Command::SetDisplayName("Bob".into()));
@@ -204,12 +272,15 @@ async fn costs() {
     b.says(da, "hello");
     a.hears("hello").await;
     quiet().await;
-    show("contacts", &mut [&mut a, &mut b], 26_000, 37_000);
+    // The first envelope to a device carries a handshake of 10 kB, and so does
+    // each one sealed before the relay says that it took the first: one more
+    // may go either way, as the clocks have it.
+    show("contacts", &mut [&mut a, &mut b], 37_000, 48_000, 40);
 
     a.says(db, "one message");
     b.hears("one message").await;
     quiet().await;
-    show("one message", &mut [&mut a, &mut b], 1_700, 1_700);
+    show("one message", &mut [&mut a, &mut b], 1_700, 1_700, 8);
 
     for i in 0..50 {
         let (from, to, conv) = if i % 2 == 0 {
@@ -222,18 +293,30 @@ async fn costs() {
         to.hears(&t).await;
     }
     quiet().await;
-    show("50 messages in turn", &mut [&mut a, &mut b], 13_500, 13_500);
+    show(
+        "50 messages in turn",
+        &mut [&mut a, &mut b],
+        13_500,
+        13_500,
+        150,
+    );
 
     for i in 0..50 {
         a.says(db, &format!("burst {i}"));
     }
     b.hears("burst 49").await;
     quiet().await;
-    show("50 messages at once", &mut [&mut a, &mut b], 13_000, 15_000);
+    show(
+        "50 messages at once",
+        &mut [&mut a, &mut b],
+        13_000,
+        15_000,
+        150,
+    );
 
     b.h.send(Command::MarkRead(da));
     quiet().await;
-    show("read", &mut [&mut a, &mut b], 300, 300);
+    show("read", &mut [&mut a, &mut b], 300, 300, 4);
 
     a.h.send(Command::AddContact {
         id: c.h.me,
@@ -262,7 +345,14 @@ async fn costs() {
         }
     }
     quiet().await;
-    show("group of 3", &mut [&mut a, &mut b, &mut c], 28_000, 39_000);
+    // as above, with two people who meet
+    show(
+        "group of 3",
+        &mut [&mut a, &mut b, &mut c],
+        39_000,
+        56_000,
+        40,
+    );
     for i in 0..50 {
         let t = format!("to the group {i}");
         a.says(g, &t);
@@ -274,6 +364,7 @@ async fn costs() {
         &mut [&mut a, &mut b, &mut c],
         20_000,
         19_500,
+        300,
     );
 
     for _ in 0..1 {
@@ -294,6 +385,7 @@ async fn costs() {
         &mut [&mut a, &mut b],
         4_404_019,
         70_000,
+        3_200,
     );
 
     tokio::time::sleep(Duration::from_secs(8)).await;
@@ -301,10 +393,13 @@ async fn costs() {
     b.cost();
     c.cost();
     tokio::time::sleep(Duration::from_secs(60)).await;
-    show("idle 60 s", &mut [&mut a, &mut b, &mut c], 700, 700);
+    // at rest there are only keep-alives, four a minute for each connection
+    show("idle 60 s", &mut [&mut a, &mut b, &mut c], 0, 0, 12);
 
     let mut a = a.again().await;
     quiet().await;
     b.cost();
-    show("start again", &mut [&mut a], 16_000, 9_500);
+    show("start again", &mut [&mut a], 16_000, 9_500, 30);
+    let over = OVER.lock().unwrap();
+    assert!(over.is_empty(), "{}", over.join("\n"));
 }
