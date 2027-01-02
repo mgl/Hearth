@@ -232,10 +232,11 @@ begin
   Start := '/' + Name + '=';
   for I := 1 to ParamCount do
     if CompareText(Copy(ParamStr(I), 1, Length(Start)), Start) = 0 then
-      Result := Copy(ParamStr(I), Length(Start) + 1, MaxInt);
+      Result := Copy(ParamStr(I), Length(Start) + 1, Length(ParamStr(I)));
 end;
 
-{ The questions are asked before anything else. Once answered, the uninstaller
+{ No line below may start with a bracket: it would be read as a section.
+  The questions are asked before anything else. Once answered, the uninstaller
   starts again with the answer, and without its own "are you sure". }
 function InitializeUninstall: Boolean;
 var
@@ -250,8 +251,8 @@ begin
     Exit;
   Result := False;
   case TaskDialogMsgBox(CustomMessage('BackupTitle'), CustomMessage('BackupText'),
-    mbConfirmation, MB_YESNOCANCEL,
-    [CustomMessage('BackupOpen'), CustomMessage('BackupSkip')], 0) of
+    mbConfirmation, MB_YESNOCANCEL, [CustomMessage('BackupOpen'),
+    CustomMessage('BackupSkip')], 0) of
     IDYES:
       { Clos asks the rest, with the profile open; if it does not start, we do }
       if Exec(ExpandConstant('{app}\clos.exe'), '--uninstall', '', SW_SHOWNORMAL, ewNoWait, Code) then
@@ -261,13 +262,13 @@ begin
   end;
   Answer := 'keep';
   case TaskDialogMsgBox(CustomMessage('ProfileTitle'), CustomMessage('ProfileText'),
-    mbConfirmation, MB_YESNOCANCEL,
-    [CustomMessage('ProfileKeep'), CustomMessage('ProfileErase')], 0) of
+    mbConfirmation, MB_YESNOCANCEL, [CustomMessage('ProfileKeep'),
+    CustomMessage('ProfileErase')], 0) of
     IDNO:
       { the first button, which Enter presses, keeps it }
       if TaskDialogMsgBox(CustomMessage('SureTitle'), CustomMessage('SureText'),
-        mbError, MB_YESNO,
-        [CustomMessage('SureKeep'), CustomMessage('SureErase')], 0) = IDNO then
+        mbError, MB_YESNO, [CustomMessage('SureKeep'),
+        CustomMessage('SureErase')], 0) = IDNO then
         Answer := 'erase';
     IDCANCEL:
       Exit;
