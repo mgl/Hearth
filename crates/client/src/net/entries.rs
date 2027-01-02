@@ -95,7 +95,8 @@ mod tests {
         let key = issuer.public();
         let (relay, asked) = (issuer.clone(), net.clone());
         let mut answer = async move || {
-            let Some(ClientMsg::GetEntries { req, blinded }) = out.recv().await else {
+            let asks = tokio::time::timeout(RESPONSE_TIMEOUT, out.recv()).await;
+            let Ok(Some(ClientMsg::GetEntries { req, blinded })) = asks else {
                 panic!("nothing asked");
             };
             let Grant { evaluated, proof } = relay.grant(&blinded).unwrap();

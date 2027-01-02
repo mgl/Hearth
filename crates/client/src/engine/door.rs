@@ -281,9 +281,16 @@ mod tests {
         }
     }
 
+    /// What is to come at once, or the test fails rather than wait for ever.
+    async fn soon<T>(what: impl Future<Output = Option<T>>) -> T {
+        let limit = std::time::Duration::from_secs(10);
+        let came = tokio::time::timeout(limit, what).await;
+        came.expect("nothing came").unwrap()
+    }
+
     /// The relay answers the next request for members, after `after`.
     async fn page(b: &mut Bench, after: Option<u8>, members: &[u8], more: bool) {
-        let Some(ClientMsg::GetMembers { req, after: a }) = b.out.recv().await else {
+        let ClientMsg::GetMembers { req, after: a } = soon(b.out.recv()).await else {
             panic!("no page asked for");
         };
         assert_eq!(a, after.map(|n| [n; 32]));
@@ -294,7 +301,7 @@ mod tests {
 
     /// What the engine then says: the people, or why not.
     async fn listed(b: &mut Bench) -> Result<Vec<u8>, String> {
-        let i = b.internal.recv().await.unwrap();
+        let i = soon(b.internal.recv()).await;
         while b.events.try_recv().is_ok() {}
         b.e.internal(i);
         match b.events.try_recv().unwrap() {
@@ -324,7 +331,7 @@ mod tests {
             assert!(listed(&mut b).await.is_ok());
         }
         b.e.list_members();
-        let Some(ClientMsg::GetMembers { req, .. }) = b.out.recv().await else {
+        let ClientMsg::GetMembers { req, .. } = soon(b.out.recv()).await else {
             panic!("no page asked for");
         };
         b.e.net.answer(req, ServerMsg::Decided { req });
@@ -336,7 +343,7 @@ mod tests {
         let mut b = Bench::new("door-decides");
         for taken in [true, false] {
             b.e.decide(|req| ClientMsg::RefuseAll { req });
-            let Some(ClientMsg::RefuseAll { req }) = b.out.recv().await else {
+            let ClientMsg::RefuseAll { req } = soon(b.out.recv()).await else {
                 panic!("nothing asked");
             };
             let code = ErrorCode::NotOperator;
