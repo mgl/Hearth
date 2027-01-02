@@ -564,8 +564,11 @@ pub enum Command {
     ShowScreen(Option<ScreenChoice>),
     /// Answered by [`Event::Cameras`].
     ListCameras,
-    /// What can be shown, answered by [`Event::Screens`]. Nothing where
-    /// [`SYSTEM_PICKS_SCREEN`].
+    /// The user is choosing what to show. From now on, [`Event::Screens`]
+    /// says what can be shown, again whenever that changes, and
+    /// [`Event::ScreenPreview`] what each looks like, until the next
+    /// [`Command::ShowScreen`], which is `None` when they changed their mind,
+    /// or the end of the call. Nothing where [`SYSTEM_PICKS_SCREEN`].
     ListScreens,
     Shutdown,
     /// Saved with the profile, for all those of the app.
@@ -784,8 +787,14 @@ pub enum ScreenChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenView {
     pub id: String,
+    /// The title of a window, the model of a screen; may be empty.
     pub name: String,
     pub window: bool,
+    /// What tells it from the others: the program of a window, the size of a
+    /// screen. May be empty.
+    pub about: String,
+    /// A window put away: it has no picture until it is brought back.
+    pub minimized: bool,
 }
 
 /// A video that someone shows in the call.
@@ -2030,7 +2039,13 @@ pub enum Event {
     DeviceChoice(DeviceChoice),
     /// Cameras present now.
     Cameras(Vec<AudioDevice>),
+    /// What can be shown, screens first, then windows from the one in front.
     Screens(Vec<ScreenView>),
+    /// What a [screen or a window](ScreenView::id) looks like now, small.
+    ScreenPreview {
+        id: String,
+        picture: crate::video::Picture,
+    },
     /// Bytes of a file transferred so far (upload or download).
     Transfer {
         conv: ConvId,

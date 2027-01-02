@@ -72,6 +72,36 @@ pub fn fit((width, height): (u32, u32), max: (u32, u32)) -> (u32, u32) {
     (even(fw), even(fh))
 }
 
+/// A picture made small, to show what a screen or a window looks like:
+/// opaque BGRA, without padding.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Small {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// `src` made to [fit] in `max`, averaged so that it stays readable.
+pub fn small(src: Pixels, max: (u32, u32)) -> Small {
+    let (width, height) = fit((src.width, src.height), max);
+    let (w, h) = (width as usize, height as usize);
+    let mut bgra = vec![0; w * h * 4];
+    let mut resize = Resize::default();
+    resize.set([src.width as usize, src.height as usize, w, h]);
+    resize.run::<4>(|y| src.row(y), &mut bgra);
+    for px in bgra.as_chunks_mut::<4>().0 {
+        if src.order == Order::Rgba {
+            px.swap(0, 2);
+        }
+        px[3] = 255;
+    }
+    Small {
+        width,
+        height,
+        bgra,
+    }
+}
+
 /// Left and right swapped, in a picture of 4 bytes per pixel without padding.
 pub fn mirror(data: &mut [u8], width: u32) {
     for row in data.chunks_exact_mut((width as usize * 4).max(1)) {
@@ -332,6 +362,40 @@ mod tests {
         let px = Pixels::new(data, w, h, w as usize * 4, order).unwrap();
         Scaler::default().convert(px, to, &mut out);
         out
+    }
+
+    #[test]
+    fn a_small_picture_fits_and_keeps_its_colors() {
+        // left half red, right half blue, see-through, with padded rows
+        let (w, h, stride) = (8usize, 4usize, 40usize);
+        let mut data = vec![9; stride * h];
+        for y in 0..h {
+            for x in 0..w {
+                let px = if x < w / 2 {
+                    [200, 0, 0, 0]
+                } else {
+                    [0, 0, 100, 0]
+                };
+                data[y * stride + x * 4..][..4].copy_from_slice(&px);
+            }
+        }
+        let src = Pixels::new(&data, w as u32, h as u32, stride, Order::Rgba).unwrap();
+        let s = small(src, (4, 4));
+        assert_eq!((s.width, s.height), (4, 2));
+        let (red, blue) = ([0, 0, 200, 255], [100, 0, 0, 255]);
+        assert_eq!(s.bgra, [red, red, blue, blue].repeat(2).concat());
+        // the other order is kept as it is
+        let src = Pixels {
+            order: Order::Bgra,
+            ..src
+        };
+        let (left, right) = ([200, 0, 0, 255], [0, 0, 100, 255]);
+        let kept = [left, left, right, right].repeat(2).concat();
+        assert_eq!(small(src, (4, 4)).bgra, kept);
+        // never larger than it is
+        let s = small(src, (100, 100));
+        assert_eq!((s.width, s.height, s.bgra.len()), (8, 4, 8 * 4 * 4));
+        assert_eq!(s.bgra[..4], left);
     }
 
     #[test]

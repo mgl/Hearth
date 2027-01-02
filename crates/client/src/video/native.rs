@@ -8,7 +8,8 @@ mod encoding;
 #[path = "sound.rs"]
 mod sound;
 
-use super::{Decode, DecoderFactory, Picture, Pictures, Shown, Video, What};
+use super::screens::{self, EVERY, PREVIEW};
+use super::{Decode, DecoderFactory, Picture, Pictures, Shown, Video, Watch, What};
 use crate::api::{AudioDevice, Event, ScreenView};
 use crate::engine::Internal;
 use crate::media::MediaShared;
@@ -515,20 +516,40 @@ pub fn list_cameras(events: async_channel::Sender<Event>) {
     });
 }
 
-/// Answers with [`Event::Screens`].
-pub fn list_screens(events: async_channel::Sender<Event>) {
-    list("clos-screens", events, || {
-        let screens = capture::screens()?;
-        Ok(Event::Screens(
-            (screens.into_iter())
-                .map(|s| ScreenView {
-                    id: s.id,
-                    name: s.name,
-                    window: s.window,
-                })
-                .collect(),
-        ))
-    });
+impl From<capture::Screen> for ScreenView {
+    fn from(s: capture::Screen) -> Self {
+        Self {
+            id: s.id,
+            name: s.name,
+            window: s.window,
+            about: s.about,
+            minimized: s.minimized,
+        }
+    }
+}
+
+impl From<capture::Small> for Picture {
+    fn from(small: capture::Small) -> Self {
+        Self {
+            width: small.width,
+            height: small.height,
+            bgra: small.bgra,
+        }
+    }
+}
+
+/// Tells [`Event::Screens`] and [`Event::ScreenPreview`] until the watch is
+/// dropped.
+pub fn watch_screens(events: async_channel::Sender<Event>) -> Option<Watch> {
+    let screens = || {
+        let all = capture::screens().unwrap_or_else(|e| {
+            tracing::warn!("cannot list screens: {e}");
+            Vec::new()
+        });
+        all.into_iter().map(ScreenView::from).collect()
+    };
+    let preview = |id: &str| capture::preview(id, PREVIEW).map(Picture::from);
+    screens::watch(events, screens, preview, EVERY)
 }
 
 /// On a thread: it can take a while.
@@ -554,6 +575,50 @@ fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screens_are_told_as_the_system_has_them() {
+        let screen = capture::Screen {
+            id: "w7".into(),
+            name: "Notes".into(),
+            window: true,
+            about: "Notepad".into(),
+            minimized: true,
+        };
+        let view = ScreenView {
+            id: "w7".into(),
+            name: "Notes".into(),
+            window: true,
+            about: "Notepad".into(),
+            minimized: true,
+        };
+        assert_eq!(ScreenView::from(screen), view);
+        let small = capture::Small {
+            width: 2,
+            height: 1,
+            bgra: vec![1, 2, 3, 255, 4, 5, 6, 255],
+        };
+        let picture = Picture::from(small.clone());
+        assert_eq!((picture.width, picture.height), (2, 1));
+        assert_eq!(picture.bgra, small.bgra);
+    }
+
+    #[test]
+    fn choosing_a_screen_tells_what_there_is() {
+        let (tx, events) = async_channel::unbounded();
+        let watch = watch_screens(tx);
+        assert!(watch.is_some());
+        // whatever this machine has, or nothing where the system asks itself
+        let start = Instant::now();
+        let first = loop {
+            match events.try_recv() {
+                Ok(e) => break Some(e),
+                Err(_) if start.elapsed() > Duration::from_secs(30) => break None,
+                Err(_) => thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        assert!(matches!(first, Some(Event::Screens(_))), "{first:?}");
+    }
 
     #[test]
     fn a_late_picture_is_shown_now_and_then() {

@@ -16,8 +16,10 @@ pub(crate) mod platform;
 #[cfg(not(any(native_video, target_arch = "wasm32")))]
 #[path = "disabled.rs"]
 pub(crate) mod platform;
+mod screens;
 
 pub use pictures::{Picture, Pictures, Shown};
+pub use screens::Watch;
 
 use crate::congestion::versions;
 use crate::media::{MediaShared, Timeline};

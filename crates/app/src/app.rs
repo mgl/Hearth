@@ -68,6 +68,7 @@ mod reading;
 mod relays;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod ring;
+mod screens;
 mod search;
 mod sending;
 mod settings;
@@ -104,6 +105,7 @@ use picker::Picking;
 pub(crate) use relays::Relays;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use relays::left::{Left, Was};
+use screens::Screens;
 use settings::Settings;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use shortcuts::keys as shortcut_keys;
@@ -313,7 +315,7 @@ pub struct ClosApp {
     #[cfg(target_arch = "wasm32")]
     waking: waking::Waking,
     /// What can be shown, once known, in the dialog that asks.
-    screens: Option<Vec<ScreenView>>,
+    screens: Screens,
     conn: ConnState,
     /// Where we stand at a private relay, what we write to be let in, and who
     /// uses it if we run it.
@@ -576,7 +578,7 @@ impl ClosApp {
             notices: Notices::new(profile),
             #[cfg(target_arch = "wasm32")]
             waking: Default::default(),
-            screens: None,
+            screens: Screens::default(),
             conn: ConnState::Connecting { attempt: 0 },
             door: DoorView::default(),
             asking: None,

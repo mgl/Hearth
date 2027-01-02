@@ -3,17 +3,25 @@
 use clos_proto::IdentityKey;
 use clos_video::Source;
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Whose video, `None` being ours, and which.
 pub type Shown = (Option<IdentityKey>, Source);
 
 /// Opaque BGRA, without padding.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
+}
+
+/// Not what it shows, which is nobody's business in a log.
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({} x {})", self.width, self.height)
+    }
 }
 
 /// Where decoders put pictures and the UI takes them. One not taken in time

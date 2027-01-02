@@ -230,7 +230,8 @@ impl ClosApp {
                 self.on_sound_devices(inputs, outputs, window, cx)
             }
             Event::Cameras(list) => self.on_cameras(list, window, cx),
-            Event::Screens(list) => self.screens = Some(list),
+            Event::Screens(list) => self.on_screens(list, window, cx),
+            Event::ScreenPreview { id, picture } => self.on_screen_preview(id, picture, window, cx),
 
             Event::Transfer {
                 id, done, total, ..

@@ -192,9 +192,7 @@ impl ClosApp {
             let ask = Command::ShowScreen(Some(ScreenChoice::Ask));
             self.client.send(ask);
         } else {
-            self.screens = None;
-            self.client.send(Command::ListScreens);
-            self.open_modal(Modal::ShareScreen, window, cx);
+            self.choose_screen(window, cx);
         }
     }
 
@@ -542,40 +540,6 @@ impl ClosApp {
                 this.share_sound(*on);
                 cx.notify();
             }))
-    }
-
-    /// The screens and windows to choose from, where the system has no
-    /// dialog of its own.
-    pub(super) fn render_screens(
-        &self,
-        p: Pal,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let list = v_flex()
-            .id("screens")
-            .max_h(px(320.))
-            .overflow_y_scrollbar()
-            .gap_1();
-        let Some(screens) = &self.screens else {
-            return list.text_sm().text_color(p.muted_fg).child(t!("Looking…"));
-        };
-        if screens.is_empty() {
-            return list.text_sm().child(t!("There is nothing to share."));
-        }
-        list.children(screens.iter().enumerate().map(|(i, s)| {
-            let id = s.id.clone();
-            Button::new(("screen", i))
-                .icon(if s.window { I::AppWindow } else { I::Monitor })
-                .label(s.name.chars().take(60).collect::<String>())
-                .ghost()
-                .w_full()
-                .justify_start()
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    let choice = ScreenChoice::This(id.clone());
-                    this.client.send(Command::ShowScreen(Some(choice)));
-                    this.close_modal(window, cx);
-                }))
-        }))
     }
 }
 

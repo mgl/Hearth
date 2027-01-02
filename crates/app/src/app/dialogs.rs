@@ -276,6 +276,7 @@ impl ClosApp {
     /// Show a dialog in place of the one open, if any.
     pub(super) fn open_modal(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
         window.close_all_dialogs(cx);
+        self.screen_chosen(false, window, cx);
         (self.choosing_key, self.choosing_shortcut) = (None, None);
         self.talk(Held::Here, false); // the dialog takes the keys
         // the browser end-to-end test waits for these `ui:` lines
@@ -294,9 +295,10 @@ impl ClosApp {
                     .unwrap_or(true)
             });
             // Escape, which keeps `modal` as it is
-            let dialog = dialog.on_cancel(move |_, _, cx| {
-                let _ = cancel_view.update(cx, |this, _| {
+            let dialog = dialog.on_cancel(move |_, window, cx| {
+                let _ = cancel_view.update(cx, |this, cx| {
                     this.waits.dialog = None;
+                    this.screen_chosen(false, window, cx);
                     if this.modal.as_ref().is_some_and(Modal::links) {
                         this.stop_linking();
                     }
@@ -316,6 +318,7 @@ impl ClosApp {
             self.stop_linking();
         }
         (self.choosing_key, self.waits.dialog) = (None, None);
+        self.screen_chosen(false, window, cx);
         window.close_dialog(cx);
         cx.notify();
     }
@@ -483,8 +486,14 @@ impl ClosApp {
             | Modal::Invite(_)
             | Modal::GroupInfo(..)
             | Modal::MemberRoles(..)
-            | Modal::Kept(_)
-            | Modal::ShareScreen => {}
+            | Modal::Kept(_) => {}
+            Modal::ShareScreen => {
+                let shared = self.share_chosen();
+                if shared {
+                    self.screen_chosen(true, window, cx);
+                }
+                return shared;
+            }
         }
         true
     }
@@ -558,16 +567,7 @@ impl ClosApp {
                 ))
                 .footer(self.footer(Some(t!("Leave and join the other")), cx)),
             Modal::Setup(d) => self.setup_dialog(dialog, d, p, cx),
-            Modal::ShareScreen => dialog
-                .titled(t!("Share a screen or a window"))
-                .body(
-                    v_flex()
-                        .gap_3()
-                        .child(self.render_screens(p, cx))
-                        .child(self.screen_look(cx))
-                        .child(self.sound_switch(cx)),
-                )
-                .footer(self.footer(None, cx)),
+            Modal::ShareScreen => self.share_dialog(dialog, p, cx),
             Modal::Restore { passphrase, .. } => self.restore_dialog(dialog, passphrase, p, cx),
             Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),
             Modal::Status(d) => self.status_dialog(dialog, d, p, cx),
@@ -671,14 +671,14 @@ impl ClosApp {
             .child(Self::accept_button(accept, cx).danger())
     }
 
-    fn cancel_button(label: Cow<'static, str>, cx: &mut Context<Self>) -> Button {
+    pub(super) fn cancel_button(label: Cow<'static, str>, cx: &mut Context<Self>) -> Button {
         Button::new("dlg-cancel")
             .label(label)
             .outline()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close_modal(window, cx)))
     }
 
-    fn accept_button(label: Cow<'static, str>, cx: &mut Context<Self>) -> Button {
+    pub(super) fn accept_button(label: Cow<'static, str>, cx: &mut Context<Self>) -> Button {
         Self::accept(cx).label(label)
     }
 

@@ -330,6 +330,7 @@ impl Engine {
 
     pub(super) fn leave_call(&mut self) {
         let Some(c) = self.call.take() else { return };
+        self.choosing_screen = None;
         for s in Source::ALL {
             self.video.stop(s);
         }

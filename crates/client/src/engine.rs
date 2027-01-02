@@ -242,6 +242,8 @@ pub struct Engine {
     pub internal_tx: mpsc::UnboundedSender<Internal>,
     pub audio_enabled: bool,
     video: video::platform::Devices,
+    /// While the user chooses a screen to show.
+    choosing_screen: Option<video::Watch>,
     dirty: bool,
     /// What to send once the present state is saved.
     held: Held,
@@ -426,6 +428,7 @@ impl Engine {
             internal_tx,
             audio_enabled,
             video,
+            choosing_screen: None,
             dirty: false,
             held: Held::default(),
             saving: None,
@@ -1088,6 +1091,7 @@ impl Engine {
                 self.show(Source::Camera, on.then_some(camera));
             }
             Command::ShowScreen(choice) => {
+                self.choosing_screen = None;
                 let screen = choice.map(|c| match c {
                     ScreenChoice::Ask => What::Screen(None),
                     ScreenChoice::This(id) => What::Screen(Some(id)),
@@ -1095,7 +1099,9 @@ impl Engine {
                 self.show(Source::Screen, screen);
             }
             Command::ListCameras => video::platform::list_cameras(self.events.clone()),
-            Command::ListScreens => video::platform::list_screens(self.events.clone()),
+            Command::ListScreens => {
+                self.choosing_screen = video::platform::watch_screens(self.events.clone());
+            }
             Command::Shutdown | Command::Restore { .. } => {} // seen to by `run`
         }
     }

@@ -78,6 +78,7 @@ pub fn list_cameras(events: async_channel::Sender<Event>) {
     let _ = events.try_send(Event::Cameras(Vec::new()));
 }
 
-pub fn list_screens(events: async_channel::Sender<Event>) {
+pub fn watch_screens(events: async_channel::Sender<Event>) -> Option<super::Watch> {
     let _ = events.try_send(Event::Screens(Vec::new()));
+    None
 }

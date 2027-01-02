@@ -52,6 +52,10 @@ pub fn screens() -> Result<Vec<Screen>, String> {
     Ok(Vec::new())
 }
 
+pub fn preview(_: &str, _: (u32, u32)) -> Option<super::Small> {
+    None
+}
+
 pub fn cameras() -> Result<Vec<Device>, String> {
     // PipeWire's objects stay on one thread
     thread::spawn(list_cameras)

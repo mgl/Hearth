@@ -4,7 +4,7 @@ mod sound;
 
 pub use super::camera::cameras;
 use super::{Format, Screen, Slot, camera as cam};
-use crate::picture::{Order, Pixels};
+use crate::picture::{Order, Pixels, Small, small};
 pub use sound::{Sound, sound};
 use std::sync::Arc;
 use std::thread;
@@ -38,18 +38,28 @@ pub fn camera(id: Option<&str>, f: Format, to: Arc<Slot>) -> Result<Capture, Str
 
 pub fn screens() -> Result<Vec<Screen>, String> {
     let all = monitors()?;
-    let named = all.iter().enumerate().filter_map(|(i, m)| {
+    let named = all.iter().filter_map(|m| {
         Some(Screen {
             id: id(m)?,
-            name: match (m.friendly_name(), all.len()) {
-                (_, 1) => "Entire screen".into(),
-                (Ok(name), _) => format!("Screen {}: {name}", i + 1),
-                (Err(_), _) => format!("Screen {}", i + 1),
-            },
+            name: m.friendly_name().unwrap_or_default(),
             window: false,
+            about: match (m.width(), m.height()) {
+                (Ok(w), Ok(h)) => format!("{w} × {h}"),
+                _ => String::new(),
+            },
+            minimized: false,
         })
     });
     Ok(named.collect())
+}
+
+pub fn preview(wanted: &str, max: (u32, u32)) -> Option<Small> {
+    let all = monitors().ok()?;
+    let m = all.iter().find(|m| id(m).as_deref() == Some(wanted))?;
+    let image = m.capture_image().ok()?;
+    let (w, h) = image.dimensions();
+    let px = Pixels::new(image.as_raw(), w, h, w as usize * 4, Order::Rgba)?;
+    Some(small(px, max))
 }
 
 pub fn screen(wanted: Option<&str>, f: Format, to: Arc<Slot>) -> Result<Option<Capture>, String> {
