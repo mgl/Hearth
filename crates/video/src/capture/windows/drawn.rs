@@ -3,6 +3,7 @@
 
 #![expect(unsafe_code, reason = "calls the drawing functions of the system")]
 
+use super::super::{Sides, part_seen};
 use crate::picture::{Order, Pixels};
 use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, RECT};
@@ -13,6 +14,7 @@ use windows::Win32::Graphics::Gdi::{
     HGDIOBJ, HMONITOR, MONITORINFO, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+use windows::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT};
 
 /// No screen nor window is larger, each way.
@@ -130,19 +132,26 @@ pub fn window<T>(window: *mut c_void, with: impl FnOnce(Pixels) -> T) -> Option<
             size_of::<RECT>() as u32,
         )
     };
-    let canvas = Canvas::new(whole.right - whole.left, whole.bottom - whole.top)?;
+    // A program that knows nothing of the scale of the screen is enlarged by
+    // the system, but drawn here at its own size: the one it is told.
+    let mut own = whole;
+    // SAFETY: only this thread sees positions as that window does, for one
+    // call that writes one `RECT`, and sees them as before after it.
+    unsafe {
+        let ours = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window));
+        let _ = GetWindowRect(window, &raw mut own);
+        SetThreadDpiAwarenessContext(ours);
+    }
+    let canvas = Canvas::new(own.right - own.left, own.bottom - own.top)?;
     // SAFETY: both handles are valid for the call; it only draws in ours.
     let drawn = unsafe { PrintWindow(window, canvas.dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)) };
     if !drawn.as_bool() {
         return None;
     }
     let all = canvas.pixels()?;
-    let (x, y) = (seen.left - whole.left, seen.top - whole.top);
-    let (w, h) = (seen.right - seen.left, seen.bottom - seen.top);
-    let part = match (x.try_into(), y.try_into(), w.try_into(), h.try_into()) {
-        (Ok(x), Ok(y), Ok(w), Ok(h)) => all.part(x, y, w, h),
-        _ => None,
-    };
+    let sides = |r: RECT| Sides(r.left, r.top, r.right, r.bottom);
+    let part = part_seen(sides(whole), sides(seen), (all.width, all.height))
+        .and_then(|(x, y, w, h)| all.part(x, y, w, h));
     Some(with(part.unwrap_or(all)))
 }
 
