@@ -46,6 +46,8 @@ lto = "thin"
 codegen-units = 1
 panic = "unwind"
 debug = false
+# no path of the machine that built it in a shipped binary
+trim-paths = "object"
 
 # CI tests and benchmarks: release optimizations without the slow parts
 # (LTO, a single codegen unit), so the three OS jobs build in a fraction of

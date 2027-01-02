@@ -1,6 +1,6 @@
 # Bots for Clos, in Go
 
-Only the standard library. Go 1.24 or later.
+Only the standard library. Go 1.26 or later.
 
 ```go
 type hello struct{ Word *string }

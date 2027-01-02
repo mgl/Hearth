@@ -1,6 +1,6 @@
 module bot
 
-go 1.24
+go 1.26
 
 require github.com/mgl/clos/sdk/go v0.0.0
 

@@ -2,8 +2,8 @@
 # Tests the kits that bots are written with (sdk/): each alone, against what
 # clos-bot says (sdk/protocol/), then a new bot of each on a real relay. Bots
 # written for Discord too (sdk/discord/, with its requirements.txt).
-# Needs Python 3.10 with sdk/python/requirements-test.txt, Node.js 22.18 with pnpm, and Go
-# 1.24.
+# Needs Python 3.12 with sdk/python/requirements-test.txt, Node.js 24 with pnpm, and Go
+# 1.26.
 #
 # CARGO_ARGS says how to build clos-bot, when it is built already.
 #

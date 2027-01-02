@@ -16,7 +16,7 @@ import itertools
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, TypeAlias
+from typing import Any
 
 from ._bot import Bot, unheard
 from ._model import Json, Person
@@ -45,7 +45,7 @@ class Did:
         return [b["name"] for r in rows for b in r if "name" in b]
 
 
-All: TypeAlias = list[Did]
+type All = list[Did]
 
 
 class Trial:

@@ -18,12 +18,12 @@
 # put clos-server and clos-web in dist/linux-<amd64|arm64>/ and pass
 # --build-arg BINARIES=prebuilt: nothing is compiled then.
 
-ARG RUST_VERSION=1.100.1
+ARG RUST_VERSION=1.101.0
 ARG DEBIAN=trixie
 # What that tag of the Rust image was when it was chosen. It moves with the
 # two above, by hand:
 #   docker buildx imagetools inspect docker.io/library/rust:<version>-slim-<debian>
-ARG RUST_IMAGE=sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e
+ARG RUST_IMAGE=sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97
 ARG BINARIES=build
 
 FROM --platform=$BUILDPLATFORM docker.io/library/rust:${RUST_VERSION}-slim-${DEBIAN}@${RUST_IMAGE} AS build

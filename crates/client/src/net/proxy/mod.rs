@@ -135,7 +135,7 @@ fn settled(var: impl Fn(&str) -> Option<String>, server: &str) -> bool {
 
 /// Whether the `NO_PROXY` value `no` exempts `server`.
 fn exempts(no: &str, server: &str) -> bool {
-    let any = Matcher::builder().all("http://proxy").no(no).build();
+    let any = Matcher::builder().all("http://proxy").no(no).build_lossy();
     Proxy::matching(&any, server).is_none()
 }
 

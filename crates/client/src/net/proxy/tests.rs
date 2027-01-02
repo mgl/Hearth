@@ -5,7 +5,7 @@ use tokio::task::JoinHandle;
 const RELAY: &str = "relay.example:443";
 
 fn proxy(https: &str, no: &str) -> Option<Proxy> {
-    Proxy::matching(&Matcher::builder().https(https).no(no).build(), RELAY)
+    Proxy::matching(&Matcher::builder().https(https).no(no).build_lossy(), RELAY)
 }
 
 /// How the system's proxies are signed in to.
@@ -93,7 +93,7 @@ fn the_environment_comes_before_the_system() {
 
 #[test]
 fn the_system_answers_before_its_fixed_proxy() {
-    let fixed = Matcher::builder().https("http://fixed:1").build();
+    let fixed = Matcher::builder().https("http://fixed:1").build_lossy();
     let choose = |proxies: &[&str], discovered| {
         let proxies = proxies.iter().map(|p| p.to_string()).collect();
         let found = system::Found {
@@ -116,7 +116,7 @@ fn the_system_answers_before_its_fixed_proxy() {
     // no proof of who the user is for a script anyone could announce
     assert_eq!(choose(&["a:1"], true), [via("a:1", Login::None)]);
     assert_eq!(choose(&["a:1"; 9], false).len(), 4);
-    let none = Matcher::builder().build();
+    let none = Matcher::builder().build_lossy();
     let found = system::Found::default();
     assert_eq!(Route::choose(&found, &none, RELAY), [Route::Direct]);
 }
