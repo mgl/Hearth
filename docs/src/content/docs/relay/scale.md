@@ -1,6 +1,6 @@
 ---
 title: Size a relay
-description: What a relay needs for thousands of people, measured, and how to measure your own.
+description: What to plan for a relay, reference measurements, and how to measure your own.
 ---
 
 One relay on a small machine serves thousands of people.
@@ -44,17 +44,21 @@ counter for each person with something waiting.
   sudo sysctl --system
   ```
 
-## What was measured
+## Reference measurements
 
-One machine with 4 cores ran the relays and the clients, which take more than
-half of it. The clients speak the real protocol over QUIC, without encrypting.
+These figures come from the stress tests [below](#measure-your-own), on a
+4-core x86-64 virtual machine that ran both the relays and the clients. The
+clients used more than half of the processor, so a relay on a machine of its
+own has more headroom. They speak the real protocol over QUIC, without
+encrypting. Use the figures as orders of magnitude, and measure on your own
+hardware before you commit to a size.
 
 | Test | Result | Relay |
 |---|---|---|
 | 5,000 clients connect at once | 3,200 per second, 99 % of them within 86 ms | 0.5 ms of processor each, 74 KiB of memory each |
 | 2,000 messages per second | none lost, 99 % confirmed within 0.9 ms | 0.45 core |
 | 20,000 messages per second | none lost, 99 % confirmed within 30 ms | 1.7 cores |
-| 2,000 messages per second to 50 people each | 86,000 deliveries per second, the most this machine did | 2.2 cores |
+| 2,000 messages per second to 50 people each | 86,000 deliveries per second, limited by the test machine | 2.2 cores |
 | 500 calls of 5 people | 99.9 % of 100,000 packets per second, 99 % within 1.8 ms | 1.05 cores |
 | 4 million messages waiting for 1 million people | 99 % of new messages confirmed within 37 ms | 400 MiB of memory, 900 MiB at the peak; starts again in 1.9 s |
 | 20 files of 32 MiB sent at once, then fetched | 660 MiB per second sent, 790 fetched | 2 cores while they are sent, 83 MiB of memory |

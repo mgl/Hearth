@@ -42,9 +42,8 @@ and OSCE (LACE and NoLACE).
 
 No audio goes through the page's thread.
 
-- Encoding takes about 0.9 ms per 20 ms frame, and decoding with NoLACE
-  about 1.7 ms. The worst case is 12 ms, when DRED rebuilds a long loss.
-  NoLACE is used with one or two talkers, and LACE with up to eight.
+- NoLACE is used with one or two talkers, and LACE with up to eight, which
+  bounds the cost of decoding as a call grows.
 - The voice module (4.7 MB uncompressed) is loaded at the first call only.
 - Without a microphone, or when the user refuses access, the call is
   listen-only.
@@ -87,9 +86,10 @@ See [Video](../video/) for the rest.
 
 ## Known limits
 
-- It was tried in Chromium, Firefox 162 and Safari's engine. Safari does not
-  convert the pictures of a video: they go through a canvas, which costs more.
-- The tests in the CI run Chromium, a short one runs Firefox, and none Safari.
+- Safari has no direct conversion of video frames: they go through a canvas,
+  at a higher cost.
+- CI runs the full browser suite in Chromium and a connection test in Firefox.
+  Safari has no automated test.
 - Without a passphrase, anyone with access to the browser profile can open the
   Clos profile it stores.
 - When UDP is blocked, the browser needs a relay with a CA certificate.

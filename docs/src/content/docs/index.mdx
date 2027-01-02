@@ -28,7 +28,7 @@ import { Icon, LinkCard, CardGrid } from '@astrojs/starlight/components';
 	<div><dt>0</dt><dd>accounts, phone numbers or ID checks</dd></div>
 	<div><dt>100 %</dt><dd>of messages, files and calls encrypted end to end</dd></div>
 	<div><dt>5 GB</dt><dd>in a single file, or as much as your relay allows</dd></div>
-	<div><dt>15 ms</dt><dd>for a voice to cross the relay on a clean link (p95)</dd></div>
+	<div><dt>1,000</dt><dd>members in a group, with channels, roles and voice rooms</dd></div>
 </dl>
 
 ## Everything you do with friends, private
@@ -37,7 +37,7 @@ import { Icon, LinkCard, CardGrid } from '@astrojs/starlight/components';
 <article>
 	<Icon name="seti:lock" size="1.5rem" />
 	<h3>Encrypted end to end</h3>
-	<p>Messages, files and calls are encrypted on your device, against quantum computers too. The protocols are proved in ProVerif.</p>
+	<p>Messages, files and calls are encrypted on your device, with post-quantum algorithms beside the classical ones. The protocols are formally verified.</p>
 	<a href="security/overview/">Security model →</a>
 </article>
 <article>
@@ -55,13 +55,13 @@ import { Icon, LinkCard, CardGrid } from '@astrojs/starlight/components';
 <article>
 	<Icon name="rocket" size="1.5rem" />
 	<h3>Fast</h3>
-	<p>Written in Rust and drawn by the graphics card, without Electron. Neural noise suppression takes 8 % of one core.</p>
+	<p>A native app, written in Rust and rendered on the graphics card. No Electron, no embedded browser.</p>
 	<a href="internals/architecture/">Architecture →</a>
 </article>
 <article>
 	<Icon name="comment-alt" size="1.5rem" />
 	<h3>Calls that hold</h3>
-	<p>Voice rooms, camera and screen sharing. A 32 kb/s uplink is enough for a call to lose nothing.</p>
+	<p>Voice rooms, camera and screen sharing. Voice adapts to the link, recovers lost packets, and falls back to TCP where UDP is blocked.</p>
 	<a href="internals/bad-networks/">Bad networks →</a>
 </article>
 <article>

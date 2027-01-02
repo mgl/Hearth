@@ -3,7 +3,8 @@ title: Look after a relay
 description: Be told of problems, see how the relay does, announce a maintenance, update it, and move it to another machine.
 ---
 
-A relay runs for months without anyone. When it needs you, it says so.
+A relay needs little attention. It reports its own problems, and a few commands
+show its state, announce a maintenance and back up its keys.
 
 ## Be told of problems
 

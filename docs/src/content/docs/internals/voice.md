@@ -20,13 +20,14 @@ The crate `clos-dsp` works on 10 ms slices at 48 kHz.
   by itself.
 - **Noise**: DeepFilterNet3, a neural noise suppressor, in the variant without
   lookahead: 10 ms of delay. The networks run on tract, with AVX2 or NEON.
-  They take about 40 MB, held only while the microphone is in use; for the
-  third of a second they take to load, the voice goes through as it is.
+  They take about 40 MB, loaded when the microphone opens and released with
+  it; until they are loaded, the voice passes through unprocessed.
 - **Level**: WebRTC's AGC2, after noise suppression, so that it never amplifies
   noise.
 
-The whole chain takes 0.79 ms per slice, 7.9 % of one x86-64 core. Each stage
-can be turned off in the settings, during a call too.
+The whole chain runs in real time on a fraction of one core; its cost per
+slice is [measured in CI](../../contribute/benchmarks/#cpu). Each stage can be
+turned off in the settings, during a call too.
 
 The build downloads the model of DeepFilterNet3 (36 MB) once, checks its
 SHA-256 and keeps it in `$CARGO_HOME/clos-models`. Offline, point
@@ -181,10 +182,11 @@ The format is `clos_voice::note`.
   those in between get the light one, or hold back the faster ones.
 - What a downlink can take is what its app says. A modified app that claims to
   have a poor one gets the light version, and costs the others a second encoding.
-- On a 64 kb/s uplink, the bitrate swings and uses about 44 kb/s.
+- Rate control is conservative on narrow uplinks: on a 64 kb/s link, the
+  bitrate oscillates around 44 kb/s.
 - The first queue of a slow downlink lasts up to 0.6 s, until the cap reaches
   the sender.
 - The browser gives no statistics on its path: it reacts to a slow uplink from
   one ping per second.
-- Voice over TCP is not measured by the benchmarks.
-- The automated tests use virtual microphones and speakers, not real sound cards.
+- The benchmarks do not cover voice over TCP.
+- Automated tests use virtual audio devices, not sound cards.

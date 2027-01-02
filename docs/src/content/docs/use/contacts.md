@@ -31,8 +31,8 @@ key in your profile folder. If you lose it, only a
 | Windows | `%LOCALAPPDATA%\clos` |
 | Browser | the site's storage (IndexedDB) |
 
-**Several profiles**: to keep two lives apart on one computer, home and work
-say, open the menu on the name of the relay, then **Profiles…**, and create
+**Several profiles**: to keep separate identities on one computer, for home
+and work for example, open the menu on the name of the relay, then **Profiles…**, and create
 another. Each profile has its own relays, contacts, settings and passphrase,
 and opens in its own window: both can be open at once. Nothing links one to
 another, and their names stay on your computer. The others are in `profiles`

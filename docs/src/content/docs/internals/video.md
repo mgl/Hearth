@@ -53,9 +53,9 @@ and gets another one.
 
 - **AV1 on the processor**: libaom encodes, with the settings WebRTC uses for
   calls. [rav1d](https://github.com/memorysafety/rav1d), the Rust port of dav1d,
-  decodes: what comes from others is better read by Rust. The last release of
-  rav1d, 1.1.0, stops the program on some malformed frames, so Clos uses
-  `turbo-dom-rav1d`, the same code with that fixed. If the decoder panics on
+  decodes, so that frames from other members are parsed by memory-safe code.
+  Clos builds it from `turbo-dom-rav1d`, which is rav1d 1.1.0 with a fix for
+  malformed frames that abort the process. If the decoder panics on
   a frame, that video ends and nothing else does. In a debug build run with
   `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder otherwise
   captures a backtrace per borrow, about a second per picture.
@@ -77,8 +77,8 @@ HEVC of any size and for the others from 960 × 540. In a file, a frame may be m
 from one that shows later, so the card is tried apart from calls, with a sample of
 such frames: each picture has to come once, right, at its time. If it then fails on a
 file, that file goes on with rav1d or OpenH264 from the picture that was due; HEVC
-has no other decoder, so it stops and the message says that it cannot be played. An MP4 in fragments does not say its times in
-a way that we read: its H.264 is left to the processor.
+has no other decoder, so it stops and the message says that it cannot be played. The H.264 of a fragmented MP4 is always
+decoded by the processor.
 
 A card takes a few tenths of a second to open a video: the processor makes its first
 picture meanwhile, but not in HEVC. A search shows only the picture asked for, or, after
@@ -102,8 +102,8 @@ is an AV1 frame that makes more than four pictures.
 | macOS | HEVC, H.264: VideoToolbox | HEVC, H.264, and AV1 on an M3 and later: VideoToolbox |
 | Linux | nothing | nothing |
 
-On Linux, the processor does it all, in AV1: the Rust crates that drive the
-cards there are too young and too little used to be given what others send. A
+On Linux, the processor does it all, in AV1: hardware video is not supported
+there. A
 Linux desktop therefore cannot send video to a member who does not decode AV1.
 
 AV1 is decoded by the card from 960 × 540, by the processor below.
@@ -253,10 +253,11 @@ must not be:
 cargo run -p clos-video --features capture --example sound
 ```
 
-## Measured
+## On weak links
 
 The test `voice_over_weak_networks_beside_a_camera` runs a call with a moving
-640 × 360 pattern, hard to compress, through emulated links:
+640 × 360 pattern, hard to compress, through emulated links. Reference
+results:
 
 | Link | Video received | Voice |
 |---|---|---|
@@ -272,14 +273,14 @@ cargo test --release -p clos-client --test weak_network beside_a_camera -- --noc
 
 ## Known limits
 
-- Capture on macOS compiles, and was never run on a real machine. On Windows,
-  screens and their sound were tried on one; cameras too, but before Clos
-  read them itself.
+- Capture of screens and of their sound is validated on Windows hardware.
+  Camera capture on Windows, and all capture on macOS, have not been
+  validated on hardware.
 - With speakers, the microphone of who shares a screen also picks up the sound
   shared, and the echo canceller, which only knows the voices of the call,
   leaves it in. A headset avoids it.
-- Of graphics cards, only an NVIDIA RTX 3080 on Windows was tried: HEVC and
-  H.264 both ways, and AV1 decoded. It encodes 1920 × 1080 in 5 ms per frame,
-  and decodes it in 2. On Linux, the processor decodes.
+- Hardware encoding and decoding are validated on one NVIDIA card on Windows
+  (HEVC and H.264 both ways, AV1 decoding). Other cards rely on the
+  [checks made at the first video](#on-the-graphics-card).
 - There are two versions of each video at most, and one codec for both, which
   everyone in the call reads.
