@@ -68,7 +68,10 @@ impl Link {
             let mut w = self.waiting();
             w.tag += 1;
             let tag = w.tag;
-            if !w.stopped {
+            if w.stopped {
+                // else what waits below would wait for ever
+                drop(tell);
+            } else {
                 w.waits.insert(tag, tell);
             }
             tag
@@ -124,5 +127,20 @@ impl Link {
         w.stopped = true;
         w.waits.clear();
         w.saves.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn what_is_asked_once_it_stopped_does_not_wait() {
+        let (link, mut lines) = Link::new();
+        link.stop();
+        let asked = link.done(json!({"do": "reply"}));
+        let soon = tokio::time::timeout(std::time::Duration::from_secs(5), asked).await;
+        assert!(matches!(soon, Ok(Err(Error::Stopped))));
+        assert!(lines.try_recv().unwrap().contains("reply"));
     }
 }
