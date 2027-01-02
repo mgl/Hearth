@@ -206,7 +206,7 @@ to [show what they lead to](../../use/messages/#links). The relay only sees that
 something small follows your message. Those who receive a link contact
 nobody until they click it. This can be turned off, in **Settings**, **Messages**.
 
-## Several relays
+## Relays of a cluster
 
 [Relays that make one service](../../relay/cluster/) are as
 untrusted as one: they pass each other what any of them could see, over
