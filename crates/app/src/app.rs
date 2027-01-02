@@ -98,6 +98,7 @@ use lock::Lock;
 use menus::OnMenu;
 use messages::{Composing, is_slow};
 use panes::Panes;
+pub(crate) use parts::Waits;
 use parts::*;
 use picker::Picking;
 pub(crate) use relays::Relays;

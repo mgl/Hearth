@@ -82,11 +82,7 @@ impl ClosApp {
     ) -> Div {
         let buttons = of.into_iter().enumerate().map(|(i, (value, label))| {
             let b = Button::new((id, i)).label(label);
-            let b = match value == now {
-                true => b.primary(),
-                false => b.outline(),
-            };
-            b.on_click(
+            b.chosen(value == now).on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| set(this, value, window, cx)),
             )
         });

@@ -267,10 +267,9 @@ impl Relays {
                 .on_click(set(|d, on| d.sure = on))
         });
         let go = Button::new("dlg-ok")
-            .label(t!("Uninstall"))
             .danger()
             .disabled(!d.may_go())
-            .loading(d.going)
+            .waits(t!("Uninstall"), d.going)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.uninstall(window, cx)));
         dialog
             .titled(t!("Uninstall Clos"))

@@ -3,7 +3,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::{Asked, Was};
-use crate::app::{ClosApp, Start};
+use crate::app::{ClosApp, Start, Waits};
 use clos_client::{ClientHandle, Command, Locked, OtherVersion, Profiles, Together};
 use gpui::{
     AnyView, App, ClickEvent, Context, Div, Entity, FontWeight, SharedString, Subscription, Task,
@@ -382,9 +382,8 @@ impl Boot {
                 )
                 .child(
                     Button::new("erase")
-                        .label(t!("Erase and start afresh"))
                         .danger()
-                        .loading(busy)
+                        .waits(t!("Erase and start afresh"), busy)
                         .on_click(go),
                 ),
         };
@@ -457,9 +456,8 @@ pub(crate) fn lock_screen(
             })
             .child(
                 Button::new("unlock")
-                    .label(t!("Unlock"))
                     .primary()
-                    .loading(busy)
+                    .waits(t!("Unlock"), busy)
                     .on_click(unlock),
             )
     })

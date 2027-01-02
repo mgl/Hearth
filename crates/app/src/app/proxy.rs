@@ -110,20 +110,21 @@ impl ProxyForm {
 impl Render for ProxyForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
-        let help = match self.mode {
-            ProxyMode::System => {
-                t!(
-                    "Clos connects directly when it can, or else through the proxy set on this \
+        let helps = [
+            t!(
+                "Clos connects directly when it can, or else through the proxy set on this \
                      computer."
-                )
-            }
-            ProxyMode::Off => t!("Clos connects directly, even if this computer has a proxy."),
-            ProxyMode::Manual => {
-                t!(
-                    "Everything goes through this proxy. Calls may lag more than with a direct \
+            ),
+            t!("Clos connects directly, even if this computer has a proxy."),
+            t!(
+                "Everything goes through this proxy. Calls may lag more than with a direct \
                      connection."
-                )
-            }
+            ),
+        ];
+        let help = match self.mode {
+            ProxyMode::System => 0,
+            ProxyMode::Off => 1,
+            ProxyMode::Manual => 2,
         };
         let modes = [
             (
@@ -144,7 +145,7 @@ impl Render for ProxyForm {
             .w_full()
             .gap_3()
             .child(v_flex().gap_2().children(modes))
-            .child(small(help, p))
+            .child(small(among(help, helps), p))
             .when(self.mode == ProxyMode::Manual, |d| {
                 let apply = Button::new("proxy-use")
                     .label(t!("Use this proxy"))

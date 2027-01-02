@@ -165,7 +165,9 @@ fn update_state(p: Pal) -> Div {
         Look::Now => row(
             t!("Looking for a new version…"),
             t!("If there is one, it is downloaded too."),
-            check(t!("Check now")).loading(true),
+            Button::new("update-now")
+                .small()
+                .waits(t!("Check now"), true),
             p,
         ),
         Look::Done(_) => row(t!("Clos is up to date"), checked, check(t!("Check now")), p),

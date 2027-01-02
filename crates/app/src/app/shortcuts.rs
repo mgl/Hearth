@@ -424,15 +424,14 @@ impl ClosApp {
         let choosing = choosing.filter(|c| c.which == which);
         let name = which.name();
         let change = Button::new(SharedString::from(format!("shortcut-{name}")))
-            .label(match (choosing.is_some(), keys) {
-                (true, _) => t!("Press a key…").to_string(),
-                (false, Some(keys)) => shown(keys),
-                (false, None) => t!("No shortcut").to_string(),
-            })
-            .map(|b| match choosing.is_some() {
-                true => b.primary(),
-                false => b.outline(),
-            })
+            .label_among(among(
+                choosing.is_some().into(),
+                [
+                    keys.map_or_else(|| t!("No shortcut").to_string(), shown),
+                    t!("Press a key…").to_string(),
+                ],
+            ))
+            .chosen(choosing.is_some())
             .small()
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.choose_shortcut(which, window, cx)

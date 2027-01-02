@@ -3,6 +3,7 @@
 
 use super::*;
 use gpui::{Animation, AnimationExt, BoxShadow, MouseButton, ease_out_quint};
+use gpui_component::spinner::Spinner;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -416,6 +417,99 @@ impl Quiet for Button {
     }
 }
 
+pub(super) trait Chosen {
+    /// One of a few choices, filled when it is the one made. Its size never
+    /// changes: an outlined button has a border, and a filled one has none.
+    fn chosen(self, on: bool) -> Self;
+}
+
+impl Chosen for Button {
+    fn chosen(self, on: bool) -> Self {
+        match on {
+            true => self.primary().border_1(),
+            false => self.outline(),
+        }
+    }
+}
+
+/// A text among those that may take its place. It has the room of the longest,
+/// so that a change moves nothing around it.
+pub(super) struct Among {
+    texts: Vec<SharedString>,
+    now: usize,
+}
+
+/// The `now`th of these texts.
+pub(super) fn among<T: Into<SharedString>>(
+    now: usize,
+    texts: impl IntoIterator<Item = T>,
+) -> Among {
+    let texts = texts.into_iter().map(Into::into).collect();
+    Among { texts, now }
+}
+
+impl<T: Into<SharedString>> From<T> for Among {
+    fn from(text: T) -> Self {
+        among(0, [text])
+    }
+}
+
+impl Among {
+    pub(super) fn is_empty(&self) -> bool {
+        self.texts.iter().all(|t| t.is_empty())
+    }
+
+    /// The one that shows, drawn by `draw`, above the others.
+    fn over<E: IntoElement>(self, draw: impl FnOnce(SharedString) -> E) -> Div {
+        let Self { mut texts, now } = self;
+        let shown = texts.swap_remove(now);
+        let place = || div().col_start(1).row_start(1);
+        div()
+            .grid()
+            .grid_cols(1)
+            .children(texts.into_iter().map(|t| place().invisible().child(t)))
+            .child(place().child(draw(shown)))
+    }
+}
+
+pub(super) trait Labelled {
+    /// A label that may become another: the button keeps its width.
+    fn label_among(self, label: Among) -> Self;
+}
+
+impl Labelled for Button {
+    fn label_among(self, label: Among) -> Self {
+        let name = label.texts[label.now].clone();
+        self.accessibility_label(name)
+            .child(label.over(|t| t).text_center().whitespace_nowrap())
+    }
+}
+
+pub(crate) trait Waits {
+    /// Inert while `on`. The library would widen the button for its spinner:
+    /// here it takes the place of `label`.
+    fn waits(self, label: impl Into<SharedString>, on: bool) -> Self;
+}
+
+impl Waits for Button {
+    fn waits(self, label: impl Into<SharedString>, on: bool) -> Self {
+        let label = label.into();
+        if !on {
+            return self.label(label);
+        }
+        let spinner = div().absolute().inset_0().flex().items_center();
+        let spinner = spinner.justify_center().child(Spinner::new().small());
+        self.accessibility_label(label.clone())
+            .disabled(true)
+            .child(
+                div()
+                    .relative()
+                    .child(div().invisible().child(label))
+                    .child(spinner),
+            )
+    }
+}
+
 /// A face with a ring that lights up while the person is speaking.
 pub(super) fn voice_ring(avatar: impl IntoElement, speaking: bool, p: Pal) -> Div {
     div()
@@ -525,8 +619,9 @@ pub(super) fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
 }
 
 /// Small, less visible text: a help, a detail.
-pub(super) fn small(text: impl Into<SharedString>, p: Pal) -> Div {
-    div().text_xs().text_color(p.muted_fg).child(said(text))
+pub(super) fn small(text: impl Into<Among>, p: Pal) -> Div {
+    let text = text.into().over(said);
+    text.text_xs().text_color(p.muted_fg)
 }
 
 #[cfg(test)]

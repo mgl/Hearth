@@ -246,7 +246,7 @@ impl ClosApp {
         cx: &mut Context<Self>,
     ) -> Button {
         let (conv, message) = (m.conv, m.id);
-        let b = Button::new(id).label(part.label.clone()).small();
+        let b = Button::new(id).small();
         let b = match part.look {
             Look::Plain => b.outline(),
             Look::Primary => b.primary(),
@@ -255,6 +255,7 @@ impl ClosApp {
         match part.does.clone() {
             // where it leads shows before it is followed
             Does::Open(link) => b
+                .label(part.label.clone())
                 .icon(I::ExternalLink)
                 .tooltip(link.clone())
                 .disabled(part.off)
@@ -263,7 +264,7 @@ impl ClosApp {
                 })),
             Does::Tell(key) => {
                 let waits = self.acts.waits(message, &key);
-                b.loading(waits)
+                b.waits(part.label.clone(), waits)
                     .disabled(part.off || dead)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let act = Act::Press(key.clone());
@@ -286,11 +287,10 @@ impl ClosApp {
         let chosen = self.acts.chosen.get(&place).cloned().unwrap_or_default();
         let open = self.acts.menu.as_ref() == Some(&place);
         let trigger = Button::new(format!("menu-{}-{}", hex(&id), menu.key))
-            .label(shown(menu, &chosen))
+            .waits(shown(menu, &chosen), self.acts.waits(id, &menu.key))
             .dropdown_caret(true)
             .outline()
             .small()
-            .loading(self.acts.waits(id, &menu.key))
             .disabled(menu.off || dead);
         let (view, menu) = (cx.entity(), menu.clone());
         Popover::new(format!("choices-{}-{}", hex(&id), menu.key))

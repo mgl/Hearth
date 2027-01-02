@@ -252,33 +252,33 @@ impl ClosApp {
                 p,
                 cx,
             ))
-            .when(talk.on, |d| {
-                d.child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("talk-key")
-                                .label(match choosing {
-                                    true => t!("Press a key…").into(),
-                                    false => key_name(&talk.key),
-                                })
-                                .outline()
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.choose_talk_key(window, cx)
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(p.muted_fg)
-                                .child(t!(
-                                    "A function key, Insert or Pause, or any key with Ctrl or Alt."
-                                )),
-                        ),
-                )
-            })
+            // there before it is on, so that turning it on moves nothing
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("talk-key")
+                            .label_among(among(
+                                choosing.into(),
+                                [key_name(&talk.key), t!("Press a key…").into()],
+                            ))
+                            .disabled(!talk.on)
+                            .outline()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.choose_talk_key(window, cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(p.muted_fg)
+                            .child(t!(
+                                "A function key, Insert or Pause, or any key with Ctrl or Alt."
+                            )),
+                    ),
+            )
     }
 }
 

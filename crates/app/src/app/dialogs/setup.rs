@@ -240,26 +240,35 @@ impl ClosApp {
             .items_stretch()
             .child(tile(Way::Invited, I::Link, t!("I have an invite link"), cx))
             .child(tile(Way::Alone, I::Server, t!("I have no link"), cx));
+        let helps = [
+            t!("A friend sent it to you: it adds them, and brings you to their relay."),
+            t!(
+                "Friends who talk together share a relay, a small server that one of them \
+                 runs. It carries what you say, and cannot read it."
+            ),
+        ];
+        let help = among((d.way == Way::Alone).into(), helps);
+        let guide = Button::new("setup-guide")
+            .label(t!("Set up a relay in five minutes"))
+            .link()
+            .small();
         let asked = match d.way {
             Way::Invited => {
-                let help =
-                    t!("A friend sent it to you: it adds them, and brings you to their relay.");
                 let link = v_flex()
                     .gap_1()
                     .child(Input::new(&d.link).aria_label(t!("Invite link")))
-                    .child(small(help, p));
+                    .child(small(help, p))
+                    // the room of the guide, which the other way shows
+                    .child(
+                        h_flex()
+                            .invisible()
+                            .child(guide.disabled(true).tab_stop(false)),
+                    );
                 field(t!("Invite link"), link, p)
             }
             Way::Alone => {
-                let help = t!(
-                    "Friends who talk together share a relay, a small server that one of them \
-                     runs. It carries what you say, and cannot read it."
-                );
-                let guide = Button::new("setup-guide")
-                    .label(t!("Set up a relay in five minutes"))
-                    .link()
-                    .small()
-                    .on_click(|_, _, cx| cx.open_url(&clos_client::page("start/relay/")));
+                let guide =
+                    guide.on_click(|_, _, cx| cx.open_url(&clos_client::page("start/relay/")));
                 let relay = v_flex()
                     .gap_1()
                     .child(Input::new(&d.relay).aria_label(t!("Address of the relay")))

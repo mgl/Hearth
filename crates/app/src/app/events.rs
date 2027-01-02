@@ -206,7 +206,12 @@ impl ClosApp {
             Event::Status(s) => self.saying = s,
             Event::Sharing(s) => self.sharing = s,
             Event::Privacy(p) => self.privacy = p,
-            Event::TurnedAway(n) => self.turned_away = n,
+            Event::TurnedAway(n) => {
+                self.turned_away = n;
+                if let Some(s) = &mut self.settings {
+                    s.turned_away = s.turned_away.max(n);
+                }
+            }
             Event::Lock(state) => self.lock_changed(state, window, cx),
             Event::Receipts(on) => self.receipts = on,
             Event::SharesTyping(on) => self.shares_typing = on,

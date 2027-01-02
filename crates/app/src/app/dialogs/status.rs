@@ -83,16 +83,13 @@ impl ClosApp {
         });
         let lasts = LASTS.into_iter().enumerate().map(|(i, lasts)| {
             let b = Button::new(("lasts", i)).label(lasts.label());
-            let b = match lasts == d.lasts {
-                true => b.primary(),
-                false => b.outline(),
-            };
-            b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(Modal::Status(d)) = &mut this.modal {
-                    d.lasts = lasts;
-                }
-                cx.notify();
-            }))
+            b.chosen(lasts == d.lasts)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(Modal::Status(d)) = &mut this.modal {
+                        d.lasts = lasts;
+                    }
+                    cx.notify();
+                }))
         });
         let help = t!(
             "Your contacts and the members of your groups see it, even if you do not show \

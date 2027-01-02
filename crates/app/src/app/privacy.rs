@@ -3,7 +3,7 @@
 //! online.
 
 use super::dialogs::Sealed;
-use super::settings::{card, row, wide};
+use super::settings::{card, row, switched, wide};
 use super::*;
 use gpui_component::switch::Switch;
 
@@ -84,17 +84,21 @@ impl ClosApp {
             ),
             p,
         );
-        let invisible = self.shares().then(|| {
-            let text = (
-                t!("Invisible"),
-                t!("Appear offline, and still see who is online."),
-            );
-            let set = |this: &mut Self, invisible| {
-                this.sharing.invisible = invisible;
+        // it is for those who show when they are online
+        let shares = self.shares();
+        let invisible = Switch::new("invisible")
+            .checked(shares && self.sharing.invisible)
+            .disabled(!shares)
+            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                this.sharing.invisible = *on;
                 this.client.send(Command::SetSharing(this.sharing));
-            };
-            self.option("invisible", text, self.sharing.invisible, set, p, cx)
-        });
+                cx.notify();
+            }));
+        let text = (
+            t!("Invisible"),
+            t!("Appear offline, and still see who is online."),
+        );
+        let invisible = switched(text, invisible, p);
         let text = (
             t!("Read receipts"),
             t!(
@@ -121,8 +125,7 @@ impl ClosApp {
             this.client.send(Command::SetTyping(on));
         };
         let typing = self.option("typing", text, self.shares_typing, set, p, cx);
-        let rows = [who].into_iter().chain(invisible);
-        card(rows.chain([receipts, typing]), p)
+        card([who, invisible, receipts, typing], p)
     }
 
     /// Everyone blocked, to unblock.
@@ -159,15 +162,18 @@ impl ClosApp {
         let requests = [(true, t!("Everyone")), (false, t!("Nobody"))];
         let requests = wide(
             t!("Who can send me a request"),
-            match now.requests {
-                true => t!(
-                    "What people you have not added write waits under Requests until you accept."
-                ),
-                false => t!(
-                    "Only people you add can write to you. Your invite link is not enough: add \
+            among(
+                (!now.requests).into(),
+                [
+                    t!(
+                        "What people you have not added write waits under Requests until you accept."
+                    ),
+                    t!(
+                        "Only people you add can write to you. Your invite link is not enough: add \
                      your friend too. Nobody is told that you refuse."
-                ),
-            },
+                    ),
+                ],
+            ),
             self.choices(
                 "requests",
                 requests.map(|(value, label)| (value, label.into())),
@@ -190,15 +196,18 @@ impl ClosApp {
         ];
         let groups = wide(
             t!("Who can add me to a group"),
-            match now.groups {
-                Inviters::Contacts => {
-                    t!("You join at once when a contact adds you. Others wait under Requests.")
-                }
-                Inviters::Ask => t!("Every invitation waits under Requests, from contacts too."),
-                Inviters::Nobody => {
-                    t!("You only join with a link. A contact who tries to add you is told so.")
-                }
-            },
+            among(
+                match now.groups {
+                    Inviters::Contacts => 0,
+                    Inviters::Ask => 1,
+                    Inviters::Nobody => 2,
+                },
+                [
+                    t!("You join at once when a contact adds you. Others wait under Requests."),
+                    t!("Every invitation waits under Requests, from contacts too."),
+                    t!("You only join with a link. A contact who tries to add you is told so."),
+                ],
+            ),
             self.choices(
                 "inviters",
                 groups.map(|(value, label)| (value, label.into())),
@@ -220,13 +229,16 @@ impl ClosApp {
         ];
         let calls = wide(
             t!("Who can call me"),
-            match now.calls {
-                Callers::Contacts => t!("Only your contacts can make Clos ring."),
-                Callers::Chosen => t!(
-                    "The calls of others do not ring, and show as missed. They are not told why \
+            among(
+                (now.calls == Callers::Chosen).into(),
+                [
+                    t!("Only your contacts can make Clos ring."),
+                    t!(
+                        "The calls of others do not ring, and show as missed. They are not told why \
                      you do not answer."
-                ),
-            },
+                    ),
+                ],
+            ),
             self.choices(
                 "callers",
                 calls.map(|(value, label)| (value, label.into())),
@@ -242,15 +254,23 @@ impl ClosApp {
             ),
             p,
         );
-        let away = (self.turned_away > 0).then(|| {
+        // its room stays once another choice has emptied it
+        let most = self.settings.as_ref().map_or(0, |s| s.turned_away);
+        let away = (self.turned_away.max(most) > 0).then(|| {
+            let n = if self.turned_away > 0 {
+                self.turned_away
+            } else {
+                most
+            };
             small(
                 counted(
                     "1 person was turned away since you chose this.",
                     "%{count} people were turned away since you chose this.",
-                    self.turned_away.into(),
+                    n.into(),
                 ),
                 p,
             )
+            .when(self.turned_away == 0, |d| d.invisible())
         });
         let callers = (now.calls == Callers::Chosen).then(|| self.callers(p, cx));
         // the list of callers is of another kind than the rows

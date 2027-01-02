@@ -208,13 +208,13 @@ impl ClosApp {
     ) -> Div {
         let choice = |id: String, label: SharedString, on: bool, then: Access| {
             let b = Button::new(format!("{what}-{id}")).label(label);
-            let b = if on { b.primary() } else { b.outline() };
-            b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(Modal::Access(d)) = &mut this.modal {
-                    *field(d) = then.clone();
-                }
-                cx.notify();
-            }))
+            b.chosen(on)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(Modal::Access(d)) = &mut this.modal {
+                        *field(d) = then.clone();
+                    }
+                    cx.notify();
+                }))
         };
         let only = matches!(access, Access::Only(_));
         let everyone = choice(

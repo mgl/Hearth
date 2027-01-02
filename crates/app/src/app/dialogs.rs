@@ -656,7 +656,7 @@ impl ClosApp {
             .child(cancel)
             .children(accept.map(|label| {
                 let slow = self.waits.dialog.is_some_and(is_slow);
-                Self::accept_button(label, cx).primary().loading(slow)
+                Self::accept(cx).primary().waits(label, slow)
             }))
     }
 
@@ -679,12 +679,15 @@ impl ClosApp {
     }
 
     fn accept_button(label: Cow<'static, str>, cx: &mut Context<Self>) -> Button {
-        Button::new("dlg-ok").label(label).on_click(cx.listener(
-            |this, _: &ClickEvent, window, cx| {
-                if this.submit_modal(window, cx) {
-                    window.close_dialog(cx);
-                }
-            },
-        ))
+        Self::accept(cx).label(label)
+    }
+
+    /// Without its label.
+    fn accept(cx: &mut Context<Self>) -> Button {
+        Button::new("dlg-ok").on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            if this.submit_modal(window, cx) {
+                window.close_dialog(cx);
+            }
+        }))
     }
 }

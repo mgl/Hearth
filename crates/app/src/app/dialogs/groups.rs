@@ -71,17 +71,13 @@ impl ClosApp {
         ];
         let kinds = kinds.map(|(id, icon, label, kind)| {
             let b = Button::new(id).icon(icon).label(label);
-            let b = if kind == voice {
-                b.primary()
-            } else {
-                b.outline()
-            };
-            b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(Modal::AddChannel { voice, .. }) = &mut this.modal {
-                    *voice = kind;
-                }
-                cx.notify();
-            }))
+            b.chosen(kind == voice)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(Modal::AddChannel { voice, .. }) = &mut this.modal {
+                        *voice = kind;
+                    }
+                    cx.notify();
+                }))
         });
         dialog
             .titled(t!("New channel"))
@@ -621,12 +617,8 @@ impl ClosApp {
         let choices = LIFETIMES.map(|secs| {
             let label = secs.map_or_else(|| t!("Never").into(), fmt_lifetime);
             let b = Button::new(("lifetime", secs.unwrap_or(0) as usize)).label(label);
-            let b = if secs == now {
-                b.primary()
-            } else {
-                b.outline()
-            };
-            b.disabled(!ours && secs != now)
+            b.chosen(secs == now)
+                .disabled(!ours && secs != now)
                 .on_click(self.sends(Command::SetLifetime { conv, secs }))
         });
         let choices = h_flex().flex_wrap().gap_1().children(choices);
