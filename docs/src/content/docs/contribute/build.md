@@ -5,7 +5,7 @@ description: Build the desktop app, the relay, the browser client and the Androi
 
 ## Requirements
 
-- **Rust 1.100**: install [rustup](https://rustup.rs). The toolchain is
+- **Rust 1.101**: install [rustup](https://rustup.rs). The toolchain is
   pinned in `rust-toolchain.toml` and installs itself on the first `cargo`
   command.
 - **cmake** and **clang** on every system, and [**nasm**](https://www.nasm.us)

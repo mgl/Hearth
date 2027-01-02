@@ -59,7 +59,7 @@ runs:
         echo "version=$v" >> "$GITHUB_OUTPUT"
     - name: wasm-bindgen
       if: inputs.node == 'true'
-      uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+      uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
       with:
         tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
     # pnpm's version comes from package.json (packageManager); its store is

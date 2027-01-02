@@ -64,6 +64,11 @@ updates:
       interval: weekly
     cooldown:
       default-days: 3
+    # the kit for bots promises Node.js 22: newer types would let through what
+    # that version does not have
+    ignore:
+      - dependency-name: "@types/node"
+        versions: [">=23"]
 
   # what the Python kit for bots is checked with, and discord.py
   - package-ecosystem: pip

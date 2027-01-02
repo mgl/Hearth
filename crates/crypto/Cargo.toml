@@ -20,7 +20,7 @@ bs58.workspace = true
 ml-kem = { version = "0.3.8", features = ["zeroize", "hazmat"] }
 # RFC 9497, for upload tokens (see `token`). A pre-release: the first version
 # on the same curve25519-dalek and digest as the rest.
-voprf = { version = "=0.6.0-pre.2", default-features = false, features = ["ristretto255-ciphersuite", "alloc"] }
+voprf = { version = "=0.6.0-pre.3", default-features = false, features = ["ristretto255-ciphersuite", "alloc"] }
 # The curve of Ed25519, for IDs and for the key that writes a list of devices
 # (see `curve`): the one that voprf and the browser's Ed25519 are built on.
 curve25519-dalek = { version = "5.1", default-features = false, features = ["precomputed-tables", "zeroize"] }
