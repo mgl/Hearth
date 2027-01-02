@@ -11,7 +11,7 @@ use tokio::io::AsyncReadExt;
 async fn a_relay_gives_its_port_back() {
     let mut listen: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
     for _ in 0..20 {
-        let relay = hearth_server::start(hearth_server::Config {
+        let relay = clos_server::start(clos_server::Config {
             listen,
             data: None,
             ..Default::default()
@@ -38,7 +38,7 @@ async fn a_relay_gives_its_port_back() {
 /// A client gives up, and of its packets only the last arrives, which says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_that_gave_up_does_not_hold_the_relay() {
-    let relay = hearth_server::start(hearth_server::Config {
+    let relay = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         data: None,
         ..Default::default()

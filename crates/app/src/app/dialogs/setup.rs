@@ -41,11 +41,11 @@ pub(in crate::app) struct SetupDialog {
 }
 
 /// Go through the proxy typed, if any. Returns whether it can be used.
-fn use_proxy(form: Option<&Entity<ProxyForm>>, cx: &mut Context<HearthApp>) -> bool {
+fn use_proxy(form: Option<&Entity<ProxyForm>>, cx: &mut Context<ClosApp>) -> bool {
     form.is_none_or(|form| form.update(cx, |form, cx| form.apply(cx)))
 }
 
-impl HearthApp {
+impl ClosApp {
     /// The first questions, perhaps asked by a link.
     pub(in crate::app) fn open_setup(
         &mut self,
@@ -64,7 +64,7 @@ impl HearthApp {
             Some(l) if l.relay().is_some() || relay.is_some() => (Some(l), None),
             link => (None, link.map(|l| l.link())),
         };
-        let example = hearth_client::page("invite/#add/7Hq3…");
+        let example = clos_client::page("invite/#add/7Hq3…");
         let dialog = SetupDialog {
             name: Self::text_input(t!("Your name"), Some(name), window, cx),
             invitation,
@@ -259,7 +259,7 @@ impl HearthApp {
                     .label(t!("Set up a relay in five minutes"))
                     .link()
                     .small()
-                    .on_click(|_, _, cx| cx.open_url(&hearth_client::page("start/relay/")));
+                    .on_click(|_, _, cx| cx.open_url(&clos_client::page("start/relay/")));
                 let relay = v_flex()
                     .gap_1()
                     .child(Input::new(&d.relay).aria_label(t!("Address of the relay")))

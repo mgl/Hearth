@@ -166,7 +166,7 @@ pub struct ActOn {
 impl ActOn {
     /// Something new done with this message.
     pub fn new(message: MsgId) -> Self {
-        let act = hearth_crypto::prims::random();
+        let act = clos_crypto::prims::random();
         Self { message, act }
     }
 }
@@ -420,7 +420,7 @@ mod tests {
         for bad in [
             "http://a.b",
             "javascript:alert(1)",
-            "hearth://add/x",
+            "clos://add/x",
             "https://",
             "https:///a",
             "https://bank.com@a.b/",

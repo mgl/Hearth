@@ -79,15 +79,15 @@ pub use api::*;
 #[cfg(native_audio)]
 pub use audio::lent;
 pub use backups::{join_backups, split_backup};
-pub use group::Person;
-pub use hearth_crypto::safety::safety_number;
-pub use hearth_crypto::sender_key::GroupId;
-pub use hearth_crypto::{identity_to_string, parse_identity};
-pub use hearth_proto::{
+pub use clos_crypto::safety::safety_number;
+pub use clos_crypto::sender_key::GroupId;
+pub use clos_crypto::{identity_to_string, parse_identity};
+pub use clos_proto::{
     Decision, Health, IdentityKey, MAX_ASKER_NAME, MAX_ASKER_NOTE, Maintenance, MemberInfo,
     Outside, Standing, Trouble, WakeAddress, WakeKey, now_millis, short_code,
 };
-pub use hearth_video::Source;
+pub use clos_video::Source;
+pub use group::Person;
 pub use photo::{Look, look};
 pub use picture::{Make, make_picture, preview};
 pub use profiles::{MAX_RELAYS, Profiles};
@@ -288,7 +288,7 @@ impl ClientHandle {
     #[doc(hidden)]
     pub fn send_raw_voice(
         &self,
-        version: hearth_proto::media::Version,
+        version: clos_proto::media::Version,
         (at, frames): (u64, u32),
         data: &[u8],
     ) -> bool {
@@ -349,7 +349,7 @@ fn assemble(
     storage: store::Storage,
     mut st: store::State,
 ) -> Result<(ClientHandle, impl std::future::Future<Output = ()> + use<>)> {
-    let identity = Arc::new(hearth_crypto::Identity::from_secret(&st.identity)?);
+    let identity = Arc::new(clos_crypto::Identity::from_secret(&st.identity)?);
     if let Some(s) = &cfg.server {
         st.start_on(s, cfg!(target_arch = "wasm32"))?;
     }
@@ -430,7 +430,7 @@ pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
 pub fn start(cfg: ClientConfig) -> Result<ClientHandle> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
-        .thread_name("hearth-net")
+        .thread_name("clos-net")
         .enable_all()
         .build()?;
     let prepared = {
@@ -446,7 +446,7 @@ pub fn start(cfg: ClientConfig) -> Result<ClientHandle> {
         }
     };
     std::thread::Builder::new()
-        .name("hearth-runtime".into())
+        .name("clos-runtime".into())
         .spawn(move || {
             rt.block_on(run);
             // the connection and the transfers end with the engine; give
@@ -468,7 +468,7 @@ fn prepare(
     let (storage, st) = store::Storage::open(
         &cfg.data_dir,
         cfg.passphrase.as_deref(),
-        hearth_proto::now_millis(),
+        clos_proto::now_millis(),
     )?;
     assemble(cfg, storage, st)
 }
@@ -482,7 +482,7 @@ pub async fn start_web(cfg: ClientConfig) -> Result<ClientHandle> {
     let (storage, st) = store::Storage::open(
         &profile,
         cfg.passphrase.as_deref(),
-        hearth_proto::now_millis(),
+        clos_proto::now_millis(),
     )
     .await?;
     tracing::debug!("profile {profile} loaded");

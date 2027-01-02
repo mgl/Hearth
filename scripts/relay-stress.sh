@@ -2,8 +2,8 @@
 # The stress tests of the relay that CI runs on every change: small enough for
 # a runner, with the limits in perf/baseline.json. What one machine can take is
 # in docs/src/content/docs/guides/scale.md, with the commands.
-#   cargo build --release -p hearth-server --bins --example stress
-#   HEARTH_BENCH_DIR=target/perf scripts/relay-stress.sh [target/release]
+#   cargo build --release -p clos-server --bins --example stress
+#   CLOS_BENCH_DIR=target/perf scripts/relay-stress.sh [target/release]
 set -euo pipefail
 stress="${1:-target/release}/examples/stress"
 "$stress" connections --count 2000

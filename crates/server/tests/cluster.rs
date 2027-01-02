@@ -3,13 +3,13 @@
 
 mod common;
 
+use clos_crypto::devices::{Device, Root, open_record, record_slot};
+use clos_crypto::identity::Identity;
+use clos_crypto::prims::random;
+use clos_crypto::x3dh::PrekeyStore;
+use clos_proto::*;
+use clos_server::{Config, ServerHandle};
 use common::Peer;
-use hearth_crypto::devices::{Device, Root, open_record, record_slot};
-use hearth_crypto::identity::Identity;
-use hearth_crypto::prims::random;
-use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::*;
-use hearth_server::{Config, ServerHandle};
 use std::collections::BTreeSet;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::path::PathBuf;
@@ -42,7 +42,7 @@ fn free_port() -> u16 {
 }
 
 fn hex() -> String {
-    hearth_server::hex(&random::<32>())
+    clos_server::hex(&random::<32>())
 }
 
 impl Cluster {
@@ -51,7 +51,7 @@ impl Cluster {
     }
 
     async fn with(count: usize, set: impl Fn(&mut Config)) -> Self {
-        let dir = std::env::temp_dir().join(format!("hearth-cluster-{}", hex()));
+        let dir = std::env::temp_dir().join(format!("clos-cluster-{}", hex()));
         std::fs::create_dir_all(&dir).unwrap();
         let secret = dir.join("secret");
         std::fs::write(&secret, hex()).unwrap();
@@ -92,7 +92,7 @@ impl Cluster {
         // after a crash, the port takes a moment to be free
         let start = std::time::Instant::now();
         let handle = loop {
-            let relay = hearth_server::start(self.configs[i].clone());
+            let relay = clos_server::start(self.configs[i].clone());
             match runtime.spawn(relay).await.unwrap() {
                 Ok(handle) => break handle,
                 Err(e) if start.elapsed() > Duration::from_secs(20) => panic!("{e:#}"),
@@ -570,7 +570,7 @@ async fn relays_with_a_bucket_keep_no_file() {
     }
     let (endpoint, secret) = fake.access();
     let mut c = Cluster::with(2, |c| {
-        c.bucket = hearth_server::config::Bucket {
+        c.bucket = clos_server::config::Bucket {
             endpoint: endpoint.clone(),
             name: "files".into(),
             region: "here".into(),
@@ -599,10 +599,10 @@ async fn relays_with_a_bucket_keep_no_file() {
     c.start(0).await;
     drop(c);
     fake.objects.lock().insert(old(60), vec![1]);
-    let alone = hearth_server::start(Config {
+    let alone = clos_server::start(Config {
         listen: "127.0.0.1:0".parse().unwrap(),
-        data: Some(std::env::temp_dir().join(format!("hearth-alone-{}", std::process::id()))),
-        bucket: hearth_server::config::Bucket {
+        data: Some(std::env::temp_dir().join(format!("clos-alone-{}", std::process::id()))),
+        bucket: clos_server::config::Bucket {
             endpoint,
             name: "files".into(),
             region: "here".into(),

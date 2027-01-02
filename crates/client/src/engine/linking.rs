@@ -1,12 +1,12 @@
 //! Adding a device to our identity, and taking one off.
 //!
-//! The main device shows a code ([`hearth_crypto::link`]) and receives at the
+//! The main device shows a code ([`clos_crypto::link`]) and receives at the
 //! address it gives. The new one, still a profile of nobody, writes there:
 //!
 //! 1. new: where it reads, and a commitment to a number of its own; main:
 //!    our ID, and a number of ours;
 //! 2. new: its keys, its name and its number; both show the same six digits
-//!    ([`hearth_crypto::link::check`]) and ask their user, who compares them;
+//!    ([`clos_crypto::link::check`]) and ask their user, who compares them;
 //!    main signs the new list, and gives a copy of the profile.
 //!
 //! The code alone lets whoever read it answer for either device: the digits
@@ -18,8 +18,8 @@
 
 use super::*;
 use crate::net;
-use hearth_crypto::devices::{Device, MAX_DEVICES, SignedDevices};
-use hearth_crypto::link::{Share, Way, check, commit};
+use clos_crypto::devices::{Device, MAX_DEVICES, SignedDevices};
+use clos_crypto::link::{Share, Way, check, commit};
 use serde::{Deserialize, Serialize};
 
 /// How long a code serves, and how long a new device waits for an answer.

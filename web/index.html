@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <!-- for hosts that cannot send headers; `hearth-web serve` sends it too,
+  <!-- for hosts that cannot send headers; `clos-web serve` sends it too,
        with what a page cannot say (crates/web-server/src/serve.rs) -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: wss:; worker-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
@@ -10,18 +10,18 @@
   <meta name="color-scheme" content="light dark">
   <!-- the website, for who cannot run the app here (scripts/web-pages.sh
        writes another one) -->
-  <meta name="hearth-site" content="https://mgl.github.io/Hearth/">
+  <meta name="clos-site" content="https://mgl.github.io/clos/">
   <title>Clos</title>
   <!-- what a phone needs to keep it among its apps -->
-  <link rel="manifest" href="hearth.webmanifest">
+  <link rel="manifest" href="clos.webmanifest">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-512.png">
   <!-- every download the first screen needs starts now, side by side, not
        one after the other (the client worker's module is fetched by the
        worker, from the HTTP cache this warms) -->
-  <link rel="modulepreload" href="pkg/hearth_app.js">
-  <link rel="preload" href="pkg/hearth_app_bg.wasm" as="fetch" type="application/wasm" crossorigin>
-  <link rel="preload" href="pkg/hearth_client_web_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+  <link rel="modulepreload" href="pkg/clos_app.js">
+  <link rel="preload" href="pkg/clos_app_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+  <link rel="preload" href="pkg/clos_client_web_bg.wasm" as="fetch" type="application/wasm" crossorigin>
   <link rel="modulepreload" href="boot.js">
   <link rel="stylesheet" href="boot.css">
 </head>

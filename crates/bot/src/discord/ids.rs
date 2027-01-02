@@ -1,7 +1,7 @@
 //! Discord names everything with a number that holds a date. Those given here
 //! come from the addresses of Clos: the same after a restart.
 
-use hearth_crypto::prims::sha256;
+use clos_crypto::prims::sha256;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn numbers_are_the_same_after_a_restart() {
-        let file = std::env::temp_dir().join(format!("hearth-ids-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("clos-ids-{}", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let mut ids = Ids::open(file.clone());
         let now = 1_800_000_000_123;
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn old_messages_are_forgotten() {
-        let file = std::env::temp_dir().join(format!("hearth-old-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("clos-old-{}", std::process::id()));
         let lines = (0..MESSAGES).map(|n| format!("{} g#{n}\n", n + 1));
         std::fs::write(&file, lines.collect::<String>()).unwrap();
         let mut ids = Ids::open(file.clone());

@@ -1,7 +1,7 @@
 /* Minimal libc surface for libopus on wasm32-unknown-unknown.
    malloc/free are provided by the Rust side (src/wasm_libc.rs). */
-#ifndef HEARTH_STDLIB_H
-#define HEARTH_STDLIB_H
+#ifndef CLOS_STDLIB_H
+#define CLOS_STDLIB_H
 #include <stddef.h>
 void *malloc(size_t size);
 void *calloc(size_t n, size_t size);

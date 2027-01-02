@@ -1,7 +1,7 @@
 name: Docs
 
 # Builds the Starlight site in docs/ on pull requests that touch it, and
-# publishes it to GitHub Pages (https://mgl.github.io/Hearth/) from main, with
+# publishes it to GitHub Pages (https://mgl.github.io/clos/) from main, with
 # the browser app in app/. The app is the one that the CI last built and tested
 # on main, so this also runs after each CI there.
 # Needs Settings > Pages > Source: GitHub Actions.
@@ -55,7 +55,7 @@ jobs:
       - run: pnpm build
         env:
           # the address of the site when it has its own domain; empty otherwise
-          HEARTH_SITE: ${{ vars.HEARTH_SITE }}
+          CLOS_SITE: ${{ vars.CLOS_SITE }}
       # whatever became of the other jobs of its run: the browser build is
       # only there once its own tests have passed
       - name: Find the latest browser build of main
@@ -78,10 +78,11 @@ jobs:
       - name: Browser app
         working-directory: .
         env:
-          RELAY: ${{ vars.HEARTH_WEB_RELAY }}
-          HEARTH_SITE: ${{ vars.HEARTH_SITE }}
+          RELAY: ${{ vars.CLOS_WEB_RELAY }}
+          CLOS_SITE: ${{ vars.CLOS_SITE }}
         run: |
-          tar -xzf target/dist/hearth-web-client-*.tar.gz --strip-components=1 -C web
+          # main's last build may be from before a change of name
+          tar -xzf target/dist/*-web-client-*.tar.gz --strip-components=1 -C web
           scripts/web-pages.sh docs/dist/app "$RELAY"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

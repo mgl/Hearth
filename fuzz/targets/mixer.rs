@@ -3,8 +3,8 @@
 #![no_main]
 
 use arbitrary::Arbitrary;
-use hearth_voice::FRAME;
-use hearth_voice::pipeline::{Mixer, VoiceEncoder};
+use clos_voice::FRAME;
+use clos_voice::pipeline::{Mixer, VoiceEncoder};
 use libfuzzer_sys::fuzz_target;
 use std::sync::LazyLock;
 

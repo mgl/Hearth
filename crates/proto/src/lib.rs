@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 
 /// Who someone is: a point of the curve of Ed25519 made from their whole
-/// [`PublicKey`] (computed by `hearth_crypto::identity`), so that it stands
+/// [`PublicKey`] (computed by `clos_crypto::identity`), so that it stands
 /// for that key as a hash would. There are no accounts: a key pair generated
 /// locally *is* the user.
 pub type IdentityKey = [u8; 32];
@@ -42,7 +42,7 @@ pub type Pass = [u8; 16];
 
 /// What a sealed payload holds for one of its recipients alone, beside what
 /// all of them get. In a group, it proves to each who wrote
-/// (`hearth_crypto::sender_key`); random otherwise, so that the relay does not
+/// (`clos_crypto::sender_key`); random otherwise, so that the relay does not
 /// tell a group from someone alone.
 pub type Tag = [u8; 16];
 
@@ -147,7 +147,7 @@ pub const AUTH_SIGN_CONTEXT: &[u8] = b"hearth-auth-v2";
 /// Signature context for browser (WebTransport) sessions, which have no TLS exporter.
 pub const AUTH_WEB_CONTEXT: &[u8] = b"hearth-web-auth-v2";
 /// Path of the WebTransport endpoint on the relay.
-pub const WEB_PATH: &str = "/hearth";
+pub const WEB_PATH: &str = "/clos";
 
 /// Seconds without a packet from the relay after which a client's QUIC sends
 /// one, to keep the way open: most of the routers between them forget a UDP
@@ -238,9 +238,9 @@ pub const RECORD_LEN: usize = 4412;
 const RECORD_CONTEXT: &[u8] = b"hearth-record-v3";
 
 /// Something the relay keeps for whoever knows where it is: the sealed list
-/// of the devices of an identity (`hearth_crypto::devices`). The relay can
+/// of the devices of an identity (`clos_crypto::devices`). The relay can
 /// tell neither what it holds nor whose it is. Its place follows from its
-/// writer (`hearth_crypto::devices::verify_record`).
+/// writer (`clos_crypto::devices::verify_record`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     /// Ed25519 key of the only one who may write there, made from the ID
@@ -281,7 +281,7 @@ pub struct PublicKey {
     #[serde(with = "BigArray")]
     pub dsa: [u8; DSA_PUBLIC],
     /// Whom they belong to, for the keys of a device: a hash that says
-    /// nothing to those who do not know (`hearth_crypto::devices`). Zeros
+    /// nothing to those who do not know (`clos_crypto::devices`). Zeros
     /// for others.
     pub owner: [u8; 32],
 }
@@ -597,7 +597,7 @@ pub fn short_code(id: &IdentityKey) -> String {
 }
 
 /// The right to upload [`TOKEN_BYTES`], once. The relay can tell that it
-/// granted it, but not to whom (`hearth_crypto::token`).
+/// granted it, but not to whom (`clos_crypto::token`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Token {
     pub nonce: [u8; 32],

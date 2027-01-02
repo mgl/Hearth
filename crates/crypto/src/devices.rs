@@ -23,9 +23,9 @@
 //! is signed by a key made from that one:
 //!
 //! ```text
-//! h      = SHA-512("hearth-record-v3 blind", ID), as a number
+//! h      = SHA-512("clos-record-v3 blind", ID), as a number
 //! writer = h·ID, an Ed25519 public key whose secret number is h·n
-//! slot   = SHA-256("hearth-record-v3 slot", writer)
+//! slot   = SHA-256("clos-record-v3 slot", writer)
 //! ```
 //!
 //! * Who has the ID computes the writer and the slot, and asks the relay
@@ -50,7 +50,7 @@ use crate::curve::{self, Scalar, SigningKey};
 use crate::identity::{Identity, IdentityKey, device_id, id_of, verify_from};
 use crate::prims::{Aead, hmac256, pad, random, sha256, unpad};
 use crate::{CryptoError, Result};
-use hearth_proto::{PublicKey, RECORD_LEN, Record, RecordSlot, Signature};
+use clos_proto::{PublicKey, RECORD_LEN, Record, RecordSlot, Signature};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use zeroize::Zeroizing;

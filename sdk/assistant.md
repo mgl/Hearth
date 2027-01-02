@@ -5,7 +5,7 @@ channels and roles. It is written in {language}.
 
 - `{program}` is the bot, and `{tests}` its tests: these are yours to change. They
   hold an example that rolls dice: replace it.
-- `bot.toml` has the settings: `hearth-bot --example` explains them all.
+- `bot.toml` has the settings: `clos-bot --example` explains them all.
 - `{kit}` is the kit the bot is written with. Read it when you are unsure of a name or
   a type, but do not change it. Nothing in it comes from Discord or Slack: do not
   guess from their libraries.
@@ -19,15 +19,15 @@ channels and roles. It is written in {language}.
 2. Write the bot, and a test of each command, button, menu, form and event.
 3. Run `{test}` until it passes. It needs no relay, no network and no account.
 4. Tell the person what is left to them: put their link in `owners` in `bot.toml`
-   ("Copy my link" in the app) if it is not there, start `hearth-bot` in this
+   ("Copy my link" in the app) if it is not there, start `clos-bot` in this
    folder, add the bot to their contacts by the link it prints, then to a group.
    Name each right that the bot needs (below): only an administrator gives them.
 
-Do not start `hearth-bot` yourself unless asked: it connects the bot for real.
+Do not start `clos-bot` yourself unless asked: it connects the bot for real.
 
 ## Rules
 
-- **The standard output is taken**: `hearth-bot` talks with the program over it.
+- **The standard output is taken**: `clos-bot` talks with the program over it.
   Log to the standard error.
 - **Only what is for the bot reaches it**: its commands, the messages that name it
   or answer it, and the use of its buttons, menus and forms. An administrator can

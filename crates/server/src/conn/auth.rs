@@ -3,10 +3,10 @@
 use crate::Shared;
 use crate::limits::STRANGER_FRAME;
 use anyhow::{Result, anyhow, bail};
-use hearth_crypto::CryptoError;
-use hearth_crypto::identity::verify;
-use hearth_proto::frame::{read_small_frame, write_frame};
-use hearth_proto::*;
+use clos_crypto::CryptoError;
+use clos_crypto::identity::verify;
+use clos_proto::frame::{read_small_frame, write_frame};
+use clos_proto::*;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 

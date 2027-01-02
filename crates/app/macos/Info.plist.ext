@@ -11,7 +11,7 @@
 <string>Clos invite link</string>
 <key>CFBundleURLSchemes</key>
 <array>
-<string>hearth</string>
+<string>clos</string>
 </array>
 </dict>
 </array>

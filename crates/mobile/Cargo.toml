@@ -1,5 +1,5 @@
 [package]
-name = "hearth-mobile"
+name = "clos-mobile"
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -22,7 +22,7 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 # neither video nor voice messages yet
-hearth-client = { path = "../client", default-features = false, features = ["voice"] }
+clos-client = { path = "../client", default-features = false, features = ["voice"] }
 parking_lot.workspace = true
 rust-i18n = "4.2"
 thiserror.workspace = true
@@ -30,7 +30,7 @@ uniffi = "0.33"
 
 [dev-dependencies]
 anyhow.workspace = true
-hearth-server = { path = "../server" }
+clos-server = { path = "../server" }
 tokio.workspace = true
 
 [lints]

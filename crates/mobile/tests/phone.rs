@@ -1,9 +1,9 @@
 //! A phone joins the identity of a computer, over a real relay.
 
-use hearth_client::{
+use clos_client::{
     ClientConfig, ClientHandle, Command, ConvId, DeviceLink, Event, IdentityKey, LinkStep,
 };
-use hearth_mobile::*;
+use clos_mobile::*;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -60,13 +60,13 @@ fn last(c: &Client, conversation: &str) -> Option<(String, Status)> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_joins_a_computer_and_writes() {
-    let relay = hearth_server::start(hearth_server::Config {
+    let relay = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })
     .await
     .unwrap();
-    let dirs = std::env::temp_dir().join(format!("hearth-phone-{}", std::process::id()));
+    let dirs = std::env::temp_dir().join(format!("clos-phone-{}", std::process::id()));
     let computer = |who: &str| {
         let config = ClientConfig {
             server: Some(relay.addr.to_string()),
@@ -74,7 +74,7 @@ async fn a_phone_joins_a_computer_and_writes() {
             passphrase: None,
             audio: false,
         };
-        hearth_client::start(config).unwrap()
+        clos_client::start(config).unwrap()
     };
     let phone_dir = dirs.join("phone").to_string_lossy().into_owned();
     let open = |key: &str| Client::open(phone_dir.clone(), key.into());
@@ -114,7 +114,7 @@ async fn a_phone_joins_a_computer_and_writes() {
     let home = shows(&phone, "a new profile", |c| is(c, Account::New)).await;
     assert!(home.conversations.is_empty());
     assert!(matches!(
-        phone.join("hearth://add/x".into(), "Phone".into()),
+        phone.join("clos://add/x".into(), "Phone".into()),
         Err(JoinError::NotACode)
     ));
     let relay = pinned.expect("the relay's certificate");

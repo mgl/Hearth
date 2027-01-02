@@ -1,4 +1,4 @@
-//! Runs a bot written for Discord, as it is: `hearth-bot discord python3 bot.py`
+//! Runs a bot written for Discord, as it is: `clos-bot discord python3 bot.py`
 //! is the program of a bot like any other (`talk`), and starts that one with a
 //! server beside it that answers as Discord would. Nothing goes to Discord.
 //!
@@ -13,8 +13,8 @@ mod world;
 
 use anyhow::{Context, Result, ensure};
 use api::{Bridge, Talk};
-use hearth_crypto::prims::random;
-use hearth_proto::hex;
+use clos_crypto::prims::random;
+use clos_proto::hex;
 use ids::Ids;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -53,7 +53,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new() -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("hearth-bot-{}", hex(&random::<8>())));
+        let path = std::env::temp_dir().join(format!("clos-bot-{}", hex(&random::<8>())));
         #[cfg_attr(not(unix), expect(unused_mut))]
         let mut made = std::fs::DirBuilder::new();
         #[cfg(unix)]
@@ -101,7 +101,7 @@ fn start(run: &[String], base: &str, folder: &Path) -> Result<Child> {
         .kill_on_drop(true);
     if std::env::var_os("DISCORD_TOKEN").is_none() {
         // libraries want one
-        c.env("DISCORD_TOKEN", "hearth");
+        c.env("DISCORD_TOKEN", "clos");
     }
     c.spawn()
         .with_context(|| format!("cannot start {}", run[0]))

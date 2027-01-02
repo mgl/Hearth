@@ -1,13 +1,13 @@
 # Debian and Fedora packages of the desktop app, built by
 # scripts/package-desktop.sh with nfpm. The desktop, icon and link databases
 # are updated by the distributions' own triggers.
-name: hearth
+name: clos
 version: ${VERSION}
 arch: amd64
 section: net
 priority: optional
 maintainer: Clos contributors <mgl@users.noreply.github.com>
-homepage: https://github.com/mgl/hearth
+homepage: https://github.com/mgl/clos
 license: Apache-2.0
 description: |
   End-to-end encrypted chat and voice calls
@@ -15,18 +15,18 @@ description: |
   Everyone in a conversation connects to the same relay, which cannot read
   what it carries.
 contents:
-  - src: ${BIN}/hearth
-    dst: /usr/bin/hearth
+  - src: ${BIN}/clos
+    dst: /usr/bin/clos
     expand: true
     file_info: { mode: 0755 }
-  - src: packaging/app.hearth.Hearth.desktop
-    dst: /usr/share/applications/app.hearth.Hearth.desktop
-  - src: crates/app/icons/hearth.svg
-    dst: /usr/share/icons/hicolor/scalable/apps/app.hearth.Hearth.svg
-  - src: crates/app/icons/hearth.png
-    dst: /usr/share/icons/hicolor/1024x1024/apps/app.hearth.Hearth.png
+  - src: packaging/app.clos.Clos.desktop
+    dst: /usr/share/applications/app.clos.Clos.desktop
+  - src: crates/app/icons/clos.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/app.clos.Clos.svg
+  - src: crates/app/icons/clos.png
+    dst: /usr/share/icons/hicolor/1024x1024/apps/app.clos.Clos.png
   - src: LICENSE
-    dst: /usr/share/doc/hearth/copyright
+    dst: /usr/share/doc/clos/copyright
 # the last two of each are opened at run time; glibc is that of the release's
 # build machine
 overrides:

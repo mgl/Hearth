@@ -6,9 +6,9 @@ use super::call::{BACK_EVERY, EARLY_KEY_KEPT, OLD_KEY_KEPT, TALK_TAIL, group_cal
 use super::relay::{MIN_ONE_TIME, ONE_TIME_BATCH};
 use super::*;
 use crate::calls;
-use hearth_crypto::CryptoError;
-use hearth_crypto::media::{MediaSender, OwnKey};
-use hearth_proto::media::MAX_PROOFS;
+use clos_crypto::CryptoError;
+use clos_crypto::media::{MediaSender, OwnKey};
+use clos_proto::media::MAX_PROOFS;
 use std::sync::LazyLock;
 
 mod bots;
@@ -159,7 +159,7 @@ async fn nothing_leaves_before_the_state_it_comes_from_is_saved() {
     b.e.maintenance(now_millis());
     assert_eq!(left(&mut b), (vec![], vec![]));
     // the disk is full: here a directory takes the place of the file
-    let tmp = b.dir.join("state.hearth.tmp");
+    let tmp = b.dir.join("state.clos.tmp");
     std::fs::create_dir(&tmp).unwrap();
     b.flush().await;
     assert!(failed(&b.told()));
@@ -245,7 +245,7 @@ async fn a_slow_disk_does_not_hold_the_engine() {
     let dir = b.dir.clone();
     let copy = dir.with_extension("copy");
     std::fs::create_dir_all(&copy).unwrap();
-    std::fs::copy(dir.join("state.hearth"), copy.join("state.hearth")).unwrap();
+    std::fs::copy(dir.join("state.clos"), copy.join("state.clos")).unwrap();
     let (_s, st) = Storage::open(&copy, Some("a new one"), 0).unwrap();
     assert_eq!(st.display_name, "bob");
     let pages = std::fs::read_dir(dir.join("history")).unwrap().count();
@@ -412,7 +412,7 @@ impl Bench {
         secret: &[u8; 32],
         told: &[DirectContent],
     ) -> Vec<GroupContent> {
-        let mut keys = hearth_crypto::sender_key::GroupKeyStore::default();
+        let mut keys = clos_crypto::sender_key::GroupKeyStore::default();
         for c in told {
             if let DirectContent::SenderKey(d) = c {
                 keys.add(self.e.id.public, d);
@@ -759,7 +759,7 @@ async fn a_file_sent_again_does_not_replace_the_first() {
 #[tokio::test]
 async fn a_passphrase_is_set_and_removed() {
     let mut b = Bench::new("passphrase");
-    let secret: String = hearth_crypto::prims::random::<8>()
+    let secret: String = clos_crypto::prims::random::<8>()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();

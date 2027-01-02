@@ -26,7 +26,7 @@ follow above 30 %.
 To run them:
 
 ```bash
-HEARTH_HARSH=1 cargo test --release -p hearth-client --test weak_network -- --nocapture
+CLOS_HARSH=1 cargo test --release -p clos-client --test weak_network -- --nocapture
 ```
 
 The usual weak networks run in CI with limits: see

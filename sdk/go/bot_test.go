@@ -1,4 +1,4 @@
-package hearthbot_test
+package closbot_test
 
 import (
 	"bytes"
@@ -11,13 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	bots "github.com/mgl/hearth/sdk/go"
-	"github.com/mgl/hearth/sdk/go/internal/tour"
+	bots "github.com/mgl/clos/sdk/go"
+	"github.com/mgl/clos/sdk/go/internal/tour"
 )
 
-// TestMain is also the program that hearth-bot would run.
+// TestMain is also the program that clos-bot would run.
 func TestMain(m *testing.M) {
-	if os.Getenv("HEARTH_TOUR") == "" {
+	if os.Getenv("CLOS_TOUR") == "" {
 		os.Exit(m.Run())
 	}
 	log.SetFlags(0)
@@ -87,7 +87,7 @@ func TestItTalksOverItsStandardInputAndOutput(t *testing.T) {
 	all := bytes.SplitAfter(told, []byte("\n"))
 	said := [][]byte{all[0], []byte("not json\n{\"event\": \"new one\"}\n"), all[2]}
 	program := exec.Command(os.Args[0])
-	program.Env = append(os.Environ(), "HEARTH_TOUR=1")
+	program.Env = append(os.Environ(), "CLOS_TOUR=1")
 	program.Stdin = bytes.NewReader(bytes.Join(said, nil))
 	var logged bytes.Buffer
 	program.Stderr = &logged
@@ -99,7 +99,7 @@ func TestItTalksOverItsStandardInputAndOutput(t *testing.T) {
 	if len(asked) != 2 || asked[0]["tag"] == asked[1]["tag"] {
 		t.Error(asked)
 	}
-	for _, says := range []string{"not understood", "reply: hearth-bot stopped"} {
+	for _, says := range []string{"not understood", "reply: clos-bot stopped"} {
 		if !strings.Contains(logged.String(), says) {
 			t.Errorf("%q is not in %s", says, &logged)
 		}

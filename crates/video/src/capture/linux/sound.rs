@@ -42,7 +42,7 @@ pub fn sound(_: Option<&str>, to: Listener) -> Result<Sound, String> {
     let (quit, quit_rx) = pw::channel::channel();
     let (ready, ready_rx) = mpsc::channel();
     thread::Builder::new()
-        .name("hearth-sound".into())
+        .name("clos-sound".into())
         .spawn(move || {
             if let Err(e) = stream(to, quit_rx, &ready) {
                 let _ = ready.send(Err(e));

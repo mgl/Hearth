@@ -151,7 +151,7 @@ fn beside(open: Option<usize>, count: usize, after: bool) -> Option<usize> {
     })
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn render_sidebar(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         v_flex()
             .size_full()
@@ -543,7 +543,7 @@ impl HearthApp {
     /// The name of a part, and what can be added to it. A click on that of a
     /// long one shows all of it, or the first ones again.
     fn render_title(&self, of: Section, folds: bool, p: Pal, cx: &mut Context<Self>) -> Div {
-        let context = Some("HearthApp");
+        let context = Some("ClosApp");
         let button = |id, icon| Button::new(id).icon(icon).quiet(p).small();
         let (label, button) = match of {
             Section::Requests => {
@@ -1024,7 +1024,7 @@ impl HearthApp {
                         Button::new("settings")
                             .icon(I::Settings)
                             .quiet(p)
-                            .tooltip_with_action(t!("Settings"), &OpenSettings, Some("HearthApp"))
+                            .tooltip_with_action(t!("Settings"), &OpenSettings, Some("ClosApp"))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.open_settings(window, cx)
                             })),

@@ -8,7 +8,7 @@ use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 /// Faces of those online in the header of a group.
 const FACES: usize = 5;
 
-impl HearthApp {
+impl ClosApp {
     /// Whether we let anyone know when we are online, and so see others.
     pub(super) fn shares(&self) -> bool {
         self.sharing.with != Audience::Nobody

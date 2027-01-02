@@ -4,9 +4,9 @@
 use super::commands::{Commands, GROUP_ONLY};
 use super::ids::{Ids, time_of};
 use super::words::{Names, items, str_of};
-use hearth_client::parts::MAX_OPTIONS;
-use hearth_crypto::prims::random;
-use hearth_proto::hex;
+use clos_client::parts::MAX_OPTIONS;
+use clos_crypto::prims::random;
+use clos_proto::hex;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -530,12 +530,10 @@ impl World {
                 user
             })
             .collect();
-        made["mention_everyone"] = (!hearth_client::mentions::mentions(
-            str_of(&e["text"]),
-            hearth_client::mentions::EVERYONE,
-        )
-        .is_empty())
-        .into();
+        made["mention_everyone"] =
+            (!clos_client::mentions::mentions(str_of(&e["text"]), clos_client::mentions::EVERYONE)
+                .is_empty())
+            .into();
         if let Some(to) = e["reply_to"].as_str() {
             // its date is not told
             let to = self.ids.borrow_mut().message(to, time, false);
@@ -571,7 +569,7 @@ impl World {
         let mut found = Vec::new();
         let people = if text.contains('@') { people } else { &[] };
         for p in people {
-            let named = hearth_client::mentions::mentions(text, str_of(&p["name"]));
+            let named = clos_client::mentions::mentions(text, str_of(&p["name"]));
             found.extend(named.into_iter().map(|at| (at, *p)));
         }
         // "Ann Lee" rather than "Ann"
@@ -594,7 +592,7 @@ impl World {
 
     // ------------------------------------------------- what happens
 
-    /// An event of `hearth-bot`. Gives what to ask it, if that is not for the
+    /// An event of `clos-bot`. Gives what to ask it, if that is not for the
     /// program.
     pub fn told(&mut self, e: &Value) -> Option<Value> {
         if let (Some(id), Some(name)) = (e["from"]["id"].as_str(), e["from"]["name"].as_str()) {

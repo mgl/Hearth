@@ -12,7 +12,7 @@
         (that they belong together).
    In 2 and 3 the contents are the same on both sides: what is hidden is
    which, not what. Lengths are not modelled: padding makes them equal in
-   Hearth (crates/crypto/src/prims.rs, pad), but for the number of readers
+   Clos (crates/crypto/src/prims.rs, pad), but for the number of readers
    of a group, which the relay sees anyway, and for the messages that carry
    a handshake or an ML-KEM exchange, which are longer.
 

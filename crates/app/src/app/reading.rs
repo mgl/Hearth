@@ -5,7 +5,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use std::rc::Rc;
 
 /// Makes the menu item that marks a conversation as read or unread.
-type ReadItem = Rc<dyn Fn(&Entity<HearthApp>) -> PopupMenuItem>;
+type ReadItem = Rc<dyn Fn(&Entity<ClosApp>) -> PopupMenuItem>;
 
 /// Above the first message that was not read.
 pub(super) fn fresh_line(p: Pal) -> Div {
@@ -35,7 +35,7 @@ fn first_unread(messages: &[MessageView], n: usize) -> Option<MsgId> {
     news.take(n).last().map(|m| m.id)
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Unread messages of a conversation, or of one channel.
     pub(super) fn unread_there(&self, conv: &ConvId, channel: Option<&str>) -> u32 {
         match (conv, channel) {

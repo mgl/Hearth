@@ -11,8 +11,8 @@ mod sound;
 use super::{At, Info, Unplayable};
 use crate::api::AudioDevice;
 use crate::video::Picture;
-use hearth_video::Codec;
-use hearth_video::hardware;
+use clos_video::Codec;
+use clos_video::hardware;
 use parking_lot::Mutex;
 use reader::{Cards, Item, Reader};
 use sound::Output;
@@ -133,7 +133,7 @@ impl Player {
                 Playing::new(reader, output, queue, asked, shared, tell).run();
             }
         };
-        let thread = std::thread::Builder::new().name("hearth-player".into());
+        let thread = std::thread::Builder::new().name("clos-player".into());
         (thread.spawn(run)).map_err(|e| Unplayable::Broken(e.to_string()))?;
         let gone = |_| Err(Unplayable::Broken("its thread is over".into()));
         let info = said.recv().unwrap_or_else(gone)?;

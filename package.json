@@ -1,5 +1,5 @@
 {
-  "name": "hearth-dev-tools",
+  "name": "clos-dev-tools",
   "private": true,
   "description": "The TypeScript compiler, for the browser build, and its tests and benchmarks (scripts/web-e2e.cjs, scripts/web-bench.cjs). Install with pnpm.",
   "license": "Apache-2.0",

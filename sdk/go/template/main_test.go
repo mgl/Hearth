@@ -4,11 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	hearthbot "github.com/mgl/hearth/sdk/go"
+	closbot "github.com/mgl/clos/sdk/go"
 )
 
 func TestRollAndAgain(t *testing.T) {
-	trial := hearthbot.NewTrial(newBot())
+	trial := closbot.NewTrial(newBot())
 	did := trial.Command("roll", map[string]any{"dice": "2d6"})
 	if len(did) != 1 || !strings.Contains(did[0].Text, "2d6") {
 		t.Fatal(did)

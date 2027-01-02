@@ -4,7 +4,7 @@
 //! or stop the app.
 
 use super::*;
-use hearth_proto::Pass;
+use clos_proto::Pass;
 
 /// People we know nothing of but their devices and keys: they may turn out to
 /// be members of a group whose invitation is on its way. Past this many, the
@@ -217,8 +217,8 @@ impl Engine {
 
     /// `device`, as the relay is to know that we write to it: what `wakes`
     /// others leaves our own devices alone.
-    pub(super) fn recipient(&self, device: IdentityKey, wakes: bool) -> hearth_proto::Recipient {
-        hearth_proto::Recipient {
+    pub(super) fn recipient(&self, device: IdentityKey, wakes: bool) -> clos_proto::Recipient {
+        clos_proto::Recipient {
             who: device,
             pass: self.st.passes.get(&device).copied(),
             wake: wakes && !self.st.own_devices.keys().any(|d| d == device),

@@ -15,12 +15,12 @@
 
     <!-- no backup: the key of the profile never leaves the phone -->
     <application
-        android:name=".Hearth"
+        android:name=".Clos"
         android:allowBackup="false"
         android:icon="@mipmap/icon"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Hearth">
+        android:theme="@style/Clos">
         <activity
             android:name=".MainActivity"
             android:exported="true"

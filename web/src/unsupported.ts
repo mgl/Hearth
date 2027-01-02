@@ -213,8 +213,8 @@ export function tell(at: HTMLElement): void {
   const why = !isSecureContext ? t.secure : iphone ? t.update : t.why;
   const what: HTMLElement[] = [make('h1', t.title), make('p', why)];
   if (!iphone) {
-    const site = document.querySelector<HTMLMetaElement>('meta[name="hearth-site"]')?.content;
-    if (invited) what.push(link(t.open, `hearth://${location.hash.slice(1)}`));
+    const site = document.querySelector<HTMLMetaElement>('meta[name="clos-site"]')?.content;
+    if (invited) what.push(link(t.open, `clos://${location.hash.slice(1)}`));
     if (site) what.push(link(t.install, new URL('start/install/', site).href));
   }
   show(at, lang, ...what);
@@ -224,7 +224,7 @@ export function tell(at: HTMLElement): void {
  * there is a profile here, which would not be there. Done once the person
  * goes on without, which is asked once. */
 export async function advise(at: HTMLElement): Promise<void> {
-  const chose = 'hearth-in-tab';
+  const chose = 'clos-in-tab';
   if (!iphone || matchMedia('(display-mode: standalone)').matches || localStorage.getItem(chose)) return;
   const loading = at.textContent;
   const lang = speaks();
@@ -232,7 +232,7 @@ export async function advise(at: HTMLElement): Promise<void> {
   const what: HTMLElement[] = [make('h1', t.home), make('p', t.homeHow)];
   if (invited) {
     const copy = async (b: HTMLElement) => {
-      await navigator.clipboard.writeText(`hearth://${location.hash.slice(1)}`);
+      await navigator.clipboard.writeText(`clos://${location.hash.slice(1)}`);
       b.textContent = t.copied;
     };
     what.push(make('p', t.invited), button(t.copy, (b) => void copy(b)));

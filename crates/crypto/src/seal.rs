@@ -18,7 +18,7 @@
 
 use crate::prims::{Aead, KemSecret, XKeyPair, encapsulate, hkdf, hmac256, random, sha256};
 use crate::{CryptoError, Result};
-use hearth_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
+use clos_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 

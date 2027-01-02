@@ -198,7 +198,7 @@ fn start(
     let (quit, quit_rx) = pw::channel::channel();
     let (ready, ready_rx) = mpsc::channel();
     thread::Builder::new()
-        .name("hearth-capture".into())
+        .name("clos-capture".into())
         .spawn(move || {
             if let Err(e) = stream(target, format, &to, quit_rx, &ready) {
                 let _ = ready.send(Err(e));

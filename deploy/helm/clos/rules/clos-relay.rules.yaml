@@ -1,0 +1,220 @@
+# Prometheus alerting rules for Clos relays, on the relay's OpenTelemetry
+# metrics as Prometheus stores them (OTLP receiver or collector exporter).
+# Used as is by deploy/compose and wrapped in a PrometheusRule by the chart.
+groups:
+  - name: clos-relay
+    rules:
+      - alert: ClosRelayAbsent
+        expr: absent(clos_relay_rooms)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: No Clos relay reports metrics
+          description: >-
+            No relay has sent metrics for 5 minutes: the relays are down or
+            cannot reach the OpenTelemetry collector.
+
+      - alert: ClosRelayStoppedReporting
+        expr: max_over_time(clos_relay_rooms[1h]) unless clos_relay_rooms
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} stopped reporting metrics"
+          description: >-
+            {{ $labels.instance }} reported metrics in the last hour but no
+            longer does.
+
+      - alert: ClosRelayUnreachable
+        expr: clos_relay_cluster_reachable < clos_relay_cluster_relays
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} does not reach all the others"
+          description: >-
+            It reaches {{ $value }} relays, itself included. Those that are
+            left serve everyone, but one more that stops may lose messages.
+
+      - alert: ClosRelayRestarts
+        expr: resets(process_uptime_seconds{job="clos-relay"}[1h]) > 2
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} keeps restarting"
+          description: >-
+            It started again {{ $value }} times in the last hour. Its log says
+            what happened just before.
+
+      - alert: ClosRelayStorageFailing
+        expr: clos_relay_storage_failing > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Relay {{ $labels.instance }} cannot use its disk"
+          description: >-
+            It takes no message until the disk works again. Is the volume
+            full, or gone? The log has the error.
+
+      - alert: ClosRelayStorageSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (job, instance, le) (rate(clos_relay_storage_duration_seconds_bucket{operation="sync"}[10m]))
+          ) > 0.5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The disk of relay {{ $labels.instance }} is slow"
+          description: >-
+            One write in 20 takes more than {{ $value | humanizeDuration }},
+            and each message waits for one.
+
+      - alert: ClosRelaySlow
+        expr: clos_relay_slow > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} is slow"
+          description: >-
+            People wait longer than they should, and their app tells them so.
+            `clos-server status` says what the relay lacks.
+
+      - alert: ClosRelayDiskNearlyFull
+        expr: |
+          1 - clos_relay_disk_used_bytes / clos_relay_disk_size_bytes < 0.1
+          and clos_relay_disk_size_bytes - clos_relay_disk_used_bytes < 5 * 1024 ^ 3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The disk of relay {{ $labels.instance }} is nearly full"
+          description: >-
+            {{ $value | humanizePercentage }} is left. The oldest files go
+            early, then new ones are refused, to keep room for messages. Free
+            some space, or lower `files.storage`.
+
+      - alert: ClosRelayBucketFailing
+        expr: sum by (job, instance, operation) (increase(clos_relay_storage_duration_seconds_count{operation=~"bucket_.*", result="failed"}[15m])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "The bucket fails relay {{ $labels.instance }}"
+          description: >-
+            {{ $labels.operation }} failed {{ $value | humanize }} times in 15
+            minutes: files cannot be sent or fetched. The log has the error.
+
+      - alert: ClosRelayCertificateExpires
+        expr: clos_relay_certificate_expires_seconds - time() < 2 * 86400
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The browser certificate of relay {{ $labels.instance }} expires soon"
+          description: >-
+            It has {{ $value | humanizeDuration }} left, then browsers will not
+            connect. The relay takes a renewed one by itself: is it renewed?
+
+      - alert: ClosRelayErrors
+        expr: sum by (job, instance) (increase(clos_relay_logged_total{level="error"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} logs errors"
+          description: Look at its log.
+
+      - alert: ClosRelayMessageStorageNearLimit
+        expr: |
+          max by (job, instance) (clos_relay_queued_bytes)
+          / on (job, instance) max by (job, instance) (clos_relay_queued_limit_bytes)
+          > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} has used 80% of its message storage"
+          description: >-
+            Messages to people who are away are refused once the limit is
+            reached. Raise `messages.storage` (and the volume), or add relays.
+
+      - alert: ClosRelayFileStorageNearLimit
+        expr: |
+          max by (job, instance) (clos_relay_blob_stored_bytes)
+          / on (job, instance) max by (job, instance) (clos_relay_blob_storage_limit_bytes)
+          > 0.9
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} has used 90% of its file storage"
+          description: >-
+            Once the limit is reached, the oldest files go before `files.keep`,
+            and new ones are refused if none is older than
+            `files.keep_at_least`. Raise `files.storage` (and the volume), or
+            use a bucket.
+
+      - alert: ClosRelayConnectionsNearLimit
+        expr: |
+          (
+            sum by (job, instance) (clos_relay_connections)
+            / on (job, instance) max by (job, instance) (clos_relay_connection_limit)
+          ) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} is near its connection limit"
+          description: >-
+            {{ $value | humanizePercentage }} of the connection limit is in
+            use: new clients will soon be refused. Raise `connections.max` or
+            add relays.
+
+      - alert: ClosRelayFull
+        expr: sum by (job, instance) (rate(clos_relay_connections_rejected_total{reason="limit"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Relay {{ $labels.instance }} turns clients away"
+          description: >-
+            The relay is at its connection limit and refuses new clients.
+            Raise `connections.max` or add relays.
+
+      - alert: ClosRelayHandshakeFailures
+        expr: |
+          (
+            sum by (job, instance) (rate(clos_relay_handshakes_total{result="failed"}[15m]))
+            / sum by (job, instance) (rate(clos_relay_handshakes_total[15m]))
+          ) > 0.25
+          and sum by (job, instance) (rate(clos_relay_handshakes_total[15m])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many failed handshakes on relay {{ $labels.instance }}"
+          description: >-
+            {{ $value | humanizePercentage }} of handshakes fail: a client
+            version mismatch, a certificate problem, or a scan.
+
+      - alert: ClosRelayMediaDrops
+        expr: |
+          (
+            sum by (job, instance) (rate(clos_relay_datagrams_dropped_total[10m]))
+            / (
+              sum by (job, instance) (rate(clos_relay_datagrams_forwarded_total[10m]))
+              + sum by (job, instance) (rate(clos_relay_datagrams_dropped_total[10m]))
+            )
+          ) > 0.05
+          and sum by (job, instance) (rate(clos_relay_datagrams_forwarded_total[10m])) > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} drops media"
+          description: >-
+            {{ $value | humanizePercentage }} of media datagrams are dropped.
+            Pacing drops mean saturated listener downlinks; rate_limit drops
+            mean misbehaving talkers. See the dashboard's drop reasons.

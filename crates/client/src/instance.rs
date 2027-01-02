@@ -22,11 +22,11 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 /// profile is open, so the file names the app holding it.
 pub fn serve(dir: &Path, on_msg: impl Fn(String) + Send + 'static) -> std::io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let token = hearth_proto::hex(&hearth_crypto::prims::random::<16>());
+    let token = clos_proto::hex(&clos_crypto::prims::random::<16>());
     let port = listener.local_addr()?.port();
     crate::store::write_private(&dir.join(FILE), format!("{port} {token}").as_bytes())?;
     std::thread::Builder::new()
-        .name("hearth-instance".into())
+        .name("clos-instance".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
                 // one at a time: launches are rare, and each is bounded by TIMEOUT
@@ -91,7 +91,7 @@ mod tests {
     use std::sync::mpsc;
 
     fn dir(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("hearth-instance-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("clos-instance-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
@@ -109,10 +109,10 @@ mod tests {
         let _app = hold(&d);
         let (tx, rx) = mpsc::channel();
         serve(&d, move |m| tx.send(m).unwrap()).unwrap();
-        assert!(forward(&d, "hearth://add/abc?relay=r:1"));
+        assert!(forward(&d, "clos://add/abc?relay=r:1"));
         assert_eq!(
             rx.recv_timeout(TIMEOUT).unwrap(),
-            "hearth://add/abc?relay=r:1"
+            "clos://add/abc?relay=r:1"
         );
         assert!(forward(&d, ""));
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), "");

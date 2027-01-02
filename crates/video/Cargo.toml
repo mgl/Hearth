@@ -1,5 +1,5 @@
 [package]
-name = "hearth-video"
+name = "clos-video"
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -19,7 +19,7 @@ hardware = ["codec", "dep:tracing", "dep:windows", "dep:objc2-core-foundation", 
 capture = ["dep:zune-jpeg", "dep:tracing", "dep:ashpd", "dep:futures-lite", "dep:pipewire", "dep:windows-capture", "dep:xcap", "dep:windows", "dep:windows-core", "dep:block2", "dep:dispatch2", "dep:objc2", "dep:objc2-av-foundation", "dep:objc2-core-foundation", "dep:objc2-core-media", "dep:objc2-core-video", "dep:objc2-foundation", "dep:objc2-screen-capture-kit"]
 
 [dependencies]
-hearth-proto.workspace = true
+clos-proto.workspace = true
 serde.workspace = true
 postcard.workspace = true
 bytes.workspace = true

@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl HearthApp {
+impl ClosApp {
     /// A voice message: play or stop, how far it is, and its length.
     pub(super) fn render_voice(&self, m: &MessageView, total: u32, p: Pal) -> AnyElement {
         let playing = self.playing.filter(|v| v.id == m.id);

@@ -9,7 +9,7 @@
 //! Under Miri, which cannot run aws-lc's C and assembly, the tests use the
 //! pure-Rust backend.
 
-const DSA_SIGNATURE: usize = hearth_proto::SIGNATURE - 64;
+const DSA_SIGNATURE: usize = clos_proto::SIGNATURE - 64;
 
 #[cfg(not(any(target_arch = "wasm32", miri)))]
 mod aws;

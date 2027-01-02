@@ -4,10 +4,10 @@ use super::boxes::Times;
 use super::coded::Coded;
 use super::draw::{Drawing, Drawn};
 use super::{Info, Unplayable};
-use hearth_video::Codec;
-use hearth_video::hardware::{Film, OpenFilm};
-use hearth_video::picture::{Colors, I420, Planes};
-use hearth_voice::codec::Decoder as Opus;
+use clos_video::Codec;
+use clos_video::hardware::{Film, OpenFilm};
+use clos_video::picture::{Colors, I420, Planes};
+use clos_voice::codec::Decoder as Opus;
 use openh264::OpenH264API;
 use openh264::decoder::{DecodedYUV, Decoder as H264, DecoderConfig, Flush};
 use openh264::formats::YUVSource;
@@ -154,7 +154,7 @@ pub(super) struct Ours {
 }
 
 enum OurDecoder {
-    Av1(Box<hearth_video::codec::Decoder>),
+    Av1(Box<clos_video::codec::Decoder>),
     H264(Box<H264>),
 }
 
@@ -806,7 +806,7 @@ impl Ours {
     pub fn new(codec: Codec) -> Result<Self, Unplayable> {
         let kind = match codec {
             Codec::Av1 => {
-                let decoder = hearth_video::codec::Decoder::new().map_err(Unplayable::Broken)?;
+                let decoder = clos_video::codec::Decoder::new().map_err(Unplayable::Broken)?;
                 OurDecoder::Av1(Box::new(decoder))
             }
             Codec::H264 => {

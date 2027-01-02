@@ -1,5 +1,5 @@
 //! What the desktop app writes about itself: on its standard error, which
-//! few people ever see, and in `logs/hearth.log` of the profile folder, to
+//! few people ever see, and in `logs/clos.log` of the profile folder, to
 //! find out later what went wrong.
 //!
 //! The file is not encrypted, and is made to be sent to someone who helps:
@@ -17,15 +17,15 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
 
-const NAME: &str = "hearth.log";
+const NAME: &str = "clos.log";
 /// What was in the file before it was full.
-const BEFORE: &str = "hearth.old.log";
+const BEFORE: &str = "clos.old.log";
 /// A file is full at 2 MiB: the two hold weeks, or a few hours in detail.
 const FULL: u64 = 2_097_152;
 
 // at start, gpui-component looks for a font that cannot exist
-const USUAL: &str = "warn,hearth=info,gpui::text_system=error";
-const DETAILED: &str = "warn,hearth=debug,gpui::text_system=error";
+const USUAL: &str = "warn,clos=info,gpui::text_system=error";
+const DETAILED: &str = "warn,clos=debug,gpui::text_system=error";
 
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
 static LEVEL: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
@@ -152,8 +152,8 @@ mod tests {
 
     #[test]
     fn a_full_file_makes_room_for_another() {
-        let id = u64::from_le_bytes(hearth_crypto::prims::random());
-        let dir = std::env::temp_dir().join(format!("hearth-logs-{id:x}"));
+        let id = u64::from_le_bytes(clos_crypto::prims::random());
+        let dir = std::env::temp_dir().join(format!("clos-logs-{id:x}"));
         let read = |name| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
         let mut log = Log::open(&dir, 8).unwrap();
         log.write(b"one\n").unwrap();

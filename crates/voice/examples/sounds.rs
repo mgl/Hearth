@@ -1,8 +1,8 @@
 //! Writes the sounds of the app, struck on a bar or on wood.
 //!
-//!     cargo run -p hearth-voice --example sounds -- crates/client/assets
+//!     cargo run -p clos-voice --example sounds -- crates/client/assets
 
-use hearth_voice::note::NoteEncoder;
+use clos_voice::note::NoteEncoder;
 use std::{f32::consts::TAU, path::PathBuf};
 
 const RATE: f32 = 48_000.0;

@@ -1,7 +1,7 @@
 //! The pictures of a video, small enough to show and the right way up.
 
 use crate::video::Picture;
-use hearth_video::picture::{Colors, I420, Planes, Scaler, fit, to_bgra};
+use clos_video::picture::{Colors, I420, Planes, Scaler, fit, to_bgra};
 
 /// Shown no larger than that, however large the window.
 const LARGEST: u32 = 1920;

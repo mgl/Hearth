@@ -2,10 +2,10 @@
 //! `tests/golden/wire.txt`. A change to a message's encoding breaks clients
 //! and relays of other versions, so it must be deliberate: bump
 //! `PROTOCOL_VERSION` (or add variants at the end of an enum only), then
-//! re-record with `HEARTH_BLESS=1 cargo test -p hearth-proto --test wire_format`.
+//! re-record with `CLOS_BLESS=1 cargo test -p clos-proto --test wire_format`.
 
-use hearth_proto::media::{MediaHeader, MediaKind, Version, stamp, unstamp};
-use hearth_proto::*;
+use clos_proto::media::{MediaHeader, MediaKind, Version, stamp, unstamp};
+use clos_proto::*;
 use std::fmt::Write;
 
 fn key(b: u8) -> [u8; 32] {
@@ -521,16 +521,16 @@ fn hex(b: &[u8]) -> String {
     })
 }
 
-/// Compare `lines` with the golden file, or rewrite it under `HEARTH_BLESS`.
+/// Compare `lines` with the golden file, or rewrite it under `CLOS_BLESS`.
 fn golden(file: &str, lines: &[(String, String)]) {
     let path = format!("{}/tests/golden/{file}", env!("CARGO_MANIFEST_DIR"));
     let text: String = lines.iter().map(|(n, v)| format!("{n} {v}\n")).collect();
-    if std::env::var_os("HEARTH_BLESS").is_some() {
+    if std::env::var_os("CLOS_BLESS").is_some() {
         std::fs::write(&path, text).unwrap();
         return;
     }
     let want = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("{path}: {e} (record it with HEARTH_BLESS=1)"));
+        .unwrap_or_else(|e| panic!("{path}: {e} (record it with CLOS_BLESS=1)"));
     let want: Vec<&str> = want.lines().collect();
     let got: Vec<&str> = text.lines().collect();
     for (w, g) in want.iter().zip(&got) {

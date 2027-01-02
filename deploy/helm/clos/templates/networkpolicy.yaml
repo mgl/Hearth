@@ -1,0 +1,71 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- if .Values.relay.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "clos.fullname" . }}-relay
+  labels:
+    {{- include "clos.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "clos.selectorLabels" (dict "ctx" . "component" "relay") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # clients from anywhere, on the relay port only
+    - ports:
+        - { port: {{ .Values.relay.port }}, protocol: UDP }
+        - { port: {{ .Values.relay.port }}, protocol: TCP }
+  egress:
+    # the relay only answers; it opens connections to DNS, the collector, the
+    # other relays and the bucket
+    - ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    {{- if gt (int .Values.relay.replicas) 1 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "clos.selectorLabels" (dict "ctx" . "component" "relay") | nindent 14 }}
+      ports:
+        - { port: {{ .Values.relay.port }}, protocol: UDP }
+    {{- end }}
+    {{- with .Values.relay.bucket.endpoint }}
+    # a provider's addresses change: any address, but only this port
+    - ports:
+        - { port: {{ regexFind ":[0-9]+" (regexReplaceAll "^https?://" . "") | trimPrefix ":" | default (ternary 443 80 (hasPrefix "https://" .)) }}, protocol: TCP }
+    {{- end }}
+    {{- with .Values.relay.opentelemetry.endpoint }}
+    {{- $policy := $.Values.networkPolicy }}
+    # the collector's pods, on its port
+    - to:
+        - podSelector:
+            {{- toYaml (default (dict) $policy.otelCollectorSelector) | nindent 12 }}
+          namespaceSelector:
+            {{- toYaml (default (dict) $policy.otelCollectorNamespaceSelector) | nindent 12 }}
+      {{- if ne (toString $policy.otelCollectorPort) "any" }}
+      ports:
+        - { port: {{ $policy.otelCollectorPort | default (regexFind ":[0-9]+" (regexReplaceAll "^https?://" . "") | trimPrefix ":") | default (ternary 443 80 (hasPrefix "https://" .)) }}, protocol: TCP }
+      {{- end }}
+    {{- end }}
+{{- end }}
+{{- if .Values.web.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "clos.fullname" . }}-web
+  labels:
+    {{- include "clos.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "clos.selectorLabels" (dict "ctx" . "component" "web") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - { port: {{ .Values.web.port }}, protocol: TCP }
+  # static files: no outgoing connection at all
+  egress: []
+{{- end }}
+{{- end }}

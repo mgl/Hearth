@@ -171,7 +171,7 @@ mod tests {
     fn numbers_come_from_all_that_is_hashed() {
         assert_eq!(scalar(&[b"a", b"b"]), scalar(&[b"ab"]));
         assert_ne!(scalar(&[b"a", b"b"]), scalar(&[b"a", b"c"]));
-        // all 64 bytes of SHA-512("hearth"), modulo the order of the curve
+        // all 64 bytes of SHA-512("clos"), modulo the order of the curve
         let whole = "da7941800452e84e788d94cd9b80204e2d89208e59de027968dd2a77233d3408";
         assert_eq!(scalar(&[b"hearth"]).to_bytes().to_vec(), hex(whole));
     }
@@ -194,8 +194,8 @@ mod tests {
     ///
     /// This shows that a difference was not seen, on this machine, with this
     /// compiler and this many samples; not that there is none. Run with
-    /// `cargo test -p hearth-crypto --release timing -- --ignored --nocapture
-    /// --test-threads 1`, and `HEARTH_TIMING_SAMPLES` for more samples than
+    /// `cargo test -p clos-crypto --release timing -- --ignored --nocapture
+    /// --test-threads 1`, and `CLOS_TIMING_SAMPLES` for more samples than
     /// 200,000.
     mod timing;
 }

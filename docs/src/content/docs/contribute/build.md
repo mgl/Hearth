@@ -24,22 +24,22 @@ description: Build the desktop app, the relay, the browser client and the Androi
 - **macOS**: Xcode command line tools.
 
 The first build downloads the DeepFilterNet3 model (36 MB, pinned by hash)
-from raw.githubusercontent.com. Offline, point `HEARTH_DFN_MODEL` at a local
+from raw.githubusercontent.com. Offline, point `CLOS_DFN_MODEL` at a local
 copy.
 
 ## Desktop app and relay
 
 ```bash
-git clone https://github.com/mgl/hearth.git
-cd hearth
+git clone https://github.com/mgl/clos.git
+cd clos
 cargo build --release
 ```
 
 Then start a relay and connect the app to it:
 
 ```bash
-./target/release/hearth-server --data ./relay-data   # listens on port 7443
-./target/release/hearth 127.0.0.1:7443
+./target/release/clos-server --data ./relay-data   # listens on port 7443
+./target/release/clos 127.0.0.1:7443
 ```
 
 To change the code and try it again, build with `cargo build --profile ci`
@@ -51,7 +51,7 @@ To look around first, `scripts/demo.sh` (Linux and macOS) builds both and opens
 the app with a few friends who write and talk by themselves. It keeps nothing.
 
 To build the relay's container image, `docker buildx build --target relay -t
-hearth-relay .`
+clos-relay .`
 
 ## Browser client
 
@@ -87,11 +87,11 @@ cd android
 ./gradlew assembleRelease         # app/build/outputs/apk/release/
 ```
 
-The APK is for 64-bit Arm phones; `-Phearth.abis=x86_64` makes one for an
+The APK is for 64-bit Arm phones; `-Pclos.abis=x86_64` makes one for an
 emulator. It is signed with the debug key of your machine, so an APK built on
 another machine does not install over it.
 
-To try it without a second computer, `cargo run -p hearth-mobile --example
+To try it without a second computer, `cargo run -p clos-mobile --example
 desk` starts a relay and a computer with a contact who answers, and prints the
 link of the code to scan.
 
@@ -103,7 +103,7 @@ The site lives in `docs/` and is built with
 ```bash
 cd docs
 pnpm install
-pnpm dev      # http://localhost:4321/Hearth/
+pnpm dev      # http://localhost:4321/clos/
 pnpm build    # static site in docs/dist/
 ```
 
@@ -113,6 +113,6 @@ in `app/` follows when the CI of a push to `main` ends.
 
 ## Contribute
 
-[CONTRIBUTING.md](https://github.com/mgl/hearth/blob/main/CONTRIBUTING.md) lists
+[CONTRIBUTING.md](https://github.com/mgl/clos/blob/main/CONTRIBUTING.md) lists
 the checks to run before a pull request, and [Testing](../testing/)
 describes every suite.

@@ -17,7 +17,7 @@ pub(super) struct Idle {
 impl Idle {
     /// The user is there.
     pub(super) fn used(&mut self) {
-        self.last = hearth_client::now_millis();
+        self.last = clos_client::now_millis();
     }
 
     /// How long until it locks after so many minutes, or nothing once it is
@@ -55,7 +55,7 @@ impl Relays {
         app.is_some_and(|a| a.read(cx).lock.on())
     }
 
-    pub(super) fn apps(&self, cx: &App) -> Vec<Entity<HearthApp>> {
+    pub(super) fn apps(&self, cx: &App) -> Vec<Entity<ClosApp>> {
         let apps = self.spaces.iter().filter_map(|s| s.app(cx).cloned());
         apps.collect()
     }
@@ -67,7 +67,7 @@ impl Relays {
             return None;
         }
         let busy = self.apps(cx).iter().any(|a| a.read(cx).listens(cx));
-        let left = self.idle.left(after, busy, hearth_client::now_millis());
+        let left = self.idle.left(after, busy, clos_client::now_millis());
         if left.is_none() {
             self.lock(window, cx);
         }

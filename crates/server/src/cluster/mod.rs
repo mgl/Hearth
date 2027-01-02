@@ -34,8 +34,8 @@ use crate::rooms::Elsewhere;
 use crate::store::{Published, Queued, StoredBundle, StoredRecord};
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use hearth_crypto::prims::sha256;
-use hearth_proto::{
+use clos_crypto::prims::sha256;
+use clos_proto::{
     BlobId, ErrorCode, IdentityKey, OneTimePrekey, PrekeyBundle, Recipient, RecordSlot, RoomId,
 };
 use link::Link;
@@ -476,7 +476,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::ServerHandle;
     use crate::store::Queued;
-    use hearth_crypto::prims::random;
+    use clos_crypto::prims::random;
 
     /// `count` relays in one process, linked.
     pub async fn relays(count: usize) -> Vec<ServerHandle> {
@@ -489,7 +489,7 @@ pub(crate) mod tests {
     }
 
     async fn start(count: usize) -> Result<Vec<ServerHandle>> {
-        let path = std::env::temp_dir().join(format!("hearth-{}", crate::hex(&random::<16>())));
+        let path = std::env::temp_dir().join(format!("clos-{}", crate::hex(&random::<16>())));
         std::fs::write(&path, crate::hex(&random::<32>())).unwrap();
         // free for both protocols, and below those the system gives to the
         // connections of the other tests
@@ -569,7 +569,7 @@ pub(crate) mod tests {
         alone.ready().await;
         assert!(alone.alone() && start.elapsed().is_zero());
 
-        let path = std::env::temp_dir().join(format!("hearth-{}", crate::hex(&random::<16>())));
+        let path = std::env::temp_dir().join(format!("clos-{}", crate::hex(&random::<16>())));
         std::fs::write(&path, crate::hex(&random::<32>())).unwrap();
         let config = config::Cluster {
             nodes: vec!["a:1".into(), "b:1".into()],

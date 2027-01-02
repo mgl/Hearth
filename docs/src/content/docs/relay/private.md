@@ -10,7 +10,7 @@ people you let in can:
 private = true
 ```
 
-or `-e HEARTH_PRIVATE=true` with Docker. It applies at once. Those who already
+or `-e CLOS_PRIVATE=true` with Docker. It applies at once. Those who already
 use the relay stay, and nobody else comes in until you say so.
 
 ## How someone joins
@@ -34,23 +34,23 @@ them](../../use/devices/) is enough.
 ## Answer from the server
 
 ```bash
-hearth-server requests               # who asks to join
-hearth-server accept 3FA9-C27B       # let them in
-hearth-server refuse 3FA9-C27B       # or not; also removes someone who is in
-hearth-server refuse --all           # refuse all those who wait
-hearth-server members                # who is in, and who was refused
+clos-server requests               # who asks to join
+clos-server accept 3FA9-C27B       # let them in
+clos-server refuse 3FA9-C27B       # or not; also removes someone who is in
+clos-server refuse --all           # refuse all those who wait
+clos-server members                # who is in, and who was refused
 ```
 
 Give these the same settings as the relay (`--config`, or `--data`), like its
 [other commands](../operate/). With Docker:
-`docker exec hearth-relay hearth-server requests`.
+`docker exec clos-relay clos-server requests`.
 
 ## Answer from the app
 
 Let your own request in from the server, as an **operator**:
 
 ```bash
-hearth-server accept 3FA9-C27B --operator
+clos-server accept 3FA9-C27B --operator
 ```
 
 Clos then tells you when someone asks to join. **Settings › Who uses the
@@ -62,7 +62,7 @@ relay stay on the server.
 
 ## Remove someone
 
-**Remove**, or `hearth-server refuse`, disconnects them at once with all their
+**Remove**, or `clos-server refuse`, disconnects them at once with all their
 devices. What they have on their devices stays there. They can ask again after
 30 days, and so can those whose request you refused.
 
@@ -88,7 +88,7 @@ The relay does nothing for someone who was not let in, except take one request:
   requests;
 - you are alerted once an hour at most, however many ask.
 
-After a flood, `hearth-server refuse --all` empties the list.
+After a flood, `clos-server refuse --all` empties the list.
 
 ## What it changes for privacy
 

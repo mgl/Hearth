@@ -107,7 +107,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn the_disk_cache_keeps_referenced_files_up_to_its_size() {
-        let dir = std::env::temp_dir().join(format!("hearth-prune-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-prune-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let t0 = std::time::SystemTime::now();
         // sparse files: sizes without the disk space

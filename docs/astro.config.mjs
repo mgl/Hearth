@@ -4,10 +4,10 @@ import { satteri } from '@astrojs/markdown-satteri';
 import starlight from '@astrojs/starlight';
 import { tableLabels } from './src/plugins/table-labels.mjs';
 
-// Served by GitHub Pages at https://mgl.github.io/Hearth/ (.github/workflows/docs.yml),
-// or at the address that HEARTH_SITE names, such as https://hearth.example/.
+// Served by GitHub Pages at https://mgl.github.io/clos/ (.github/workflows/docs.yml),
+// or at the address that CLOS_SITE names, such as https://clos.example/.
 // Pages takes the case of the repository's name into account.
-const home = new URL(process.env.HEARTH_SITE || 'https://mgl.github.io/Hearth/');
+const home = new URL(process.env.CLOS_SITE || 'https://mgl.github.io/clos/');
 const base = home.pathname.replace(/\/+$/, '');
 
 export default defineConfig({
@@ -20,14 +20,14 @@ export default defineConfig({
 		starlight({
 			title: 'Clos',
 			description: "Your group’s place. Nobody else’s. End-to-end encrypted, no account, no identity check.",
-			logo: { dark: './src/assets/hearth.svg', light: './src/assets/hearth-light.svg' },
+			logo: { dark: './src/assets/clos.svg', light: './src/assets/clos-light.svg' },
 			favicon: '/favicon.svg',
 			head: [
 				{ tag: 'meta', attrs: { property: 'og:image', content: `${home.origin}${base}/social.png` } },
 				{ tag: 'meta', attrs: { name: 'twitter:image', content: `${home.origin}${base}/social.png` } },
 			],
-			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/mgl/hearth' }],
-			editLink: { baseUrl: 'https://github.com/mgl/hearth/edit/main/docs/' },
+			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/mgl/clos' }],
+			editLink: { baseUrl: 'https://github.com/mgl/clos/edit/main/docs/' },
 			lastUpdated: true,
 			components: {
 				Hero: './src/components/Hero.astro',

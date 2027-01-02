@@ -28,15 +28,15 @@ async fn the_hashes_to_pin_and_needed_restarts_are_logged() {
             .with_writer(move || writer.clone())
             .finish(),
     );
-    let mut config = hearth_server::Config {
+    let mut config = clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     };
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     let hashes: Vec<String> = server
         .web_hashes()
         .iter()
-        .map(|h| hearth_server::hex(h))
+        .map(|h| clos_server::hex(h))
         .collect();
     let out = || String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     config.connections.max = 5;
@@ -53,7 +53,7 @@ async fn the_hashes_to_pin_and_needed_restarts_are_logged() {
     assert!(
         out.contains(&format!(
             "certificate SHA-256 {}",
-            hearth_server::cert_fingerprint(&server.cert_der)
+            clos_server::cert_fingerprint(&server.cert_der)
         )),
         "{out}"
     );

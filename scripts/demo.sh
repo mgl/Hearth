@@ -3,13 +3,13 @@
 # who write and talk by themselves, and the app. Nothing is kept: the profile
 # and the relay's data go when you close the app.
 #   scripts/demo.sh
-# HEARTH_THEME=light|dark chooses the theme.
+# CLOS_THEME=light|dark chooses the theme.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-relay=127.0.0.1:${HEARTH_DEMO_PORT:-7443}
+relay=127.0.0.1:${CLOS_DEMO_PORT:-7443}
 # optimized, without the slow parts of a release build
-cargo build --profile ci --locked -p hearth-server --bin hearth-server \
-  -p hearth-app --bin hearth -p hearth-client --example demo
+cargo build --profile ci --locked -p clos-server --bin clos-server \
+  -p clos-app --bin clos -p clos-client --example demo
 bin=${CARGO_TARGET_DIR:-target}/ci
 
 dir=$(mktemp -d)
@@ -24,10 +24,10 @@ wait_for() { # <text> <log>
   exit 1
 }
 
-"$bin/hearth-server" --listen "$relay" --data "$dir/relay" >"$dir/relay.log" 2>&1 & pids+=($!)
+"$bin/clos-server" --listen "$relay" --data "$dir/relay" >"$dir/relay.log" 2>&1 & pids+=($!)
 wait_for "listening on" "$dir/relay.log"
 echo "Your friends are arriving…"
 "$bin/examples/demo" "$relay" "$dir/you" "$dir/friends" >"$dir/friends.log" 2>&1 & pids+=($!)
 wait_for "demo ready" "$dir/friends.log"
 sleep 1 # the demo lets go of the profile
-HEARTH_DATA=$dir/you "$bin/hearth" "$relay"
+CLOS_DATA=$dir/you "$bin/clos" "$relay"

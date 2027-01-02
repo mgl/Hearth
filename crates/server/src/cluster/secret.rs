@@ -2,7 +2,7 @@
 //! on every relay derives from it, so nothing has to be copied around.
 
 use anyhow::{Context, Result, ensure};
-use hearth_crypto::prims::hkdf;
+use clos_crypto::prims::hkdf;
 use std::path::Path;
 
 const MIN_LEN: usize = 32;
@@ -41,8 +41,8 @@ mod tests {
 
     #[test]
     fn relays_with_the_same_secret_have_the_same_keys() {
-        let text: String = hearth_crypto::identity_to_string(&hearth_crypto::prims::random());
-        let path = std::env::temp_dir().join(format!("hearth-secret-{}", std::process::id()));
+        let text: String = clos_crypto::identity_to_string(&clos_crypto::prims::random());
+        let path = std::env::temp_dir().join(format!("clos-secret-{}", std::process::id()));
         std::fs::write(&path, format!("{text}{text}\n")).unwrap();
         let read = Secret::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();

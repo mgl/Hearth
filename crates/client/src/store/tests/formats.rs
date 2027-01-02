@@ -2,15 +2,15 @@
 //!
 //! `tests/golden` has two files for each version `n` of the format: what its
 //! types looked like (`profile-n.txt`), and a sealed state with one of each
-//! (`profile-n.hearth`). None ever changes.
+//! (`profile-n.clos`). None ever changes.
 
 use super::super::formats::{Format, VERSION, format};
 use super::*;
 use crate::api::{DailyBackup, MsgId};
 use crate::content::DirectContent;
-use hearth_crypto::identity::Identity;
-use hearth_crypto::session::Shelf;
-use hearth_proto::PrekeyBundle;
+use clos_crypto::identity::Identity;
+use clos_crypto::session::Shelf;
+use clos_proto::PrekeyBundle;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -149,8 +149,8 @@ fn profiles_of_all_versions_open() {
                the last one: see client/src/store/formats.rs. If a type or a field only has a new \
                name, give it the old one with #[serde(rename)].";
     let files =
-        |v: u8| [format!("profile-{v}.txt"), format!("profile-{v}.hearth")].map(|f| golden(&f));
-    if std::env::var_os("HEARTH_BLESS").is_some() {
+        |v: u8| [format!("profile-{v}.txt"), format!("profile-{v}.clos")].map(|f| golden(&f));
+    if std::env::var_os("CLOS_BLESS").is_some() {
         let [shape, state] = files(VERSION);
         assert!(
             !shape.exists(),
@@ -271,7 +271,7 @@ fn an_older_profile_is_converted_once_wherever_its_first_save_is_cut() {
         }
         s.save(&mut st).unwrap();
         drop(s);
-        let file = dir.join("state.hearth");
+        let file = dir.join("state.clos");
         let [key] = &keys(&dir)[..] else { panic!() };
         let old = aged(
             &std::fs::read(&file).unwrap(),

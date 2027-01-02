@@ -354,7 +354,7 @@ pub fn shows_nothing(body: &str) -> bool {
 fn links(text: &str) -> Vec<Range<usize>> {
     let mut links: Vec<Range<usize>> = Vec::new();
     for (start, _) in text.match_indices("://") {
-        let Some(scheme) = ["https", "http", "hearth"]
+        let Some(scheme) = ["https", "http", "clos"]
             .into_iter()
             .find(|s| text[..start].ends_with(s))
         else {
@@ -594,7 +594,7 @@ mod tests {
                 "<https://é.fr/ü>, «https://a.b»",
                 &["https://é.fr/ü", "https://a.b"],
             ),
-            ("hearth://add/7Hq?name=Bob!", &["hearth://add/7Hq?name=Bob"]),
+            ("clos://add/7Hq?name=Bob!", &["clos://add/7Hq?name=Bob"]),
             (
                 "https://a.b/?u=https://c.d",
                 &["https://a.b/?u=https://c.d"],

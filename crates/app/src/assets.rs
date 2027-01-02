@@ -222,7 +222,7 @@ gpui_kit_assets::icon_assets!(
 );
 
 /// Clos's logo, in one color: for `svg`, which gives it that of the text.
-pub const LOGO: &str = "hearth/logo.svg";
+pub const LOGO: &str = "clos/logo.svg";
 
 pub struct Assets;
 
@@ -254,7 +254,7 @@ impl AssetSource for Assets {
 
 /// Emojis in color, which not every Linux has, and a page never.
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
-pub const EMOJI_FONT: &str = "Hearth Emoji";
+pub const EMOJI_FONT: &str = "Clos Emoji";
 
 /// Fonts the system may lack (SIL Open Font License, see assets/fonts). A page
 /// has none, and a small Linux may have none of those GPUI falls back to: it
@@ -263,7 +263,7 @@ pub const EMOJI_FONT: &str = "Hearth Emoji";
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
         // made by scripts/emoji-font.py
-        Cow::Borrowed(include_bytes!("../assets/fonts/HearthEmoji.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/ClosEmoji.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/InterVariable.ttf").as_slice()),
         // made by scripts/semibold-font.py
         Cow::Borrowed(include_bytes!("../assets/fonts/InterSemiBold.ttf").as_slice()),

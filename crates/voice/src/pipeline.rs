@@ -16,7 +16,7 @@ pub use sound::SoundEncoder;
 pub use versions::{Packet, Tune, VoiceVersions};
 
 /// Largest Opus payload that still fits a sealed media datagram.
-pub const MAX_OPUS_BYTES: usize = hearth_proto::media::MAX_FRAME;
+pub const MAX_OPUS_BYTES: usize = clos_proto::media::MAX_FRAME;
 
 pub fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
@@ -34,4 +34,4 @@ pub fn amplify(pcm: &mut [f32], gain: f32) {
 /// control. Each datagram carries about 95 bytes of headers (media header and
 /// tag, QUIC, UDP/IP): 38 kb/s at one packet per 20 ms, 13 kb/s at one per
 /// 60 ms, which is what lets a call fit a 32 kb/s link.
-pub use hearth_proto::rate::{MAX_BITRATE, MAX_PACKET_FRAMES, MIN_BITRATE};
+pub use clos_proto::rate::{MAX_BITRATE, MAX_PACKET_FRAMES, MIN_BITRATE};

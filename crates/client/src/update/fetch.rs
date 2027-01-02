@@ -103,7 +103,7 @@ fn resumes_at<T>(response: &Response<T>) -> Option<u64> {
 fn agent(proxy: &ProxySettings) -> ureq::Agent {
     let limits = ureq::Agent::config_builder()
         .https_only(super::RELEASES.starts_with("https:") && !cfg!(test))
-        .user_agent("hearth")
+        .user_agent("clos")
         .timeout_connect(Some(Duration::from_secs(20)))
         // what came before it is kept
         .timeout_global(Some(Duration::from_mins(30)));

@@ -17,9 +17,7 @@ use crate::prims::{KemSecret, XKeyPair, encapsulate, hkdf, random, sha256};
 use crate::seal::open_first;
 use crate::taken::{self, Taken};
 use crate::{CryptoError, Result};
-use hearth_proto::{
-    KEM_CIPHERTEXT, OneTimePrekey, PrekeyBundle, PublicKey, Signature, SignedPrekey,
-};
+use clos_proto::{KEM_CIPHERTEXT, OneTimePrekey, PrekeyBundle, PublicKey, Signature, SignedPrekey};
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 use std::collections::BTreeMap;
@@ -334,14 +332,14 @@ mod tests {
         PrekeyHeader {
             key: PublicKey {
                 ed: [1; 32],
-                dsa: [2; hearth_proto::DSA_PUBLIC],
+                dsa: [2; clos_proto::DSA_PUBLIC],
                 owner: [0; 32],
             },
             ephemeral,
             spk_id,
             opk_id: None,
             kem_ct: [4; KEM_CIPHERTEXT],
-            sig: Signature([3; hearth_proto::SIGNATURE]),
+            sig: Signature([3; clos_proto::SIGNATURE]),
         }
     }
 

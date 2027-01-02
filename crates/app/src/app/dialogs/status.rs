@@ -33,7 +33,7 @@ pub(in crate::app) struct StatusDialog {
     lasts: Lasts,
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(in crate::app) fn open_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.saying.as_ref().map(|s| s.text.clone());
         let text = Self::text_input(t!("What are you up to?"), now, window, cx);

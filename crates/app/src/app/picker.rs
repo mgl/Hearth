@@ -505,7 +505,7 @@ pub(super) struct Picking {
     _sub: Subscription,
 }
 
-impl HearthApp {
+impl ClosApp {
     /// An emoji as the user has them, now one of those used last.
     pub(super) fn use_emoji(&mut self, e: &'static Emoji) -> &'static str {
         let e = toned(e, self.picker_settings.tone).as_str();

@@ -43,7 +43,7 @@ pub fn authenticate(who: &Credentials, challenge: &[u8]) -> Result<Vec<u8>> {
         .unwrap_or_default();
     // 100 ns intervals since 1601
     let now = (now.as_secs() + 11_644_473_600) * 10_000_000;
-    respond(who, &c, now, hearth_crypto::prims::random())
+    respond(who, &c, now, clos_crypto::prims::random())
 }
 
 struct Challenge<'a> {

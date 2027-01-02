@@ -4,8 +4,8 @@
 
 use crate::store::{MAX_QUEUE_BYTES, MAX_QUEUE_MSGS};
 use anyhow::{Context, Result, bail, ensure};
-use hearth_proto::rate::{MAX_VIDEO, MIN_VIDEO};
-use hearth_proto::{MAX_RELAY_NAME, MAX_ROOM_SIZE};
+use clos_proto::rate::{MAX_VIDEO, MIN_VIDEO};
+use clos_proto::{MAX_RELAY_NAME, MAX_ROOM_SIZE};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -204,11 +204,11 @@ impl Config {
             "calls.video_rate is not from 12.5 kB to 500 kB"
         );
         ensure!(
-            c.files.max_size <= hearth_proto::MAX_FILE,
+            c.files.max_size <= clos_proto::MAX_FILE,
             "files.max_size is above 64 GiB, the most the apps accept"
         );
         ensure!(
-            c.files.rate >= hearth_proto::BLOB_CHUNK as u64,
+            c.files.rate >= clos_proto::BLOB_CHUNK as u64,
             "files.rate is below 64 KiB, one piece of a file per second"
         );
         let b = &c.browsers;
@@ -265,7 +265,7 @@ impl Cluster {
 impl Files {
     /// The largest blob: a file of `max_size`, sealed, or a part of it.
     pub(crate) fn max_blob(&self) -> u64 {
-        hearth_crypto::file::sealed_size(self.max_size).min(hearth_proto::MAX_BLOB)
+        clos_crypto::file::sealed_size(self.max_size).min(clos_proto::MAX_BLOB)
     }
 }
 
@@ -309,7 +309,7 @@ impl Sources {
             let table: Table = text.parse().with_context(of)?;
             overlay(&mut settings, table, "").with_context(of)?;
         }
-        from_env(&mut settings, "HEARTH", &env)?;
+        from_env(&mut settings, "CLOS", &env)?;
         for (key, value) in &self.set {
             set(&mut settings, key, value).with_context(|| format!("--set {key}"))?;
         }
@@ -346,7 +346,7 @@ fn known<'a>(table: &'a mut Table, key: &str, section: &str) -> Result<&'a mut V
 }
 
 /// Every setting has a variable; others that start alike are ignored
-/// (Kubernetes makes some for a service named `hearth`).
+/// (Kubernetes makes some for a service named `clos`).
 fn from_env(table: &mut Table, prefix: &str, env: &impl Fn(&str) -> Option<String>) -> Result<()> {
     for (key, value) in table.iter_mut() {
         let name = format!("{prefix}_{}", key.to_uppercase());
@@ -431,9 +431,9 @@ mod tests {
 
     fn sources(file: &str, set: &[(&str, &str)]) -> Sources {
         let path = std::env::temp_dir().join(format!(
-            "hearth-config-{}-{}.toml",
+            "clos-config-{}-{}.toml",
             std::process::id(),
-            hearth_crypto::identity_to_string(&hearth_crypto::prims::random())
+            clos_crypto::identity_to_string(&clos_crypto::prims::random())
         ));
         std::fs::write(&path, file).unwrap();
         Sources {
@@ -460,7 +460,7 @@ mod tests {
     fn what_is_on_can_be_turned_off_from_anywhere() {
         let on = |env: &[_], set: &[_]| read("", env, set).map(|c| c.connections.check_clients);
         assert!(on(&[], &[]).unwrap());
-        assert!(!on(&[("HEARTH_CONNECTIONS_CHECK_CLIENTS", "false")], &[]).unwrap());
+        assert!(!on(&[("CLOS_CONNECTIONS_CHECK_CLIENTS", "false")], &[]).unwrap());
         assert!(!on(&[], &[("connections.check_clients", "false")]).unwrap());
         let e = error("", &[], &[("connections.check_clients", "no")]);
         assert!(e.contains("not true or false"), "{e}");
@@ -476,7 +476,7 @@ mod tests {
                 name: String::new(),
                 private: false,
                 listen: "0.0.0.0:7443".parse().unwrap(),
-                data: Some("hearth-server-data".into()),
+                data: Some("clos-server-data".into()),
                 connections: Connections {
                     max: 50_000,
                     per_ip: 32,
@@ -537,7 +537,7 @@ mod tests {
             }
         );
         assert_eq!(Config::default(), Config { data: None, ..c });
-        assert!(Config::default().files.max_blob() <= hearth_proto::MAX_BLOB);
+        assert!(Config::default().files.max_blob() <= clos_proto::MAX_BLOB);
         assert_eq!(Config::default().calls.video_bps(), MAX_VIDEO);
     }
 
@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn a_relay_has_a_name_of_at_most_48_characters() {
-        let name = |n: usize| read("", &[("HEARTH_NAME", &"é".repeat(n))], &[]);
+        let name = |n: usize| read("", &[("CLOS_NAME", &"é".repeat(n))], &[]);
         assert_eq!(name(48).unwrap().name.chars().count(), 48);
         assert!(name(49).is_err());
         let c = read("name = \" Chez Zoé \"", &[], &[]).unwrap();
@@ -594,7 +594,7 @@ mod tests {
         // what names an address waits for `debug`
         assert!(usual.contains("quinn_udp=error"));
         assert!(filter("warn").contains("quinn_udp=error"));
-        for level in ["debug", "trace", "info,hearth_server=debug"] {
+        for level in ["debug", "trace", "info,clos_server=debug"] {
             assert!(!filter(level).contains("quinn_udp"), "{level}");
         }
         let asked = filter("info,quinn_udp=warn");
@@ -605,10 +605,10 @@ mod tests {
     fn each_source_wins_over_the_one_before() {
         let file = "data = \"\"\n[connections]\nmax = 1\nper_ip = 1\n[files]\nkeep = \"1 day\"";
         let env = [
-            ("HEARTH_CONNECTIONS_MAX", "2"),
-            ("HEARTH_CONNECTIONS_PER_IP", "2"),
-            ("HEARTH_BROWSERS_HOSTS", "a.example, b.example"),
-            ("HEARTH_PORT", "tcp://10.0.0.1:7443"),
+            ("CLOS_CONNECTIONS_MAX", "2"),
+            ("CLOS_CONNECTIONS_PER_IP", "2"),
+            ("CLOS_BROWSERS_HOSTS", "a.example, b.example"),
+            ("CLOS_PORT", "tcp://10.0.0.1:7443"),
         ];
         let set = [("connections.per_ip", "3"), ("listen", "[::1]:1")];
         let c = read(file, &env, &set).unwrap();
@@ -696,10 +696,10 @@ mod tests {
             let e = error(file, &[], &[]);
             assert!(e.contains(says), "{file:?} says {e:?}");
         }
-        let e = error("", &[("HEARTH_CONNECTIONS_MAX", "many")], &[]);
+        let e = error("", &[("CLOS_CONNECTIONS_MAX", "many")], &[]);
         assert_eq!(
             e,
-            "HEARTH_CONNECTIONS_MAX: not a whole number: invalid digit found in string"
+            "CLOS_CONNECTIONS_MAX: not a whole number: invalid digit found in string"
         );
         for (key, says) in [
             ("nothing", "--set nothing: unknown setting `nothing`"),

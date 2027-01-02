@@ -220,7 +220,7 @@ impl Relays {
     /// Whether to look for a new version, and through which proxy. Not before
     /// the first settings are saved: they say if it may.
     pub(crate) fn may_update(&self, cx: &App) -> Option<ProxySettings> {
-        let set_up = |a: &Entity<HearthApp>| a.read(cx).is_set_up();
+        let set_up = |a: &Entity<ClosApp>| a.read(cx).is_set_up();
         let settings = self.opener.together.settings()?;
         (settings.updates && self.apps(cx).iter().any(set_up)).then_some(settings.proxy)
     }

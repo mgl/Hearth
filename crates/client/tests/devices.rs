@@ -1,6 +1,6 @@
 //! One person on two devices.
 
-use hearth_client::*;
+use clos_client::*;
 use std::time::Duration;
 
 async fn wait<T>(h: &ClientHandle, what: &str, mut f: impl FnMut(&Event) -> Option<T>) -> T {
@@ -51,13 +51,13 @@ fn say(h: &ClientHandle, conv: ConvId, body: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_joins_an_identity_and_leaves_it() {
-    let relay = hearth_server::start(hearth_server::Config {
+    let relay = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })
     .await
     .unwrap();
-    let dirs = std::env::temp_dir().join(format!("hearth-devices-{}", std::process::id()));
+    let dirs = std::env::temp_dir().join(format!("clos-devices-{}", std::process::id()));
     let config = |who: &str| ClientConfig {
         server: Some(relay.addr.to_string()),
         data_dir: dirs.join(who),

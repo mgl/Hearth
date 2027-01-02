@@ -3,9 +3,9 @@
 
 use super::text::Words;
 use super::*;
+use clos_client::markup::{self, Block, Form, Kind};
 use gpui::{FontStyle, HighlightStyle, StrikethroughStyle, UnderlineStyle};
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use hearth_client::markup::{self, Block, Form, Kind};
 use std::ops::Range;
 
 /// After a sign, asks for it as an emoji.
@@ -198,7 +198,7 @@ fn code_box(id: String, code: String, words: Words, p: Pal) -> Div {
         .child(copy)
 }
 
-impl HearthApp {
+impl ClosApp {
     /// A message's text, of which only the start shows if it is long.
     pub(super) fn render_text(
         &self,

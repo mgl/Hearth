@@ -6,8 +6,8 @@
 //! with a number goes through [`counted`]. The tests below check that the
 //! languages and the code hold the same texts.
 
+use clos_client::{Text, plural};
 use gpui::SharedString;
-use hearth_client::{Text, plural};
 use std::sync::Mutex;
 
 /// The languages of the interface, by their own name, with the tag of their
@@ -29,7 +29,7 @@ pub const LANGUAGES: [(&str, &str); 10] = [
 #[derive(Clone, Copy)]
 struct Chosen {
     tag: Option<&'static str>,
-    /// By `HEARTH_LANG` or the page's address, whatever the profile says.
+    /// By `CLOS_LANG` or the page's address, whatever the profile says.
     forced: bool,
 }
 
@@ -165,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_language_hearth_speaks_is_chosen() {
+    fn the_first_language_clos_speaks_is_chosen() {
         assert_eq!(chosen(&["fr-CA", "en"]), "fr");
         assert_eq!(chosen(&["sv", "de_AT.UTF-8", "en"]), "de");
         assert_eq!(chosen(&["pt-PT"]), "pt-BR");

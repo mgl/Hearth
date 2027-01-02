@@ -11,13 +11,13 @@ A client opens one connection to the relay. On it:
   length, then a postcard-encoded message, at most 256 KiB.
 - **Unreliable datagrams** carry call media.
 
-Desktop apps use QUIC. Browsers use WebTransport (path `/hearth`) on the same UDP
+Desktop apps use QUIC. Browsers use WebTransport (path `/clos`) on the same UDP
 port. Both announce HTTP/3 (ALPN `h3`): the relay tells an app by the stream that
 it opens at once, where a browser first sends its settings.
 
 When a network blocks UDP, both turn to the TCP port of the same number: the
 desktop app with TLS, through the HTTP proxy of the system or of the settings if
-there is one, and the browser with a WebSocket (`wss://host:port/hearth`) if the
+there is one, and the browser with a WebSocket (`wss://host:port/clos`) if the
 relay has a CA certificate. There, both announce HTTP/1.1, and the app HTTP/2 as well, by which the relay knows it.
 The control stream and the datagrams then share the connection, as `[kind u8][len u16][payload]` records.
 Datagrams that do not fit in the queue are dropped, as on QUIC.
@@ -30,9 +30,9 @@ protocols. Neither names the app.
 Each connection proves the key of its device:
 
 - **Desktop apps** pin the relay's Ed25519 certificate on first use, and sign a
-  value exported from the TLS session (`EXPORTER-hearth-auth-v1`).
+  value exported from the TLS session (`EXPORTER-clos-auth-v1`).
 - **Browsers** check the relay with the Web PKI or pinned certificate hashes,
-  and sign a nonce of the relay with what they checked (`hearth-web-auth-v1`).
+  and sign a nonce of the relay with what they checked (`clos-web-auth-v1`).
 
 A new connection of a device replaces the old one, which receives `Replaced`.
 
@@ -112,7 +112,7 @@ for them:
   (`transfer/pace.rs`): more while the relay answers at once, fewer when the
   chunks queue on a slow network.
 
-A file is saved straight to disk, as `hearth-<message>.part` beside the place
+A file is saved straight to disk, as `clos-<message>.part` beside the place
 that the user chose until all of it is there. After a restart, the download
 goes on from the last whole part.
 

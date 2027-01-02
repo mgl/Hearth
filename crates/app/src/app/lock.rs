@@ -48,7 +48,7 @@ impl Lock {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Whether the user is busy with something that needs neither the mouse
     /// nor the keyboard.
     pub(super) fn listens(&self, cx: &App) -> bool {
@@ -62,7 +62,7 @@ impl HearthApp {
     /// in a call: now and then, or at once if it waits for that.
     pub(super) fn present(&mut self) {
         let Some(c) = &self.call else { return };
-        let now = hearth_client::now_millis();
+        let now = clos_client::now_millis();
         if c.absence != Absence::Here || now.abs_diff(self.told_present) >= PRESENT_EVERY {
             self.told_present = now;
             self.client.send(Command::Present);

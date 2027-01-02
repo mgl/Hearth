@@ -31,9 +31,9 @@ The images and the chart below come with the first release. Until then,
 :::
 
 ```bash
-docker run -d --name hearth-relay --restart unless-stopped \
+docker run -d --name clos-relay --restart unless-stopped \
   -p 7443:7443/udp -p 7443:7443/tcp \
-  -v hearth-relay:/data ghcr.io/mgl/hearth-relay:latest
+  -v clos-relay:/data ghcr.io/mgl/clos-relay:latest
 ```
 
 The image is distroless and runs as a non-root user. At start, the relay logs
@@ -46,23 +46,23 @@ listening on 0.0.0.0:7443, certificate SHA-256 d7ff08e5…
 Give it to your users with the address, so that their apps pin it up front
 rather than on first use: `relay.example.org:7443#d7ff08e5…`.
 
-Settings come from the environment (`-e HEARTH_FILES_STORAGE="50 GiB"`) or
+Settings come from the environment (`-e CLOS_FILES_STORAGE="50 GiB"`) or
 from a [configuration file](../configuration/). Mount its folder rather than the
 file, so that the relay sees your editor replace it:
-`-v /etc/hearth:/etc/hearth:ro -e HEARTH_CONFIG=/etc/hearth/relay.toml`.
+`-v /etc/clos:/etc/clos:ro -e CLOS_CONFIG=/etc/clos/relay.toml`.
 
 For a single host with Prometheus, Grafana and alerting, use the Docker
 Compose stack; for Kubernetes, the Helm chart. Both are described in
-[deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md):
+[deploy/README.md](https://github.com/mgl/clos/blob/main/deploy/README.md):
 
 ```bash
-helm install hearth oci://ghcr.io/mgl/charts/hearth --version 0.1.0
+helm install clos oci://ghcr.io/mgl/charts/clos --version 0.1.0
 ```
 
 ## From a binary
 
 ```bash
-hearth-server --listen 0.0.0.0:7443 --data /var/lib/hearth-relay
+clos-server --listen 0.0.0.0:7443 --data /var/lib/clos-relay
 ```
 
 [Configuration](../configuration/) lists every setting.
@@ -76,9 +76,9 @@ web let it through, and proxies often only open tunnels to 443. Listen there
 if the host has nothing else on 443:
 
 ```bash
-docker run -d --name hearth-relay --restart unless-stopped \
+docker run -d --name clos-relay --restart unless-stopped \
   -p 443:7443/udp -p 443:7443/tcp \
-  -v hearth-relay:/data ghcr.io/mgl/hearth-relay:latest
+  -v clos-relay:/data ghcr.io/mgl/clos-relay:latest
 ```
 
 and give `relay.example.org:443` as the address. A proxy that inspects TLS
@@ -112,9 +112,9 @@ over OTLP: connections by transport, handshakes and rejections, messages
 delivered and queued, the space they take, call rooms, media forwarded and
 dropped, file storage, how long requests and the disk take, and errors logged. Metrics only carry totals: no identity, address or message size of a
 single user. The Grafana dashboard and the alert rules are in
-[deploy/](https://github.com/mgl/hearth/blob/main/deploy/README.md#observability).
+[deploy/](https://github.com/mgl/clos/blob/main/deploy/README.md#observability).
 
-Without a collector, `hearth-server status` shows how the relay does, and the
+Without a collector, `clos-server status` shows how the relay does, and the
 relay can [tell you of problems](../operate/) on your phone or in a messenger.
 
 ![Grafana dashboard of the relay under load](../../../assets/grafana-relay.png)
@@ -125,7 +125,7 @@ Versions follow [SemVer](https://semver.org). Until 1.0, a new second number
 (0.1 to 0.2) can change the protocol, and a relay and apps on either side of it
 may not talk to each other: upgrade them together. A new third number (0.1.0 to
 0.1.1) breaks nothing. What breaks is marked **Breaking** in the
-[changelog](https://github.com/mgl/hearth/blob/main/CHANGELOG.md). Keep
+[changelog](https://github.com/mgl/clos/blob/main/CHANGELOG.md). Keep
 the data folder: the certificate, the queued messages and the files stay.
 [Look after a relay](../operate/#update-it) has the steps.
 

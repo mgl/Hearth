@@ -4,7 +4,7 @@ use super::*;
 use gpui::KeyDownEvent;
 use gpui_base::TextSelection;
 
-impl HearthApp {
+impl ClosApp {
     /// Close what is over the conversation, the last opened first. Whether
     /// there was something.
     pub(super) fn close_top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

@@ -16,7 +16,7 @@ pub const MAX_BODY: usize = 100 << 20;
 /// For a file to come.
 const PATIENCE: Duration = Duration::from_secs(120);
 /// On the button that stands for a form, which a command cannot open.
-const FORM: &str = "hearth-form:";
+const FORM: &str = "clos-form:";
 /// To someone whom the bot may not write to.
 const ADD_ME: &str = "My answer is for you alone: add me to your contacts, then try again.";
 
@@ -49,7 +49,7 @@ impl Call<'_> {
     }
 }
 
-/// The talk with `hearth-bot`.
+/// The talk with `clos-bot`.
 pub struct Talk {
     out: mpsc::UnboundedSender<String>,
     next: AtomicU64,
@@ -140,7 +140,7 @@ impl Bridge {
         lock(&self.world)
     }
 
-    /// An event of `hearth-bot`.
+    /// An event of `clos-bot`.
     pub fn told(&self, e: &Value) {
         if self.talk.answered(e) {
             return;

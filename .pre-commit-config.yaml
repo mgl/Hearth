@@ -44,7 +44,7 @@ repos:
         name: Keep a Changelog, SemVer
         language: system
         entry: python3 scripts/changelog.py
-        files: ^(CHANGELOG\.md|Cargo\.toml|deploy/helm/hearth/Chart\.yaml|scripts/changelog\.py)$
+        files: ^(CHANGELOG\.md|Cargo\.toml|deploy/helm/clos/Chart\.yaml|scripts/changelog\.py)$
         pass_filenames: false
       - id: cargo-fmt
         name: rustfmt

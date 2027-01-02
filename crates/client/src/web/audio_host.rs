@@ -305,7 +305,7 @@ pub(super) async fn start(
     node_opts.set_output_channel_count(&Array::of1(&1.into()));
     node_opts.set_channel_count(1);
     node_opts.set_channel_count_mode(ChannelCountMode::Explicit);
-    let node = AudioWorkletNode::new_with_options(&ctx, "hearth-voice", &node_opts).map_err(js)?;
+    let node = AudioWorkletNode::new_with_options(&ctx, "clos-voice", &node_opts).map_err(js)?;
     live.node = Some(node.clone());
     if let Some(s) = &stream {
         let source = ctx.create_media_stream_source(s).map_err(js)?;

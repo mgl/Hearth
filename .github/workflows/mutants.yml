@@ -67,18 +67,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { package: hearth-proto, shard: 0/1, tests: "" }
-          - { package: hearth-crypto, shard: 0/1, tests: "" }
-          - { package: hearth-voice, shard: 0/1, tests: "" }
-          - { package: hearth-dsp, shard: 0/1, tests: "" }
+          - { package: clos-proto, shard: 0/1, tests: "" }
+          - { package: clos-crypto, shard: 0/1, tests: "" }
+          - { package: clos-voice, shard: 0/1, tests: "" }
+          - { package: clos-dsp, shard: 0/1, tests: "" }
           # the relay is exercised end to end by the client's tests
-          - { package: hearth-server, shard: 0/3, tests: "--test-package hearth-server --test-package hearth-client" }
-          - { package: hearth-server, shard: 1/3, tests: "--test-package hearth-server --test-package hearth-client" }
-          - { package: hearth-server, shard: 2/3, tests: "--test-package hearth-server --test-package hearth-client" }
-          - { package: hearth-client, shard: 0/4, tests: "" }
-          - { package: hearth-client, shard: 1/4, tests: "" }
-          - { package: hearth-client, shard: 2/4, tests: "" }
-          - { package: hearth-client, shard: 3/4, tests: "" }
+          - { package: clos-server, shard: 0/3, tests: "--test-package clos-server --test-package clos-client" }
+          - { package: clos-server, shard: 1/3, tests: "--test-package clos-server --test-package clos-client" }
+          - { package: clos-server, shard: 2/3, tests: "--test-package clos-server --test-package clos-client" }
+          - { package: clos-client, shard: 0/4, tests: "" }
+          - { package: clos-client, shard: 1/4, tests: "" }
+          - { package: clos-client, shard: 2/4, tests: "" }
+          - { package: clos-client, shard: 3/4, tests: "" }
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:

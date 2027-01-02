@@ -39,7 +39,7 @@ pub struct Asset {
     etag: String,
 }
 
-/// The site: URL path (`/pkg/hearth_app_bg.wasm`) to file.
+/// The site: URL path (`/pkg/clos_app_bg.wasm`) to file.
 #[derive(Debug, Default)]
 pub struct Site {
     pub assets: HashMap<String, Asset>,
@@ -66,7 +66,7 @@ pub fn mime(path: &str) -> &'static str {
 impl Site {
     /// Load every file under `root`. Precompressed copies (`.br`, `.gz`)
     /// are used when at least as recent as their original; missing ones
-    /// are made now, faster and a little larger than `hearth-web compress`.
+    /// are made now, faster and a little larger than `clos-web compress`.
     /// With `relay`, the page tells the app which relay to use by default.
     pub fn load(root: &Path, relay: Option<&str>) -> Result<Self> {
         let mut site = Self::default();
@@ -101,7 +101,7 @@ impl Site {
                 if compress::compressible(&p) && (br.is_none() || gz.is_none()) {
                     if raw.len() > 1 << 20 {
                         tracing::info!(
-                            "{url}: compressing now (run `hearth-web compress` at build time)"
+                            "{url}: compressing now (run `clos-web compress` at build time)"
                         );
                     }
                     br = br.or_else(|| Some(fast_brotli(&raw).into()));
@@ -262,7 +262,7 @@ fn fast_brotli(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `index.html` with `<meta name="hearth-relay" content="...">`, the relay
+/// `index.html` with `<meta name="clos-relay" content="...">`, the relay
 /// the app connects to unless the URL names one (`?relay=`).
 fn with_relay(index: &[u8], relay: &str) -> Result<Vec<u8>> {
     anyhow::ensure!(
@@ -275,7 +275,7 @@ fn with_relay(index: &[u8], relay: &str) -> Result<Vec<u8>> {
     let html = std::str::from_utf8(index).context("index.html is not UTF-8")?;
     let at = html.find("</head>").context("index.html has no </head>")?;
     Ok(format!(
-        "{}  <meta name=\"hearth-relay\" content=\"{relay}\">\n{}",
+        "{}  <meta name=\"clos-relay\" content=\"{relay}\">\n{}",
         &html[..at],
         &html[at..]
     )
@@ -296,7 +296,7 @@ pub struct Limits {
 }
 
 /// The variable that sets [`Limits::connections`].
-pub const MAX_CONNECTIONS: &str = "HEARTH_WEB_MAX_CONNECTIONS";
+pub const MAX_CONNECTIONS: &str = "CLOS_WEB_MAX_CONNECTIONS";
 
 impl Limits {
     /// The usual ones, with as many connections as [`MAX_CONNECTIONS`] says.
@@ -522,7 +522,7 @@ mod tests {
                 use std::sync::atomic::{AtomicU32, Ordering};
                 static N: AtomicU32 = AtomicU32::new(0);
                 let p = std::env::temp_dir().join(format!(
-                    "hearth-web-test-{}-{}",
+                    "clos-web-test-{}-{}",
                     std::process::id(),
                     N.fetch_add(1, Ordering::Relaxed)
                 ));
@@ -577,7 +577,7 @@ mod tests {
         let r = get(&s, "/logo.png", "br", None);
         assert!(r.headers().get(header::CONTENT_ENCODING).is_none());
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
-        assert_eq!(mime("/hearth.webmanifest"), "application/manifest+json");
+        assert_eq!(mime("/clos.webmanifest"), "application/manifest+json");
     }
 
     #[test]
@@ -604,10 +604,10 @@ mod tests {
         assert_eq!(r.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         let html = String::from_utf8(body(r).to_vec()).unwrap();
         assert!(
-            html.contains(r#"<meta name="hearth-relay" content="relay.example.org:7443">"#),
+            html.contains(r#"<meta name="clos-relay" content="relay.example.org:7443">"#),
             "{html}"
         );
-        assert!(html.find("hearth-relay").unwrap() < html.find("</head>").unwrap());
+        assert!(html.find("clos-relay").unwrap() < html.find("</head>").unwrap());
     }
 
     #[test]

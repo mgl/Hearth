@@ -3,7 +3,7 @@
 
 from typing import Annotated, Literal
 
-from hearth_bot import (
+from clos_bot import (
     Bot,
     Button,
     Card,

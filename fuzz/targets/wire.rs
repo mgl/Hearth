@@ -2,9 +2,9 @@
 //! messages, media headers and TCP records.
 #![no_main]
 
-use hearth_proto::media::{HEADER_LEN, MediaHeader, unstamp};
-use hearth_proto::record::Parser;
-use hearth_proto::{ClientMsg, ServerMsg, decode, encode};
+use clos_proto::media::{HEADER_LEN, MediaHeader, unstamp};
+use clos_proto::record::Parser;
+use clos_proto::{ClientMsg, ServerMsg, decode, encode};
 use libfuzzer_sys::fuzz_target;
 
 /// A message that decodes is encoded to bytes that decode to it again. The

@@ -12,7 +12,7 @@ mod view;
 
 pub use view::*;
 
-use hearth_client::{
+use clos_client::{
     ClientConfig, ClientHandle, Command, ConvId, DeviceLink, Event, Locked, Text, WakeAddress,
     WakeKey, lent,
 };
@@ -98,7 +98,7 @@ impl Client {
             audio: true,
         };
         lent::lend();
-        let handle = hearth_client::start(config).map_err(|e| match e.downcast_ref() {
+        let handle = clos_client::start(config).map_err(|e| match e.downcast_ref() {
             Some(Locked::NeedsPassphrase | Locked::WrongPassphrase) => OpenError::WrongKey,
             None => OpenError::Other {
                 reason: format!("{e:#}"),
@@ -154,7 +154,7 @@ impl Client {
             let reply = reply
                 .as_deref()
                 .and_then(unhex)
-                .map(hearth_client::Reply::from);
+                .map(clos_client::Reply::from);
             self.handle.send(Command::SendText {
                 conv,
                 channel,

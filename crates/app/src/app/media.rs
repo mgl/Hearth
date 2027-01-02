@@ -2,9 +2,9 @@
 //! once asked for.
 
 use super::*;
+use clos_client::player::{At, Player, Unplayable};
 use gpui::{RenderImage, WeakEntity};
 use gpui_component::slider::{Slider, SliderEvent};
-use hearth_client::player::{At, Player, Unplayable};
 
 /// The smallest a video shows: what stops it must fit.
 const SMALLEST_W: f32 = 260.;
@@ -20,7 +20,7 @@ pub(super) struct Media {
     place: Entity<SliderState>,
     /// The user holds the slider: it does not follow.
     held: bool,
-    app: WeakEntity<HearthApp>,
+    app: WeakEntity<ClosApp>,
     /// The room its pictures have, in points of the screen.
     room: (u32, u32),
     _follow: Task<()>,
@@ -32,7 +32,7 @@ impl Media {
         id: MsgId,
         name: SharedString,
         player: Player,
-        app: WeakEntity<HearthApp>,
+        app: WeakEntity<ClosApp>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -320,7 +320,7 @@ fn why(e: &Unplayable) -> Cow<'static, str> {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// The user wants to see or hear the file of a message.
     pub(super) fn start_media(
         &mut self,

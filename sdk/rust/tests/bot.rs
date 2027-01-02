@@ -1,5 +1,5 @@
-use hearth_bot_sdk::trial::{Did, Trial};
-use hearth_bot_sdk::*;
+use clos_bot_sdk::trial::{Did, Trial};
+use clos_bot_sdk::*;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Command as Program, Stdio};
@@ -80,7 +80,7 @@ fn it_talks_over_its_standard_input_and_output() {
     assert_ne!(asked[0]["tag"], asked[1]["tag"]);
     let log = String::from_utf8(ended.stderr).unwrap();
     assert!(
-        log.contains("not understood") && log.contains("hearth-bot stopped"),
+        log.contains("not understood") && log.contains("clos-bot stopped"),
         "{log}"
     );
 }

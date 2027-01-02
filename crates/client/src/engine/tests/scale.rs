@@ -1,11 +1,11 @@
 //! What a group of many people costs its members and the relay.
 //!
 //! For the figures of a large one:
-//! `N=1000 cargo test --profile ci -p hearth-client --lib scale -- --ignored --nocapture`
+//! `N=1000 cargo test --profile ci -p clos-client --lib scale -- --ignored --nocapture`
 
 use super::*;
-use hearth_crypto::identity::Identity;
-use hearth_crypto::x3dh::PrekeyStore;
+use clos_crypto::identity::Identity;
+use clos_crypto::x3dh::PrekeyStore;
 
 /// What the relay was asked for something.
 #[derive(Debug, Default)]

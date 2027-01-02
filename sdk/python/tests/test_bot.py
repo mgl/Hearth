@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from hearth_bot import Bot, Button, Event, Failed, Message, Person, Press
-from hearth_bot.testing import Trial
+from clos_bot import Bot, Button, Event, Failed, Message, Person, Press
+from clos_bot.testing import Trial
 
 HERE = Path(__file__).parent
 PROTOCOL = HERE.parent.parent / "protocol"
@@ -47,7 +47,7 @@ def test_it_talks_over_its_standard_input_and_output() -> None:
 def test_a_handler_need_not_be_async_and_printing_is_harmless(tmp_path: Path) -> None:
     script = tmp_path / "bot.py"
     script.write_text(
-        "from hearth_bot import Bot\nbot = Bot()\n"
+        "from clos_bot import Bot\nbot = Bot()\n"
         "@bot.on_message\ndef m(message):\n    print('note')\n    message.reply('é')\nbot.run()\n",
         "utf-8",
     )

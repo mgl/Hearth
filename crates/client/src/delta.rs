@@ -4,8 +4,8 @@
 use crate::admins::Admin;
 use crate::content::GroupState;
 use crate::rights::{BotAccess, Channel, Role, RoleId, Room};
-use hearth_crypto::sender_key::GroupId;
-use hearth_proto::IdentityKey;
+use clos_crypto::sender_key::GroupId;
+use clos_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::Hash;
@@ -141,7 +141,7 @@ impl GroupDelta {
 mod tests {
     use super::*;
     use crate::group::{Group, GroupEdit};
-    use hearth_crypto::prims::random;
+    use clos_crypto::prims::random;
 
     #[test]
     fn a_change_makes_the_new_state_of_the_old_one() {

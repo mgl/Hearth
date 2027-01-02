@@ -1,5 +1,5 @@
 [package]
-name = "hearth-proto"
+name = "clos-proto"
 version.workspace = true
 publish = false
 edition.workspace = true

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 /// Where the file of message `id` is until it is whole.
 pub fn partial(to: &Path, id: &MsgId) -> PathBuf {
-    to.with_file_name(format!("hearth-{}.part", hex(id)))
+    to.with_file_name(format!("clos-{}.part", hex(id)))
 }
 
 /// The end of a file under way.
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn the_mark_stays_with_the_file() {
-        let name = |end: &str| format!("hearth-mark-{}{end}", std::process::id());
+        let name = |end: &str| format!("clos-mark-{}{end}", std::process::id());
         let (part, to) = [".part", ".exe"]
             .map(|e| std::env::temp_dir().join(name(e)))
             .into();

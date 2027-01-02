@@ -2,7 +2,7 @@
 //! and so many bytes at most, whichever comes first.
 
 use crate::limits::{OUTBOX, OUTBOX_BYTES};
-use hearth_proto::{MAX_FRAME, ServerMsg};
+use clos_proto::{MAX_FRAME, ServerMsg};
 use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc};
 
@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn a_message_weighs_what_is_written_of_it() {
         for m in [deliver(0), deliver(1000), ServerMsg::Replaced] {
-            let written = hearth_proto::encode(&m).unwrap().len();
+            let written = clos_proto::encode(&m).unwrap().len();
             assert_eq!(weight(&m) as usize, written);
         }
         assert_eq!(weight(&deliver(1000)) - weight(&deliver(0)), 1001);

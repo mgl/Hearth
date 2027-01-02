@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::wake;
-use hearth_client::{WakeAddress, WakeKey};
+use clos_client::{WakeAddress, WakeKey};
 
 /// What came of asking the browser.
 type Answer = anyhow::Result<Option<Box<WakeAddress>>>;
@@ -23,7 +23,7 @@ fn says() -> String {
     t!("Something new came. Open Clos to see it.").into()
 }
 
-impl HearthApp {
+impl ClosApp {
     /// The relay wakes devices with this key, or none.
     pub(super) fn wake_key(
         &mut self,

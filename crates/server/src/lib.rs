@@ -48,8 +48,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Duration;
 
+pub use clos_proto::hex;
 pub use config::Config;
-pub use hearth_proto::hex;
 pub use telemetry::CountProblems;
 pub use tls::cert_fingerprint;
 
@@ -59,9 +59,9 @@ pub(crate) struct Shared {
     pub sessions: sessions::Sessions,
     /// Where the identities this relay owns are signed in. Only changed for
     /// an identity by the thread of `store` that has it.
-    pub attached: Mutex<HashMap<hearth_proto::IdentityKey, cluster::owner::Attached>>,
+    pub attached: Mutex<HashMap<clos_proto::IdentityKey, cluster::owner::Attached>>,
     /// What people did not get, until they are told. In memory only.
-    pub refused: Mutex<HashMap<hearth_proto::IdentityKey, cluster::Refused>>,
+    pub refused: Mutex<HashMap<clos_proto::IdentityKey, cluster::Refused>>,
     pub cluster: cluster::Cluster,
     pub rooms: rooms::Rooms,
     pub networks: networks::Networks,
@@ -113,7 +113,7 @@ impl ServerHandle {
     }
 
     /// Messages waiting in one recipient's queue.
-    pub async fn queued_for(&self, to: &hearth_proto::IdentityKey) -> usize {
+    pub async fn queued_for(&self, to: &clos_proto::IdentityKey) -> usize {
         let who = *to;
         let queued = move |s: &mut store::Share| Ok(s.queued_for(&who));
         self.shared.store.with(to, queued).await.unwrap_or(0)
@@ -137,16 +137,16 @@ impl ServerHandle {
 
     /// Who may use the relay if it is private, who asks to and who was
     /// refused.
-    pub fn members(&self) -> Vec<hearth_proto::MemberInfo> {
+    pub fn members(&self) -> Vec<clos_proto::MemberInfo> {
         self.shared.members.everyone()
     }
 
     /// Let `who` in or not, as whoever runs the relay.
     pub async fn decide(
         &self,
-        who: hearth_proto::IdentityKey,
-        what: hearth_proto::Decision,
-    ) -> Result<(), hearth_proto::ErrorCode> {
+        who: clos_proto::IdentityKey,
+        what: clos_proto::Decision,
+    ) -> Result<(), clos_proto::ErrorCode> {
         members::decide(&self.shared, None, who, what).await
     }
 
@@ -288,7 +288,7 @@ async fn run(config: Config) -> Result<ServerHandle> {
     };
     blobs.bucket = bucket;
     let waker = wake::Waker::new(&config.wake, &certs.wake_key())?;
-    let now = hearth_proto::now_millis();
+    let now = clos_proto::now_millis();
     let known = store.members();
     let known = known.map_err(|e| anyhow::anyhow!("read the members: {e:?}"))?;
     let shared = Arc::new(Shared {

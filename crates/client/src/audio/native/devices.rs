@@ -272,7 +272,7 @@ fn device_list(host: &cpal::Host, input: bool) -> Vec<(AudioDevice, cpal::Device
 /// a few hundred milliseconds) and answer with [`Event::AudioDevices`].
 pub(super) fn list_devices(events: async_channel::Sender<Event>) {
     let r = std::thread::Builder::new()
-        .name("hearth-audio-list".into())
+        .name("clos-audio-list".into())
         .spawn(move || {
             let host = cpal::default_host();
             let names = |input| {

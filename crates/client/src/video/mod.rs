@@ -23,15 +23,13 @@ use crate::congestion::versions;
 use crate::media::{MediaShared, Timeline};
 use crate::rt::{self, Instant};
 use bytes::Bytes;
-use hearth_crypto::media::{MediaSender, OwnKey};
-use hearth_proto::IdentityKey;
-use hearth_proto::media::{
-    HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN, Version,
-};
-use hearth_proto::rate::{MAX_VIDEO, MAX_WIRE, MIN_VIDEO, SOUND_ONLY, TRANSPORT_OVERHEAD_BYTES};
-use hearth_video::packet::{Control, Piece, Sent, Stream, split};
-use hearth_video::receive::{Ask, Frame, Receiver};
-use hearth_video::{Codec, Codecs, Source};
+use clos_crypto::media::{MediaSender, OwnKey};
+use clos_proto::IdentityKey;
+use clos_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN, Version};
+use clos_proto::rate::{MAX_VIDEO, MAX_WIRE, MIN_VIDEO, SOUND_ONLY, TRANSPORT_OVERHEAD_BYTES};
+use clos_video::packet::{Control, Piece, Sent, Stream, split};
+use clos_video::receive::{Ask, Frame, Receiver};
+use clos_video::{Codec, Codecs, Source};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
@@ -1249,9 +1247,9 @@ pub(crate) async fn run(net: Arc<crate::net::Net>, media: Arc<MediaShared>) {
 pub(crate) mod tests {
     use super::*;
     use crate::net::{Net, Tap};
-    use hearth_crypto::media::OwnKey;
-    use hearth_crypto::prims::random;
-    use hearth_proto::media::{HEADER_LEN, stamp};
+    use clos_crypto::media::OwnKey;
+    use clos_crypto::prims::random;
+    use clos_proto::media::{HEADER_LEN, stamp};
     use std::sync::atomic::AtomicUsize;
 
     type Seen = Arc<Mutex<Vec<(Source, u32, usize)>>>;

@@ -1,8 +1,8 @@
 //! Plays videos as a conversation does, without showing them, and says what
 //! that costs, with the graphics card then without:
-//! `cargo run --release -p hearth-client --features player --example film -- a.mp4 b.webm`.
+//! `cargo run --release -p clos-client --features player --example film -- a.mp4 b.webm`.
 
-use hearth_client::player::{Player, prepare};
+use clos_client::player::{Player, prepare};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

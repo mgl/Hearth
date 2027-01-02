@@ -11,7 +11,7 @@ enum Shown {
     Everywhere,
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Apply everything pending, then draw what it changed.
     pub(super) fn on_events(
         &mut self,
@@ -395,7 +395,7 @@ impl HearthApp {
     /// one was on screen.
     fn use_settings(
         &mut self,
-        s: hearth_client::Settings,
+        s: clos_client::Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

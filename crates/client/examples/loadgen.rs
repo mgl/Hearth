@@ -1,7 +1,7 @@
 //! Load generator for a relay: headless peers that chat and talk, for
 //! dashboards, capacity tests and soak tests.
 //!
-//! `cargo run --release -p hearth-client --example loadgen -- <server> [groups] [members] [seconds]`
+//! `cargo run --release -p clos-client --example loadgen -- <server> [groups] [members] [seconds]`
 //!
 //! Starts `groups` × `members` peers (default 3 × 4) with fresh identities.
 //! Each group's members join its voice room and send 20 ms Opus packets of a
@@ -9,9 +9,9 @@
 //! peer posts a group message every few seconds and a direct message to a
 //! neighbour now and then. Runs for `seconds` (default 600), then leaves.
 
-use hearth_client::*;
-use hearth_voice::pipeline::VoiceEncoder;
-use hearth_voice::{FRAME, RATE};
+use clos_client::*;
+use clos_voice::pipeline::VoiceEncoder;
+use clos_voice::{FRAME, RATE};
 use std::time::{Duration, Instant};
 
 fn tone(k: usize) -> [f32; FRAME] {
@@ -29,7 +29,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let arg = |i: usize, d: usize| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(d);
     let (groups, members, seconds) = (arg(2, 3), arg(3, 4).max(2), arg(4, 600));
-    let scratch = std::env::temp_dir().join(format!("hearth-loadgen-{}", std::process::id()));
+    let scratch = std::env::temp_dir().join(format!("clos-loadgen-{}", std::process::id()));
 
     let mut peers = Vec::new();
     for i in 0..groups * members {

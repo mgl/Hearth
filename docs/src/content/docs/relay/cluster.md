@@ -22,11 +22,11 @@ the list:
 [cluster]
 nodes = ["10.0.0.1:7443", "10.0.0.2:7443", "10.0.0.3:7443"]
 node = "10.0.0.1:7443" # this one
-secret = "/etc/hearth/cluster-secret"
+secret = "/etc/clos/cluster-secret"
 ```
 
 ```bash
-openssl rand -hex 32 > /etc/hearth/cluster-secret # once, then copy it
+openssl rand -hex 32 > /etc/clos/cluster-secret # once, then copy it
 ```
 
 - **Between them**, the relays talk over UDP on the port of `listen`,

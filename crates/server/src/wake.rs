@@ -15,8 +15,8 @@ use aws_lc_rs::aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use aws_lc_rs::agreement::{ECDH_P256, PrivateKey, UnparsedPublicKey, agree};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hearth_crypto::prims::{hkdf, random};
-use hearth_proto::{IdentityKey, MAX_WAKE_URL, WakeAddress, WakeKey, now_millis};
+use clos_crypto::prims::{hkdf, random};
+use clos_proto::{IdentityKey, MAX_WAKE_URL, WakeAddress, WakeKey, now_millis};
 use opentelemetry::KeyValue;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
@@ -41,7 +41,7 @@ const KEEP: u32 = 24 * 3600;
 /// How long a signature holds, in seconds: services take a day at most.
 const SIGNED_FOR: u64 = 12 * 3600;
 /// Whom a service may write to about this traffic, as it asks for.
-const CONTACT: &str = "https://github.com/mgl/Hearth";
+const CONTACT: &str = "https://github.com/mgl/clos";
 
 pub struct Waker {
     /// `None`: this relay wakes nobody.
@@ -157,7 +157,7 @@ impl Service {
             .header("TTL", KEEP)
             .header("Urgency", "high")
             // one that waits there already is enough
-            .header("Topic", "hearth")
+            .header("Topic", "clos")
             .body(seal(to, b"1")?);
         // the address stays out of the logs: it is that of a person
         let status = request.send().await.map_err(reqwest::Error::without_url)?;
@@ -259,7 +259,7 @@ pub(crate) mod tests {
     use crate::cluster::{front, tests::relays};
     use crate::sessions::tests::session;
     use crate::store::tests::bundle;
-    use hearth_proto::{Recipient, ServerMsg};
+    use clos_proto::{Recipient, ServerMsg};
     use p256::ecdsa::signature::Verifier;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -451,7 +451,7 @@ pub(crate) mod tests {
                 "post /device ",
                 "\r\nttl: 86400\r\n",
                 "\r\nurgency: high\r\n",
-                "\r\ntopic: hearth\r\n",
+                "\r\ntopic: clos\r\n",
                 "\r\ncontent-encoding: aes128gcm\r\n",
                 "\r\nauthorization: vapid t=",
             ] {

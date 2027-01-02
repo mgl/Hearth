@@ -6,8 +6,8 @@
 //! or a memory error, still fails.
 #![no_main]
 
-use hearth_video::codec::Decoder;
-use hearth_video::picture::to_bgra;
+use clos_video::codec::Decoder;
+use clos_video::picture::to_bgra;
 use libfuzzer_sys::fuzz_target;
 use std::panic;
 

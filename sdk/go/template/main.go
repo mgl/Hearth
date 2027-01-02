@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strconv"
 
-	hearthbot "github.com/mgl/hearth/sdk/go"
+	closbot "github.com/mgl/clos/sdk/go"
 )
 
 type roll struct {
@@ -17,10 +17,10 @@ type roll struct {
 
 var asked = regexp.MustCompile(`^(?:([1-9]\d?)d)?([1-9]\d{0,3})$`)
 
-func rolled(dice string) (string, hearthbot.Row) {
+func rolled(dice string) (string, closbot.Row) {
 	match := asked.FindStringSubmatch(dice)
 	if match == nil {
-		return "Try /roll, /roll 20 or /roll 2d6.", hearthbot.Row{{Label: "Roll 6", Name: "again:6"}}
+		return "Try /roll, /roll 20 or /roll 2d6.", closbot.Row{{Label: "Roll 6", Name: "again:6"}}
 	}
 	times, _ := strconv.Atoi(match[1])
 	sides, _ := strconv.Atoi(match[2])
@@ -28,12 +28,12 @@ func rolled(dice string) (string, hearthbot.Row) {
 	for range max(times, 1) {
 		sum += 1 + rand.IntN(sides)
 	}
-	return fmt.Sprintf("🎲 %s: %d", dice, sum), hearthbot.Row{{Label: "Again", Name: "again:" + dice}}
+	return fmt.Sprintf("🎲 %s: %d", dice, sum), closbot.Row{{Label: "Again", Name: "again:" + dice}}
 }
 
-func newBot() *hearthbot.Bot {
-	bot := hearthbot.New()
-	hearthbot.Command(bot, "roll", "Roll dice", func(m *hearthbot.Message, o roll) error {
+func newBot() *closbot.Bot {
+	bot := closbot.New()
+	closbot.Command(bot, "roll", "Roll dice", func(m *closbot.Message, o roll) error {
 		dice := "6"
 		if o.Dice != nil {
 			dice = *o.Dice
@@ -42,7 +42,7 @@ func newBot() *hearthbot.Bot {
 		_, err := m.Reply(text, again)
 		return err
 	})
-	bot.Button("again", func(p *hearthbot.Press) error {
+	bot.Button("again", func(p *closbot.Press) error {
 		text, again := rolled(p.Data)
 		if err := p.Message.Edit(text, again); err != nil {
 			return err

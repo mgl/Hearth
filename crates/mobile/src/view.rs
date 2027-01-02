@@ -1,6 +1,6 @@
 //! What the app shows, in types that Kotlin and Swift can read.
 
-use hearth_client::{CallId, ConvId, identity_to_string, parse_identity};
+use clos_client::{CallId, ConvId, identity_to_string, parse_identity};
 
 /// What to look at again.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn conversations_keep_their_names() {
-        let person = hearth_client::parse_identity("11111111111111111111111111111111");
+        let person = clos_client::parse_identity("11111111111111111111111111111111");
         for c in person
             .map(ConvId::Direct)
             .into_iter()

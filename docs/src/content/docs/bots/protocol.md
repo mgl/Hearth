@@ -1,6 +1,6 @@
 ---
 title: Bots in any language
-description: The lines of JSON between hearth-bot and the program of a bot.
+description: The lines of JSON between clos-bot and the program of a bot.
 ---
 
 The kits rest on this, and a script can do without them. The program reads one
@@ -23,9 +23,9 @@ for line in sys.stdin:
 `flush` matters: without it, many languages keep the line for later. When its
 standard input ends, the program has 5 s to stop.
 
-[told.jsonl](https://github.com/mgl/hearth/blob/main/sdk/protocol/told.jsonl) has
+[told.jsonl](https://github.com/mgl/clos/blob/main/sdk/protocol/told.jsonl) has
 an example of every event, and
-[asked.jsonl](https://github.com/mgl/hearth/blob/main/sdk/protocol/asked.jsonl) of
+[asked.jsonl](https://github.com/mgl/clos/blob/main/sdk/protocol/asked.jsonl) of
 every request. The kits are tested with them.
 
 ## What it is told

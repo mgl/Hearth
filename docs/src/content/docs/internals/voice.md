@@ -13,7 +13,7 @@ description: Echo, noise, codec, loss recovery and rate control in calls.
 	<li>Opus</li>
 </ol>
 
-The crate `hearth-dsp` works on 10 ms slices at 48 kHz.
+The crate `clos-dsp` works on 10 ms slices at 48 kHz.
 
 - **Echo**: AEC3, WebRTC's echo canceller, in its Rust port sonora. Its
   reference is the exact mix sent to the speakers. It finds the acoustic delay
@@ -29,8 +29,8 @@ The whole chain takes 0.79 ms per slice, 7.9 % of one x86-64 core. Each stage
 can be turned off in the settings, during a call too.
 
 The build downloads the model of DeepFilterNet3 (36 MB) once, checks its
-SHA-256 and keeps it in `$CARGO_HOME/hearth-models`. Offline, point
-`HEARTH_DFN_MODEL` at a copy.
+SHA-256 and keeps it in `$CARGO_HOME/clos-models`. Offline, point
+`CLOS_DFN_MODEL` at a copy.
 
 In the browser, Chromium does this work (`echoCancellation`,
 `noiseSuppression`, `autoGainControl`). So does Android in its app, which opens
@@ -154,7 +154,7 @@ like a [file](../protocol/#files).
 - The reader checks every page, and adds the packet lengths up before it
   decodes: a small file cannot claim hours of audio.
 
-The format is `hearth_voice::note`.
+The format is `clos_voice::note`.
 
 ## Known limits
 

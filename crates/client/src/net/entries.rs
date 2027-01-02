@@ -1,13 +1,13 @@
 //! Entries: what an anonymous connection shows a private relay, to say that
-//! it is a member's and not whose ([`hearth_crypto::token`]). They are got over
+//! it is a member's and not whose ([`clos_crypto::token`]). They are got over
 //! the signed-in one, several at once: when one was asked for says little of
 //! when it is used.
 
 use super::Net;
 use crate::rt;
 use crate::transfer::{RESPONSE_TIMEOUT, next_req};
-use hearth_crypto::token::{Grant, Request};
-use hearth_proto::{ClientMsg, ServerMsg, Token};
+use clos_crypto::token::{Grant, Request};
+use clos_proto::{ClientMsg, ServerMsg, Token};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
@@ -83,7 +83,7 @@ impl Entries {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::token::Issuer;
+    use clos_crypto::token::Issuer;
 
     #[tokio::test]
     async fn entries_are_got_several_at_once_and_only_with_the_key_told() {

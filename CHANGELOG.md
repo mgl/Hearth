@@ -82,7 +82,7 @@ The first release. Clos has:
   the group is told. Bots have commands with options, buttons, menus, forms and
   cards, answer one person alone, welcome newcomers, give the roles left to them
   and moderate. Kits in Python, TypeScript, Go and Rust, and one command,
-  `hearth-bot new`, for a bot that works, with instructions for the AI that you
+  `clos-bot new`, for a bot that works, with instructions for the AI that you
   have write it. Bots written for Discord with discord.py or discord.js run
   without a change, as far as Clos has what they use, and nothing goes to
   Discord.
@@ -97,7 +97,7 @@ The first release. Clos has:
   parts of the code in Lean.
 - **Relays that are easy to look after**: a relay tells its operator, on a phone
   or in a messenger, when something is full, slow or failing, and what to do about
-  it. `hearth-server status` shows how it does, `maintenance` announces a stop to
+  it. `clos-server status` shows how it does, `maintenance` announces a stop to
   everyone in their app, and `backup` copies the keys that make the relay. The
   app says when its relay is slow, full or stopped for maintenance. Files leave
   room on the disk for messages.

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	bots "github.com/mgl/hearth/sdk/go"
+	bots "github.com/mgl/clos/sdk/go"
 )
 
 type roll struct {

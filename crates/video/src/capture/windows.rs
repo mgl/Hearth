@@ -33,7 +33,7 @@ impl Drop for Control {
         if let Some(c) = self.0.take() {
             // waits for its thread
             let _ = std::thread::Builder::new()
-                .name("hearth-screen-stop".into())
+                .name("clos-screen-stop".into())
                 .spawn(move || c.stop());
         }
     }

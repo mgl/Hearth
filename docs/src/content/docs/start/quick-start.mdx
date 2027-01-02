@@ -14,7 +14,7 @@ On Linux and macOS, this starts a relay, a few simulated friends who write and
 talk, and the app. It keeps nothing.
 
 ```bash
-git clone https://github.com/mgl/hearth && hearth/scripts/demo.sh
+git clone https://github.com/mgl/clos && clos/scripts/demo.sh
 ```
 
 ## Talk between two apps
@@ -24,9 +24,9 @@ git clone https://github.com/mgl/hearth && hearth/scripts/demo.sh
 1. **Build Clos, and start a relay.**
 
    ```bash
-   git clone https://github.com/mgl/hearth && cd hearth
+   git clone https://github.com/mgl/clos && cd clos
    cargo build --release
-   ./target/release/hearth-server --listen 127.0.0.1:7443
+   ./target/release/clos-server --listen 127.0.0.1:7443
    ```
 
 2. **Start the app twice**, in another terminal, each with its own profile.
@@ -35,16 +35,16 @@ git clone https://github.com/mgl/hearth && hearth/scripts/demo.sh
    <TabItem label="Linux and macOS" icon="linux">
 
    ```bash
-   HEARTH_DATA=/tmp/hearth-alice ./target/release/hearth &
-   HEARTH_DATA=/tmp/hearth-bob ./target/release/hearth &
+   CLOS_DATA=/tmp/clos-alice ./target/release/clos &
+   CLOS_DATA=/tmp/clos-bob ./target/release/clos &
    ```
 
    </TabItem>
    <TabItem label="Windows" icon="seti:windows">
 
    ```powershell
-   $env:HEARTH_DATA = "$env:TEMP\hearth-alice"; Start-Process .\target\release\hearth.exe
-   $env:HEARTH_DATA = "$env:TEMP\hearth-bob"; Start-Process .\target\release\hearth.exe
+   $env:CLOS_DATA = "$env:TEMP\clos-alice"; Start-Process .\target\release\clos.exe
+   $env:CLOS_DATA = "$env:TEMP\clos-bob"; Start-Process .\target\release\clos.exe
    ```
 
    </TabItem>

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=csrc");
-    println!("cargo:rerun-if-env-changed=HEARTH_OPUS_SRC");
+    println!("cargo:rerun-if-env-changed=CLOS_OPUS_SRC");
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32") {
         return;
     }
@@ -126,9 +126,9 @@ fn version(opus: &Path) -> String {
 
 /// The libopus tree shipped inside the `opusic-sys` package pinned by the
 /// workspace's `Cargo.lock` (the one the desktop build links), or
-/// `HEARTH_OPUS_SRC`.
+/// `CLOS_OPUS_SRC`.
 fn opus_source() -> PathBuf {
-    if let Ok(p) = std::env::var("HEARTH_OPUS_SRC") {
+    if let Ok(p) = std::env::var("CLOS_OPUS_SRC") {
         return PathBuf::from(p);
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -158,7 +158,7 @@ fn opus_source() -> PathBuf {
     }
     panic!(
         "libopus sources of opusic-sys {version} not found under {}: run `cargo fetch`, \
-         or set HEARTH_OPUS_SRC to a libopus 1.6 tree",
+         or set CLOS_OPUS_SRC to a libopus 1.6 tree",
         registry.display()
     )
 }

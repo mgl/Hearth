@@ -1,12 +1,12 @@
 //! Populates a busy profile, to see how the app holds many people at once:
-//! `cargo run -p hearth-client --example crowd -- <server> <data-dir> <scratch-dir> [contacts] [requests] [groups] [absent]`.
+//! `cargo run -p clos-client --example crowd -- <server> <data-dir> <scratch-dir> [contacts] [requests] [groups] [absent]`.
 //!
 //! The profile gets that many contacts (default 150), strangers who write,
 //! some of whom invite it to a group (60), and groups (30), one with
 //! everybody in it; and contacts who are never there (0). Then the peers stay online: each time a file named
 //! `flood` appears in the scratch directory, it goes, and each of them writes.
 
-use hearth_client::*;
+use clos_client::*;
 use std::path::PathBuf;
 use std::time::Duration;
 

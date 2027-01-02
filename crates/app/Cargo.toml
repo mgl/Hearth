@@ -1,5 +1,5 @@
 [package]
-name = "hearth-app"
+name = "clos-app"
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -11,11 +11,11 @@ path = "src/lib.rs"
 # wasm-bindgen needs (a native one cannot link rav1d's assembly)
 
 [[bin]]
-name = "hearth"
+name = "clos"
 path = "src/main.rs"
 
 [dependencies]
-hearth-client = { path = "../client", default-features = false }
+clos-client = { path = "../client", default-features = false }
 gpui = "0.3"
 gpui-component = "1"
 # text that can be selected: what the component library builds it with
@@ -38,7 +38,7 @@ imagesize = { version = "0.15", default-features = false, features = ["png", "jp
 qrcode = { version = "0.15", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-hearth-client = { path = "../client" }
+clos-client = { path = "../client" }
 # Linux: Wayland only (no X11 backend compiled in)
 gpui_platform = { version = "0.3", features = ["wayland"] }
 jiff = "1"

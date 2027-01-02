@@ -40,7 +40,7 @@ counter for each person with something waiting.
 
   ```bash
   echo 'net.core.rmem_max = 8388608
-  net.core.wmem_max = 8388608' | sudo tee /etc/sysctl.d/90-hearth.conf
+  net.core.wmem_max = 8388608' | sudo tee /etc/sysctl.d/90-clos.conf
   sudo sysctl --system
   ```
 
@@ -90,7 +90,7 @@ details.
 The stress tests start the relays themselves:
 
 ```bash
-cargo build --release -p hearth-server --bins --example stress
+cargo build --release -p clos-server --bins --example stress
 stress=target/release/examples/stress
 
 $stress connections --count 5000

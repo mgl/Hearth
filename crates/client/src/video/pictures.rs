@@ -1,7 +1,7 @@
 //! The pictures to show: for each video, the latest.
 
-use hearth_proto::IdentityKey;
-use hearth_video::Source;
+use clos_proto::IdentityKey;
+use clos_video::Source;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 

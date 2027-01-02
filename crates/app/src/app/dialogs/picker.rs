@@ -29,8 +29,8 @@ fn matching(people: Vec<(IdentityKey, String)>, query: &str) -> Vec<IdentityKey>
 }
 
 impl Picker {
-    pub(in crate::app) fn new(window: &mut Window, cx: &mut Context<HearthApp>) -> Self {
-        let search = HearthApp::text_input(t!("Search"), None, window, cx);
+    pub(in crate::app) fn new(window: &mut Window, cx: &mut Context<ClosApp>) -> Self {
+        let search = ClosApp::text_input(t!("Search"), None, window, cx);
         let scroll = VirtualListScrollHandle::new();
         let top = scroll.clone();
         // text fields are not views: nothing else tells of what is typed
@@ -56,8 +56,8 @@ impl Picker {
         total: usize,
         row: f32,
         p: Pal,
-        cx: &mut Context<HearthApp>,
-        draw: impl Fn(&HearthApp, IdentityKey, &mut Context<HearthApp>) -> R + 'static,
+        cx: &mut Context<ClosApp>,
+        draw: impl Fn(&ClosApp, IdentityKey, &mut Context<ClosApp>) -> R + 'static,
     ) -> Div {
         const MOST: f32 = 286.;
         let search = (total >= SEARCHED).then(|| {

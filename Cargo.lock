@@ -1306,6 +1306,345 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "clos-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ashpd 0.14.3",
+ "async-channel",
+ "clos-client",
+ "emojis",
+ "futures-channel",
+ "futures-util",
+ "global-hotkey",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui_platform",
+ "gpui_platform_web",
+ "image",
+ "imagesize",
+ "jiff 1.1.1",
+ "js-sys",
+ "ksni",
+ "log",
+ "mimalloc",
+ "qrcode",
+ "rust-i18n",
+ "sys-locale",
+ "tracing",
+ "tray-icon",
+ "unicode-segmentation",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows-registry 0.101.0",
+ "winresource",
+]
+
+[[package]]
+name = "clos-bot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "clap",
+ "clos-client",
+ "clos-crypto",
+ "clos-proto",
+ "clos-server",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "mimalloc",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tokio-tungstenite",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "clos-bot-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "clos-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "async-channel",
+ "base64 0.23.1",
+ "bytes",
+ "clos-crypto",
+ "clos-dsp",
+ "clos-proto",
+ "clos-server",
+ "clos-video",
+ "clos-voice",
+ "cpal",
+ "dirs 7.0.0",
+ "emojis",
+ "futures-channel",
+ "futures-util",
+ "gloo-timers",
+ "hmac",
+ "http",
+ "hyper-util",
+ "idna",
+ "image",
+ "imagesize",
+ "js-sys",
+ "libc",
+ "log",
+ "md-5",
+ "md4",
+ "objc2-cf-network",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "openh264",
+ "parking_lot 0.13.0",
+ "postcard",
+ "quinn",
+ "rtrb",
+ "rustls",
+ "serde",
+ "serde-big-array",
+ "serde_bytes",
+ "sha2",
+ "symphonia",
+ "thiserror 2.0.27",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-script",
+ "unicode-segmentation",
+ "ureq",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wayland-client",
+ "wayland-protocols",
+ "web-sys",
+ "web-time",
+ "web-transport-quinn",
+ "windows-sys 0.101.0",
+ "zbus 6.12.0",
+ "zeroize",
+]
+
+[[package]]
+name = "clos-client-web"
+version = "0.1.0"
+dependencies = [
+ "clos-client",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "clos-crypto"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "aws-lc-rs",
+ "bs58",
+ "clos-proto",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "getrandom 0.4.4",
+ "hkdf",
+ "hmac",
+ "ml-dsa",
+ "ml-kem",
+ "postcard",
+ "serde",
+ "serde-big-array",
+ "serde_bytes",
+ "sha2",
+ "thiserror 2.0.27",
+ "voprf",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "clos-dsp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "hound",
+ "realfft",
+ "sha2",
+ "sonora",
+ "tar",
+ "tracing",
+ "tract-onnx",
+ "tract-pulse",
+]
+
+[[package]]
+name = "clos-mobile"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clos-client",
+ "clos-server",
+ "parking_lot 0.13.0",
+ "rust-i18n",
+ "thiserror 2.0.27",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
+name = "clos-proto"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "libc",
+ "postcard",
+ "quinn",
+ "quinn-proto",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde-big-array",
+ "serde_bytes",
+ "socket2",
+ "thiserror 2.0.27",
+ "tokio",
+ "tokio-util",
+ "web-time",
+]
+
+[[package]]
+name = "clos-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "bytes",
+ "bytesize",
+ "clap",
+ "clos-crypto",
+ "clos-proto",
+ "fjall",
+ "futures-util",
+ "http",
+ "mimalloc",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "p256",
+ "parking_lot 0.13.0",
+ "postcard",
+ "quinn",
+ "quinn-proto",
+ "rcgen",
+ "reqwest 0.13.5",
+ "rustix",
+ "rustls",
+ "rusty-s3",
+ "serde",
+ "serde-big-array",
+ "serde_bytes",
+ "serde_json",
+ "socket2",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "url",
+ "web-transport-quinn",
+ "x509-parser",
+]
+
+[[package]]
+name = "clos-video"
+version = "0.1.0"
+dependencies = [
+ "ashpd 0.14.3",
+ "block2 0.6.2",
+ "bytes",
+ "clos-proto",
+ "cpal",
+ "dispatch2",
+ "futures-lite",
+ "libaom-sys",
+ "objc2 0.6.5",
+ "objc2-av-foundation",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-foundation 0.3.2",
+ "objc2-screen-capture-kit",
+ "objc2-video-toolbox",
+ "pipewire",
+ "postcard",
+ "serde",
+ "tracing",
+ "tracing-subscriber",
+ "turbo-dom-rav1d",
+ "web-time",
+ "windows 0.62.2",
+ "windows-capture 2.0.1",
+ "windows-core 0.62.2",
+ "xcap",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "clos-voice"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "clos-proto",
+ "js-sys",
+ "libm",
+ "opusic-sys",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
+]
+
+[[package]]
+name = "clos-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "brotli",
+ "bytes",
+ "clap",
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "mimalloc",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3502,345 +3841,6 @@ checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
 dependencies = [
  "hash32",
  "stable_deref_trait",
-]
-
-[[package]]
-name = "hearth-app"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "ashpd 0.14.3",
- "async-channel",
- "emojis",
- "futures-channel",
- "futures-util",
- "global-hotkey",
- "gpui",
- "gpui-base",
- "gpui-component",
- "gpui-kit-assets",
- "gpui_platform",
- "gpui_platform_web",
- "hearth-client",
- "image",
- "imagesize",
- "jiff 1.1.1",
- "js-sys",
- "ksni",
- "log",
- "mimalloc",
- "qrcode",
- "rust-i18n",
- "sys-locale",
- "tracing",
- "tray-icon",
- "unicode-segmentation",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "windows-registry 0.101.0",
- "winresource",
-]
-
-[[package]]
-name = "hearth-bot"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytes",
- "clap",
- "futures-util",
- "hearth-client",
- "hearth-crypto",
- "hearth-proto",
- "hearth-server",
- "http-body-util",
- "hyper",
- "hyper-util",
- "mimalloc",
- "serde",
- "serde_json",
- "time",
- "tokio",
- "tokio-tungstenite",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "hearth-bot-sdk"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "hearth-client"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "async-channel",
- "base64 0.23.1",
- "bytes",
- "cpal",
- "dirs 7.0.0",
- "emojis",
- "futures-channel",
- "futures-util",
- "gloo-timers",
- "hearth-crypto",
- "hearth-dsp",
- "hearth-proto",
- "hearth-server",
- "hearth-video",
- "hearth-voice",
- "hmac",
- "http",
- "hyper-util",
- "idna",
- "image",
- "imagesize",
- "js-sys",
- "libc",
- "log",
- "md-5",
- "md4",
- "objc2-cf-network",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "openh264",
- "parking_lot 0.13.0",
- "postcard",
- "quinn",
- "rtrb",
- "rustls",
- "serde",
- "serde-big-array",
- "serde_bytes",
- "sha2",
- "symphonia",
- "thiserror 2.0.27",
- "tokio",
- "tokio-rustls",
- "tracing",
- "tracing-subscriber",
- "unicode-script",
- "unicode-segmentation",
- "ureq",
- "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wayland-client",
- "wayland-protocols",
- "web-sys",
- "web-time",
- "web-transport-quinn",
- "windows-sys 0.101.0",
- "zbus 6.12.0",
- "zeroize",
-]
-
-[[package]]
-name = "hearth-client-web"
-version = "0.1.0"
-dependencies = [
- "hearth-client",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "hearth-crypto"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "aws-lc-rs",
- "bs58",
- "curve25519-dalek",
- "ed25519-dalek",
- "getrandom 0.4.4",
- "hearth-proto",
- "hkdf",
- "hmac",
- "ml-dsa",
- "ml-kem",
- "postcard",
- "serde",
- "serde-big-array",
- "serde_bytes",
- "sha2",
- "thiserror 2.0.27",
- "voprf",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "hearth-dsp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "flate2",
- "hound",
- "realfft",
- "sha2",
- "sonora",
- "tar",
- "tracing",
- "tract-onnx",
- "tract-pulse",
-]
-
-[[package]]
-name = "hearth-mobile"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "hearth-client",
- "hearth-server",
- "parking_lot 0.13.0",
- "rust-i18n",
- "thiserror 2.0.27",
- "tokio",
- "uniffi",
-]
-
-[[package]]
-name = "hearth-proto"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "libc",
- "postcard",
- "quinn",
- "quinn-proto",
- "rcgen",
- "rustls",
- "serde",
- "serde-big-array",
- "serde_bytes",
- "socket2",
- "thiserror 2.0.27",
- "tokio",
- "tokio-util",
- "web-time",
-]
-
-[[package]]
-name = "hearth-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aws-lc-rs",
- "base64 0.23.1",
- "bytes",
- "bytesize",
- "clap",
- "fjall",
- "futures-util",
- "hearth-crypto",
- "hearth-proto",
- "http",
- "mimalloc",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
- "p256",
- "parking_lot 0.13.0",
- "postcard",
- "quinn",
- "quinn-proto",
- "rcgen",
- "reqwest 0.13.5",
- "rustix",
- "rustls",
- "rusty-s3",
- "serde",
- "serde-big-array",
- "serde_bytes",
- "serde_json",
- "socket2",
- "time",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "tokio-util",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
- "url",
- "web-transport-quinn",
- "x509-parser",
-]
-
-[[package]]
-name = "hearth-video"
-version = "0.1.0"
-dependencies = [
- "ashpd 0.14.3",
- "block2 0.6.2",
- "bytes",
- "cpal",
- "dispatch2",
- "futures-lite",
- "hearth-proto",
- "libaom-sys",
- "objc2 0.6.5",
- "objc2-av-foundation",
- "objc2-core-foundation",
- "objc2-core-media",
- "objc2-core-video",
- "objc2-foundation 0.3.2",
- "objc2-screen-capture-kit",
- "objc2-video-toolbox",
- "pipewire",
- "postcard",
- "serde",
- "tracing",
- "tracing-subscriber",
- "turbo-dom-rav1d",
- "web-time",
- "windows 0.62.2",
- "windows-capture 2.0.1",
- "windows-core 0.62.2",
- "xcap",
- "zune-jpeg",
-]
-
-[[package]]
-name = "hearth-voice"
-version = "0.1.0"
-dependencies = [
- "cc",
- "hearth-proto",
- "js-sys",
- "libm",
- "opusic-sys",
- "wasm-bindgen",
- "web-sys",
- "web-time",
-]
-
-[[package]]
-name = "hearth-web"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "brotli",
- "bytes",
- "clap",
- "flate2",
- "http-body-util",
- "hyper",
- "hyper-util",
- "mimalloc",
- "tokio",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

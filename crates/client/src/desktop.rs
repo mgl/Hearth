@@ -1,6 +1,6 @@
 //! What the app asks of Windows; elsewhere, nothing to do.
 
-/// Write to the terminal that the app was started from, if any. `hearth.exe`
+/// Write to the terminal that the app was started from, if any. `clos.exe`
 /// is no console program, or Windows would open a terminal with it. To call
 /// right before writing and ending: closing the terminal stops what is
 /// attached to it.

@@ -6,7 +6,7 @@ welcome.
 ## Reporting a vulnerability
 
 Report privately through
-[GitHub security advisories](https://github.com/mgl/hearth/security/advisories/new).
+[GitHub security advisories](https://github.com/mgl/clos/security/advisories/new).
 Do not open a public issue, pull request or discussion.
 
 Include what you can:
@@ -28,12 +28,12 @@ In scope:
 - anything that lets the relay, the network or another user read messages or
   call audio, forge or replay them, or impersonate an identity;
 - the relay learning more than the metadata listed in
-  [known limits](https://mgl.github.io/Hearth/security/limits/);
+  [known limits](https://mgl.github.io/clos/security/limits/);
 - leaks of keys or plaintext at rest, in logs or in telemetry;
 - crashes or resource exhaustion of the relay from a remote client;
 - weaknesses in the container images, the Helm chart or the release process.
 
-The [known limits](https://mgl.github.io/Hearth/security/limits/) themselves are not
+The [known limits](https://mgl.github.io/clos/security/limits/) themselves are not
 vulnerabilities, but a way to exploit them beyond what the page describes is.
 
 ## Supported versions
@@ -42,5 +42,5 @@ Only the latest release receives security fixes.
 
 ## Design
 
-[Security model](https://mgl.github.io/Hearth/security/overview/) describes the protocol, the threat model
+[Security model](https://mgl.github.io/clos/security/overview/) describes the protocol, the threat model
 and the known limits. The code has not been audited by a third party yet.

@@ -1,13 +1,13 @@
 [package]
-name = "hearth-bot-sdk"
+name = "clos-bot-sdk"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Write bots for Clos."
 readme = "README.md"
-repository = "https://github.com/mgl/Hearth"
-homepage = "https://mgl.github.io/Hearth/bots/create/"
-keywords = ["bot", "chat", "hearth"]
+repository = "https://github.com/mgl/clos"
+homepage = "https://mgl.github.io/clos/bots/create/"
+keywords = ["bot", "chat", "clos"]
 categories = ["api-bindings"]
 exclude = ["assistant.md", "template", "tests"]
 

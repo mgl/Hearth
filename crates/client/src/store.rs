@@ -27,7 +27,7 @@ mod state;
 mod tests;
 
 use anyhow::Result;
-use hearth_proto::IdentityKey;
+use clos_proto::IdentityKey;
 
 pub use seal::{AlreadyHere, BackupKey, Locked, OtherVersion, Sealer};
 pub use state::*;

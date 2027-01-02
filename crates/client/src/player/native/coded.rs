@@ -1,7 +1,7 @@
 //! How a file holds the frames of a video, and how decoders take them.
 
 use super::Unplayable;
-use hearth_video::Codec;
+use clos_video::Codec;
 use symphonia::core::codecs::video::VideoCodecId;
 use symphonia::core::codecs::video::well_known as codecs;
 
@@ -60,7 +60,7 @@ impl Coded {
             Codec::Hevc => &[19 << 1, 1, 0x80],
         };
         let frame = [&self.start, &UNIT[..], key].concat();
-        hearth_video::hardware::start(self.codec, &frame).is_some()
+        clos_video::hardware::start(self.codec, &frame).is_some()
     }
 
     /// The next packet is the first that a decoder gets.

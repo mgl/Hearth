@@ -3,7 +3,7 @@
 //!
 //! Proved in Lean, from this code: see `formal/README.md`.
 
-use hearth_proto::IdentityKey;
+use clos_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 

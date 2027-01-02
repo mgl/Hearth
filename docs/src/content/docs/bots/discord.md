@@ -3,19 +3,19 @@ title: Bots written for Discord
 description: Run a discord.py or discord.js bot on Clos without changing its code, and what does not work.
 ---
 
-Put `hearth-bot discord` before the program of the bot in `bot.toml`:
+Put `clos-bot discord` before the program of the bot in `bot.toml`:
 
 ```toml
 name = "Dice"
-owners = ["hearth://add/..."]
+owners = ["clos://add/..."]
 data = "bot-data"
-run = ["hearth-bot", "discord", "python3", "bot.py"]   # or "node", "bot.js"
+run = ["clos-bot", "discord", "python3", "bot.py"]   # or "node", "bot.js"
 ```
 
-Then start [`hearth-bot`](../run/) in this folder, and add the bot to your contacts
+Then start [`clos-bot`](../run/) in this folder, and add the bot to your contacts
 and to a group. Its code stays as it is.
 
-`hearth-bot` answers the bot in the place of Discord, on the same machine. Nothing
+`clos-bot` answers the bot in the place of Discord, on the same machine. Nothing
 goes to Discord: no account there is needed, and the token is not used.
 
 This is a best effort. For a new bot, use [the kits of Clos](../create/): they have
@@ -30,7 +30,7 @@ all that Clos can do, and less to install.
   value too, if the environment has none.
 
 If a program of its own declares the commands, run it before the bot:
-`run = ["hearth-bot", "discord", "sh", "-c", "node deploy-commands.js && node bot.js"]`.
+`run = ["clos-bot", "discord", "sh", "-c", "node deploy-commands.js && node bot.js"]`.
 
 ## What works
 
@@ -60,7 +60,7 @@ If a program of its own declares the commands, run it before the bot:
   replaces all of it: give its embeds and buttons again.
 - **Menus** of people, roles or channels show the first 25.
 - **Numbers** of servers, channels and roles are not those of Discord. If some are
-  written in the bot, `hearth-bot discord --ids …` prints the new ones as it starts.
+  written in the bot, `clos-bot discord --ids …` prints the new ones as it starts.
 
 ## What does not work
 
@@ -76,7 +76,7 @@ To read `!roll 2d6`, the bot must be allowed to read everything. Without that, n
 its commands in `bot.toml`, and give their prefix:
 
 ```toml
-run = ["hearth-bot", "discord", "--prefix", "!", "python3", "bot.py"]
+run = ["clos-bot", "discord", "--prefix", "!", "python3", "bot.py"]
 
 [commands]
 roll = "Roll dice, for example /roll 2d6"

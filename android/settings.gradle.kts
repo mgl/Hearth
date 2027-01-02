@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "hearth"
+rootProject.name = "clos"
 include(":app")

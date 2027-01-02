@@ -67,7 +67,7 @@ pub struct Bench {
 
 impl Bench {
     pub fn new(what: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("hearth-engine-{what}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-engine-{what}-{}", std::process::id()));
         let (storage, st) = Storage::open(&dir, None, now_millis()).unwrap();
         let id = Arc::new(Identity::from_secret(&st.identity).unwrap());
         let (net, out) = Net::fake();

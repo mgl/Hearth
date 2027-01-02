@@ -353,8 +353,8 @@ pub(super) mod tests {
     use super::super::bench::Bench;
     use super::super::send::PENDING_ENVELOPES_MAX;
     use super::*;
-    use hearth_crypto::devices::{Device, Root, SignedDevices};
-    use hearth_crypto::token::{Grant, Issuer};
+    use clos_crypto::devices::{Device, Root, SignedDevices};
+    use clos_crypto::token::{Grant, Issuer};
 
     /// What the relay is to hand to each of `to`.
     #[derive(Clone)]

@@ -10,7 +10,7 @@ use super::wt::WebTransport;
 use super::{Connected, NetConfig, read_msg, write_msg};
 use crate::rt;
 use anyhow::{Context, Result, anyhow, bail};
-use hearth_proto::*;
+use clos_proto::*;
 use std::time::Duration;
 
 /// How long WebTransport has alone before the WebSocket joins the race.

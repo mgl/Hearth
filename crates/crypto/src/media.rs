@@ -17,7 +17,7 @@ use crate::identity::IdentityKey;
 use crate::prims::{Aead, MacKey, hkdf, random, sha256};
 use crate::replay::ReplayWindow;
 use crate::{CryptoError, Result};
-use hearth_proto::media::{HEADER_LEN, MAX_PROOFS, MediaHeader, MediaKind, PROOF_LEN, Version};
+use clos_proto::media::{HEADER_LEN, MAX_PROOFS, MediaHeader, MediaKind, PROOF_LEN, Version};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -491,10 +491,10 @@ mod tests {
             let mut tx = MediaSender::new(&alice, 1, &key);
             assert_eq!(tx.proof_bytes(), n * PROOF_LEN);
             let mut p = Vec::new();
-            let frame = [7; hearth_proto::media::MAX_FRAME];
+            let frame = [7; clos_proto::media::MAX_FRAME];
             for (i, rx) in others.iter_mut().enumerate() {
                 tx.seal(&frame, &mut p);
-                assert!(p.len() <= hearth_proto::media::MAX_MEDIA_PACKET);
+                assert!(p.len() <= clos_proto::media::MAX_MEDIA_PACKET);
                 let at = p.len() - (n - i) * PROOF_LEN;
                 for byte in at..at + PROOF_LEN {
                     let mut bad = p.clone();
@@ -702,7 +702,7 @@ mod tests {
                 assert_eq!((f.kind, f.version), (kind, version));
                 // the relay cannot pass one version for another
                 let as_is = p[0];
-                p[0] = hearth_proto::media::kind_byte(kind, Version::Only);
+                p[0] = clos_proto::media::kind_byte(kind, Version::Only);
                 assert!(as_is == p[0] || rx.open(&p).is_err());
                 f.counter
             };

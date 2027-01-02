@@ -4,7 +4,7 @@
 use super::dialogs::Sealed;
 use super::settings::{card, row};
 use super::*;
-use hearth_client::{Backups, now_millis};
+use clos_client::{Backups, now_millis};
 
 /// Why to speak of backups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ fn reminder(b: &Backups, fails: bool, now: u64) -> Option<Reminder> {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     fn backups(&self) -> Backups {
         self.client.together().backups().unwrap_or_default()
     }
@@ -232,7 +232,7 @@ impl HearthApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_client::{BackupKey, DailyBackup};
+    use clos_client::{BackupKey, DailyBackup};
 
     const DAY: u64 = 24 * 3600 * 1000;
 

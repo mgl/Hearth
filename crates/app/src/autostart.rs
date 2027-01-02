@@ -72,7 +72,7 @@ mod desktop_entry {
         let try_exec = program.replace('\\', "\\\\");
         let exec = quoted(&program);
         let text = format!(
-            "[Desktop Entry]\nType=Application\nName=Clos\nIcon=app.hearth.Hearth\n\
+            "[Desktop Entry]\nType=Application\nName=Clos\nIcon=app.clos.Clos\n\
              TryExec={try_exec}\nExec={exec} {ARGUMENT}\nTerminal=false\n"
         );
         super::write(file, &text)
@@ -94,7 +94,7 @@ mod imp {
         let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".config"));
         let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
         let config = config.filter(|c| c.is_absolute()).or_else(home)?;
-        Some(config.join("autostart/app.hearth.Hearth.desktop"))
+        Some(config.join("autostart/app.clos.Clos.desktop"))
     }
 
     pub fn is_on() -> bool {
@@ -128,7 +128,7 @@ mod agent {
 <plist version="1.0">
 <dict>
 <key>Label</key>
-<string>app.hearth.desktop.login</string>
+<string>app.clos.desktop.login</string>
 <key>ProgramArguments</key>
 <array>
 <string>{program}</string>
@@ -155,7 +155,7 @@ mod imp {
     fn file() -> Result<PathBuf> {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let home = home.ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-        Ok(home.join("Library/LaunchAgents/app.hearth.desktop.login.plist"))
+        Ok(home.join("Library/LaunchAgents/app.clos.desktop.login.plist"))
     }
 
     pub fn is_on() -> bool {
@@ -181,7 +181,7 @@ mod imp {
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const APPROVED: &str =
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-    const NAME: &str = "Hearth";
+    const NAME: &str = "Clos";
 
     pub fn is_on() -> bool {
         let there = CURRENT_USER.open(RUN).and_then(|k| k.get_string(NAME));
@@ -213,20 +213,20 @@ mod tests {
     use super::*;
 
     fn file(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hearth-login-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-login-{}", std::process::id()));
         dir.join(name)
     }
 
     #[test]
     fn the_entry_of_the_desktop_starts_the_program_whatever_its_path() {
-        let entry = file("linux/hearth.desktop");
+        let entry = file("linux/clos.desktop");
         assert!(!desktop_entry::is_on(&entry));
         remove(&entry).unwrap();
-        let program = Path::new(r#"/home/a b/50%/$x"y\z/hearth"#);
+        let program = Path::new(r#"/home/a b/50%/$x"y\z/clos"#);
         desktop_entry::write(&entry, program).unwrap();
         assert!(desktop_entry::is_on(&entry));
         let text = std::fs::read_to_string(&entry).unwrap();
-        let exec = r#"Exec="/home/a b/50%%/\\$x\\"y\\\\z/hearth" --background"#;
+        let exec = r#"Exec="/home/a b/50%%/\\$x\\"y\\\\z/clos" --background"#;
         assert!(text.lines().any(|l| l == exec), "{text}");
         for off in ["Hidden=true", "X-GNOME-Autostart-enabled=false"] {
             std::fs::write(&entry, format!("{text}{off}\n")).unwrap();
@@ -238,10 +238,10 @@ mod tests {
 
     #[test]
     fn the_agent_of_macos_is_valid_xml() {
-        let plist = file("macos/hearth.plist");
-        agent::write(&plist, Path::new("/Applications/A&B <1>/hearth")).unwrap();
+        let plist = file("macos/clos.plist");
+        agent::write(&plist, Path::new("/Applications/A&B <1>/clos")).unwrap();
         let text = std::fs::read_to_string(&plist).unwrap();
-        assert!(text.contains("<string>/Applications/A&amp;B &lt;1>/hearth</string>"));
+        assert!(text.contains("<string>/Applications/A&amp;B &lt;1>/clos</string>"));
         remove(&plist).unwrap();
     }
 }

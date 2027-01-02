@@ -37,7 +37,7 @@ name=$(node -p 'require(process.argv[1]).name' "$work/npm/package.json")
 node - "$name" <<'JS'
 const fs = require("node:fs");
 const bot = JSON.parse(fs.readFileSync("package.json", "utf8"));
-bot.imports = { "#hearth-bot": process.argv[2], "#hearth-bot/testing": `${process.argv[2]}/testing` };
+bot.imports = { "#clos-bot": process.argv[2], "#clos-bot/testing": `${process.argv[2]}/testing` };
 fs.writeFileSync("package.json", JSON.stringify(bot));
 JS
 npm install --silent --no-audit --no-fund "$out"/npm/*.tgz
@@ -55,8 +55,8 @@ sdk/typescript/node_modules/.bin/tsc -p "$work/bot"
 
 echo "== rust"
 # builds it from its package
-rm -f target/package/hearth-bot-sdk-*.crate
-cargo package --locked -p hearth-bot-sdk
-cp target/package/hearth-bot-sdk-*.crate "$out/crates/"
+rm -f target/package/clos-bot-sdk-*.crate
+cargo package --locked -p clos-bot-sdk
+cp target/package/clos-bot-sdk-*.crate "$out/crates/"
 
 ls -l "$out"/*

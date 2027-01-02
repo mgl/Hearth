@@ -195,7 +195,7 @@ mod tests {
     use super::super::bench::{Bench, DIRECT, PEER};
     use super::*;
     use crate::content::Message;
-    use hearth_crypto::seal::SharedSeal;
+    use clos_crypto::seal::SharedSeal;
 
     const G: GroupId = [7; 16];
     const KEY: [u8; 32] = [5; 32];

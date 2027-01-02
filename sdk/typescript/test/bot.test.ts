@@ -61,7 +61,7 @@ test("it talks over its standard input and output", () => {
   assert.match(log, /not understood/);
 });
 
-test("what it logs is no line for hearth-bot", () => {
+test("what it logs is no line for clos-bot", () => {
   const kit = join(import.meta.dirname, "../src/index.ts");
   const script = `import { Bot } from ${JSON.stringify(kit)};
     const bot = new Bot();

@@ -1,9 +1,9 @@
 //! The light and the dark theme (`assets/theme.json`), as the user chose or
 //! as the system is.
 
+use clos_client::Appearance;
 use gpui::{App, Global, Window, px};
 use gpui_component::{Theme, ThemeMode, ThemeRegistry, scroll::ScrollbarMode};
-use hearth_client::Appearance;
 
 /// The font of the interface where the system may have none: an embedded one.
 /// Elsewhere, that of the system.
@@ -77,7 +77,7 @@ fn load(cx: &mut App) {
         return;
     }
     let ours = |name| registry.themes().get(name).cloned();
-    if let (Some(light), Some(dark)) = (ours("Hearth Light"), ours("Hearth Dark")) {
+    if let (Some(light), Some(dark)) = (ours("Clos Light"), ours("Clos Dark")) {
         let theme = Theme::global_mut(cx);
         theme.light_theme = light;
         theme.dark_theme = dark;
@@ -85,7 +85,7 @@ fn load(cx: &mut App) {
 }
 
 /// A window opens: with what was chosen in the one before it, or else with
-/// `forced` (`HEARTH_THEME=light|dark`), or as the system is. It follows the
+/// `forced` (`CLOS_THEME=light|dark`), or as the system is. It follows the
 /// changes of the system.
 pub fn start(forced: Option<Appearance>, window: &mut Window, cx: &mut App) {
     if !cx.has_global::<Chosen>() {

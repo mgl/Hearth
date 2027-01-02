@@ -1,4 +1,4 @@
-//! What the bot asks `hearth-bot`, and the answers.
+//! What the bot asks `clos-bot`, and the answers.
 
 use crate::model::Sent;
 use serde_json::{Value, json};
@@ -10,9 +10,9 @@ use tokio::sync::{mpsc, oneshot};
 /// Why something that the bot asked is not done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// `hearth-bot` says why.
+    /// `clos-bot` says why.
     Failed { what: String, why: String },
-    /// `hearth-bot` stopped, or did not start.
+    /// `clos-bot` stopped, or did not start.
     Stopped,
 }
 
@@ -20,7 +20,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Failed { what, why } => write!(f, "{what}: {why}"),
-            Self::Stopped => f.write_str("hearth-bot stopped"),
+            Self::Stopped => f.write_str("clos-bot stopped"),
         }
     }
 }

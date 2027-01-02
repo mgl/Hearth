@@ -1,7 +1,7 @@
 //! The relay a profile uses: chosen in the app and saved, its certificate
 //! pinned on first use.
 
-use hearth_client::*;
+use clos_client::*;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -41,8 +41,8 @@ async fn refused(h: &ClientHandle, secs: u64) {
     assert!(failed > 0, "no connection attempt failed");
 }
 
-async fn relay(listen: SocketAddr) -> hearth_server::ServerHandle {
-    hearth_server::start(hearth_server::Config {
+async fn relay(listen: SocketAddr) -> clos_server::ServerHandle {
+    clos_server::start(clos_server::Config {
         listen,
         ..Default::default()
     })
@@ -53,7 +53,7 @@ async fn relay(listen: SocketAddr) -> hearth_server::ServerHandle {
 fn profile(what: &str, server: Option<String>) -> ClientConfig {
     ClientConfig {
         server,
-        data_dir: std::env::temp_dir().join(format!("hearth-relay-{what}-{}", std::process::id())),
+        data_dir: std::env::temp_dir().join(format!("clos-relay-{what}-{}", std::process::id())),
         passphrase: None,
         audio: false,
     }
@@ -145,7 +145,7 @@ async fn a_new_certificate_is_accepted_once_given() {
     // its owner tells its new hash: no restart needed
     let relay = Relay {
         addr: addr.to_string(),
-        pins: vec![hearth_crypto::prims::sha256(&[&other.cert_der])],
+        pins: vec![clos_crypto::prims::sha256(&[&other.cert_der])],
     };
     h.send(Command::SetRelay(relay.to_string()));
     connected(&h).await;

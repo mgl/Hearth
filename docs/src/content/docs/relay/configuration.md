@@ -5,12 +5,12 @@ description: Every setting of the relay, in a file, the environment or the comma
 
 ## The file
 
-The settings go in a file. `hearth-server config --default` prints every one
+The settings go in a file. `clos-server config --default` prints every one
 of them with its default and what it does: keep what you change.
 
 ```toml title="relay.toml"
 name = "Chess club"
-data = "/var/lib/hearth-relay"
+data = "/var/lib/clos-relay"
 
 [files]
 max_size = "25 MiB"
@@ -24,8 +24,8 @@ hosts = ["relay.example.org"]
 ```
 
 ```bash
-hearth-server config --config relay.toml  # check it, and print the settings in use
-hearth-server --config relay.toml
+clos-server config --config relay.toml  # check it, and print the settings in use
+clos-server --config relay.toml
 ```
 
 ## Every setting
@@ -35,7 +35,7 @@ hearth-server --config relay.toml
 | `name` | | what the apps call the relay, at most 48 characters; empty: they show its address |
 | `private` | `false` | [only people you let in](../private/) may use the relay |
 | `listen` | `0.0.0.0:7443` | UDP and TCP address |
-| `data` | `hearth-server-data` | folder of the TLS identity, queues and files; empty: in memory only |
+| `data` | `clos-server-data` | folder of the TLS identity, queues and files; empty: in memory only |
 | `connections.max` | 50 000 | open connections, all clients together |
 | `connections.per_ip` | 32 | open connections from one address |
 | `connections.new_per_ip` | 100 | new people from one address per day; an IPv6 /64 counts as one address |
@@ -62,16 +62,16 @@ hearth-server --config relay.toml
 | `cluster.nodes`, `.node`, `.secret` | | [several relays](../cluster/) that make one service |
 | `cluster.copy_files_after` | `5 minutes` | how long a relay is gone before its files are copied to another |
 | `alerts.url` | | where the relay [tells you of problems](../operate/#be-told-of-problems); empty: only in the log |
-| `alerts.format` | `text` | what that address expects: `text` (ntfy, `hearth-bot`), `slack` (also Mattermost and Rocket.Chat) or `discord` |
+| `alerts.format` | `text` | what that address expects: `text` (ntfy, `clos-bot`), `slack` (also Mattermost and Rocket.Chat) or `discord` |
 | `log.level` | `info` | a level, or one per module: `info,quinn=warn`; `debug` shows the addresses of clients |
 | `log.format` | `text` | `text` or `json` |
 
 ## Environment and command line
 
 A setting can also come from the environment, with the name of its section:
-`HEARTH_FILES_MAX_SIZE="25 MiB"`, `HEARTH_LISTEN=0.0.0.0:443`. It wins over
+`CLOS_FILES_MAX_SIZE="25 MiB"`, `CLOS_LISTEN=0.0.0.0:443`. It wins over
 the file. `--set files.max_size="25 MiB"` on the command line wins over both,
-and `HEARTH_CONFIG` names the file like `--config`.
+and `CLOS_CONFIG` names the file like `--config`.
 
 ## Changes
 

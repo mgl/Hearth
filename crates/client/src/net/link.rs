@@ -49,11 +49,11 @@ pub trait ByteSource: MaybeSend {
 pub use native::{NativeLink, NativeRecv, NativeSend};
 
 /// Desktop: raw QUIC, or the same protocol over TLS/TCP when the network
-/// blocks UDP ([`hearth_proto::tcp`]).
+/// blocks UDP ([`clos_proto::tcp`]).
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::*;
-    use hearth_proto::tcp::{ControlRecv, ControlSend, TcpSession};
+    use clos_proto::tcp::{ControlRecv, ControlSend, TcpSession};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use web_transport_quinn::{RecvStream, SendStream, Session};
 
@@ -109,7 +109,7 @@ mod native {
                 Self::Tcp(_) => return PathStats::default(),
             };
             let p = c.stats().path;
-            let probe = hearth_proto::quic::probe(c);
+            let probe = clos_proto::quic::probe(c);
             PathStats {
                 rtt_ms: probe
                     .as_ref()
@@ -157,7 +157,7 @@ pub(crate) fn tcp_pair(pipe: usize) -> [(NativeLink, NativeSend, NativeRecv); 2]
     let (a, b) = tokio::io::duplex(pipe);
     [a, b].map(|s| {
         let (link, send, recv) =
-            hearth_proto::tcp::start(s, 65_536, std::time::Duration::from_secs(60));
+            clos_proto::tcp::start(s, 65_536, std::time::Duration::from_secs(60));
         (
             NativeLink::Tcp(link),
             NativeSend::Tcp(send),
@@ -272,7 +272,7 @@ mod tests {
         // nobody reads the other end of the pipe
         let (pipe, _held) = tokio::io::duplex(16);
         let (s, _send, _recv) =
-            hearth_proto::tcp::start(pipe, 64 * 1024, std::time::Duration::from_secs(30));
+            clos_proto::tcp::start(pipe, 64 * 1024, std::time::Duration::from_secs(30));
         let link = NativeLink::Tcp(s);
         assert_eq!(link.queued(), 0);
         assert!(link.send_datagram(Bytes::from(vec![0; 300])));

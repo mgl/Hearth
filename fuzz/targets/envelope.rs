@@ -2,18 +2,18 @@
 //! sealed envelopes and the messages they hold.
 #![no_main]
 
-use hearth_crypto::Identity;
-use hearth_crypto::devices::{SignedDevices, open_record};
-use hearth_crypto::file::FileCipher;
-use hearth_crypto::link::{LinkCode, Way};
-use hearth_crypto::media::{MediaKey, MediaReceiver, ProofKey};
-use hearth_crypto::prims::{XKeyPair, random};
-use hearth_crypto::ratchet::{Ratchet, RatchetMessage};
-use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{GroupKeyStore, SenderKeyDistribution, Tagged};
-use hearth_crypto::session::SessionStore;
-use hearth_crypto::x3dh::{PrekeyHeader, PrekeyStore, initiate, respond};
-use hearth_proto::{PrekeyBundle, decode};
+use clos_crypto::Identity;
+use clos_crypto::devices::{SignedDevices, open_record};
+use clos_crypto::file::FileCipher;
+use clos_crypto::link::{LinkCode, Way};
+use clos_crypto::media::{MediaKey, MediaReceiver, ProofKey};
+use clos_crypto::prims::{XKeyPair, random};
+use clos_crypto::ratchet::{Ratchet, RatchetMessage};
+use clos_crypto::seal::SharedSeal;
+use clos_crypto::sender_key::{GroupKeyStore, SenderKeyDistribution, Tagged};
+use clos_crypto::session::SessionStore;
+use clos_crypto::x3dh::{PrekeyHeader, PrekeyStore, initiate, respond};
+use clos_proto::{PrekeyBundle, decode};
 use libfuzzer_sys::fuzz_target;
 use std::sync::LazyLock;
 

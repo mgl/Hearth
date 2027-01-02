@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Clos
+GenericName=Encrypted chat and voice
+Comment=End-to-end encrypted chat and voice calls, no account needed
+Exec=clos %u
+Icon=app.clos.Clos
+Terminal=false
+Categories=Network;InstantMessaging;Chat;Telephony;
+Keywords=chat;voice;call;encrypted;
+StartupWMClass=app.clos.Clos
+MimeType=x-scheme-handler/clos;

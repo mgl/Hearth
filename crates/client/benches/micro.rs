@@ -2,34 +2,34 @@
 //! encryption, framing, the jitter buffer. They count instructions under
 //! Valgrind (Callgrind) instead of measuring time: a shared CI runner gives
 //! the same count from run to run, so a change of a few percent shows.
-//! `cargo bench --profile ci -p hearth-client --bench micro` (Linux, with
-//! `valgrind` installed). `HEARTH_BENCH_DIR=<dir>` writes `<dir>/micro.json`
+//! `cargo bench --profile ci -p clos-client --bench micro` (Linux, with
+//! `valgrind` installed). `CLOS_BENCH_DIR=<dir>` writes `<dir>/micro.json`
 //! for `scripts/perf-report.cjs`.
 //!
 //! Valgrind shows programs a CPU with AES-NI and AVX2 but without SHA-NI,
 //! VAES or AVX-512: compare the counts with each other, not with the speed of
 //! a real machine.
 
-use hearth_crypto::Identity;
-use hearth_crypto::file::{CHUNK, FileCipher};
-use hearth_crypto::media::{MediaReceiver, MediaSender, OwnKey};
-use hearth_crypto::prims::{XKeyPair, random};
-use hearth_crypto::ratchet::Ratchet;
-use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{GroupKeyStore, OwnSenderKey, Tagged};
-use hearth_crypto::session::SessionStore;
-use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::frame::{read_frame, write_frame};
-use hearth_proto::{PrekeyBundle, ServerMsg, record};
-use hearth_voice::pipeline::{Mixer, VoiceEncoder, desktop_complexity};
-use hearth_voice::{FRAME, RATE};
+use clos_crypto::Identity;
+use clos_crypto::file::{CHUNK, FileCipher};
+use clos_crypto::media::{MediaReceiver, MediaSender, OwnKey};
+use clos_crypto::prims::{XKeyPair, random};
+use clos_crypto::ratchet::Ratchet;
+use clos_crypto::seal::SharedSeal;
+use clos_crypto::sender_key::{GroupKeyStore, OwnSenderKey, Tagged};
+use clos_crypto::session::SessionStore;
+use clos_crypto::x3dh::PrekeyStore;
+use clos_proto::frame::{read_frame, write_frame};
+use clos_proto::{PrekeyBundle, ServerMsg, record};
+use clos_voice::pipeline::{Mixer, VoiceEncoder, desktop_complexity};
+use clos_voice::{FRAME, RATE};
 use std::hint::black_box;
 use std::path::Path;
 use std::process::Command;
 use std::task::{Context, Poll, Waker};
 
 /// Set for the copy of this program that runs under Valgrind.
-const COUNTED: &str = "HEARTH_MICRO_COUNTED";
+const COUNTED: &str = "CLOS_MICRO_COUNTED";
 
 fn main() {
     if std::env::var_os(COUNTED).is_some() {
@@ -44,7 +44,7 @@ fn main() {
 /// Run this program again under Callgrind, which writes one file per call of
 /// [`measured`], and report the instructions per operation.
 fn count() {
-    let dir = std::env::temp_dir().join(format!("hearth-micro-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("clos-micro-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("out");
     let run = Command::new("valgrind")
@@ -80,7 +80,7 @@ fn count() {
         body.push(format!("\"{case}\":{{\"instructions\":{each}}}"));
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    if let Some(dir) = std::env::var_os("HEARTH_BENCH_DIR") {
+    if let Some(dir) = std::env::var_os("CLOS_BENCH_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
         let json = format!(
             "{{\"suite\":\"micro\",\"results\":{{\n{}\n}}}}\n",

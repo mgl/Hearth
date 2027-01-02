@@ -2,9 +2,9 @@
 //! offered while a message that starts with `/` is typed.
 
 use super::*;
+use clos_client::BotView;
+use clos_client::commands::{BotCommand, Kind, is_command};
 use gpui_component::menu::PopupMenuItem;
-use hearth_client::BotView;
-use hearth_client::commands::{BotCommand, Kind, is_command};
 use std::ops::Range;
 
 /// Commands offered at once.
@@ -106,7 +106,7 @@ pub(super) fn badge(p: Pal) -> Div {
         .border_color(p.border)
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Whether `id` is a bot, in this conversation.
     pub(super) fn is_bot(&self, conv: &ConvId, id: &IdentityKey) -> bool {
         let contact = self.contacts.get(id);
@@ -176,7 +176,7 @@ impl HearthApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_client::commands::Opt;
+    use clos_client::commands::Opt;
 
     #[test]
     fn commands_are_offered_where_a_message_starts_with_one() {

@@ -1,6 +1,6 @@
 # Formal verification
 
-The protocols of Hearth, modelled in [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/)
+The protocols of Clos, modelled in [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/)
 and proved against an attacker who holds the network: the relay, and
 anyone on the path. ProVerif either proves a property for any number of
 sessions, or shows an attack. Part of the Rust code itself is translated to
@@ -10,7 +10,7 @@ Lean and [proved there](#the-code).
 scripts/formal.sh                  # every model and variant, compared with results/
 scripts/formal.sh ratchet groups   # some models
 scripts/formal.sh pqxdh:kem-broken # one variant of one model
-HEARTH_BLESS=1 scripts/formal.sh   # record the results again
+CLOS_BLESS=1 scripts/formal.sh   # record the results again
 ```
 
 CI runs them on pull requests that touch the models or `crates/crypto`, and
@@ -30,7 +30,7 @@ PROVERIF=$PWD/proverif2.05/proverif scripts/formal.sh
 
 ## What is proved
 
-[proverif/hearth.pvl](proverif/hearth.pvl) holds the primitives that every
+[proverif/clos.pvl](proverif/clos.pvl) holds the primitives that every
 model shares, each tied to its Rust function. Each model names the code it
 stands for at its top.
 
@@ -141,10 +141,10 @@ some line  (*-name*)   a line that the variant removes
 ## What the models leave out
 
 - **The symbolic model.** Primitives are perfect, keys are not guessed,
-  lengths are not modelled (padding hides them in Hearth), nor is nonce
+  lengths are not modelled (padding hides them in Clos), nor is nonce
   reuse (each nonce is derived, counted or random), nor timing.
 - **The curve.** The models of an ID and of a record
-  ([hearth.pvl](proverif/hearth.pvl)) give the attacker the curve of
+  ([clos.pvl](proverif/clos.pvl)) give the attacker the curve of
   Ed25519 as far as ProVerif takes it: every point is a number times the
   base point, and points and numbers are moved, moved back, multiplied and
   divided by any known number; two points are added. Sums and products are
@@ -205,7 +205,7 @@ device list is signed by `W = h·ID`, `h` a SHA-512 of the ID
 **One key for an ID.** Take SHA-512 modulo the order `l` of the curve as a
 random function `H` (its values are uniform to within `2^-259`). Let an ID
 be `n·G`. Someone who asks `H` for `(A', c')`, with `A' = a'·G`, has a
-second key only if the answer is `n − a'` ([Curve.lean](aeneas/Hearth/Crypto/Curve.lean)):
+second key only if the answer is `n − a'` ([Curve.lean](aeneas/Clos/Crypto/Curve.lean)):
 one value in `l`, about `2^252`, fixed before the answer is known. If `A'`
 is outside the subgroup of `G` no answer fits, and bytes that are no point
 get a SHA-256 for an ID, which is a given ID with probability `2^-256`. So
@@ -263,26 +263,26 @@ scripts/aeneas.sh translate   # translate only, to work on the proofs
 ```
 
 CI runs it on pull requests that touch this code or the proofs, and every week
-([aeneas.yml](../.github/workflows/aeneas.yml)). `Hearth.lean` fails if a
+([aeneas.yml](../.github/workflows/aeneas.yml)). `Clos.lean` fails if a
 theorem rests on anything but the axioms of Lean: no `sorry` goes through.
 
 | Proofs | Code | Proved |
 |---|---|---|
-| [Media](aeneas/Hearth/Proto/Media.lean) | `proto/src/media.rs` | A media packet is read if and only if it is one that the writer makes, with a kind and a version that go together, and gives back the same kind, version and fields; a version that the code does not know is refused; reading never panics, whatever the bytes |
-| [Record](aeneas/Hearth/Proto/Record.lean) | `proto/src/record.rs` | However a stream of records is cut on its way, the reader gives the same records, whole and in order; it never panics |
-| [Replay](aeneas/Hearth/Crypto/Replay.lean) | `crypto/src/replay.rs` | For any sequence of packets, each counter is taken once at most, and `check` and `mark` never panic |
-| [Pad](aeneas/Hearth/Crypto/Pad.lean) | `prims.rs` (`pad`, `unpad`) | `unpad` gives back what `pad` was given, and refuses what is not padded |
-| [File](aeneas/Hearth/Crypto/File.lean) | `crypto/src/file.rs` | What one key seals, up to 100 MiB, comes back the same (a larger file is several parts, of 64 MiB and a key each); what opens is exactly what was sealed, each chunk in its place, with none missing or added; no nonce serves twice for a key; no chunk size or offset overflows |
-| [Taken](aeneas/Hearth/Crypto/Taken.lean) | `crypto/src/taken.rs` | A first message that was taken is refused as long as its signed prekey is there and fewer than 4,096 others were taken under it, whatever happens under other prekeys; only those that were taken are refused, and memory stays bounded |
-| [Seen](aeneas/Hearth/Client/Seen.lean) | `client/src/seen.rs` | A message id that was taken is refused as long as fewer than 20,000 others came after it, and memory stays bounded |
-| [Admins](aeneas/Hearth/Client/Admins.lean) | `client/src/admins.rs` | Whatever the order in which members hear of lists of administrators, all end with the same one; a change replaces the list that it was made from, and those who have that list accept it; nobody takes the role from an administrator named before them unless their list tells of another change by one of those |
-| [Devices](aeneas/Hearth/Crypto/Devices.lean) | `crypto/src/devices.rs` (`replace`) | Whatever lists of devices come for an identity and in whatever order, the one that is kept is of that identity, is never older than it was, and no list that came is later; a list that was replaced never comes back |
-| [Chain](aeneas/Hearth/Crypto/Chain.lean) | `crypto/src/sender_key.rs` (`step`, `aad`) | Whatever messages come for the chain of a sender in a group and in whatever order, a message that opened never opens again, 500 keys are kept at most, and each message is opened with the key of its number and no other; two messages are bound to the same bytes only if they have the same group, sender, chain and number |
-| [Skip](aeneas/Hearth/Crypto/Skip.lean) | `crypto/src/ratchet.rs` (`skip`) | For any number, `skip` never panics; it refuses a message more than 1,000 ahead and changes nothing then, keeps 2,000 keys at most, those of the messages skipped, and never goes back |
-| [Nonce](aeneas/Hearth/Crypto/Nonce.lean) | `crypto/src/media.rs` (`nonce`, `not_before`, `count`) | The nonce of a media packet is its epoch, then its counter: two packets share one only if they have both; with Replay, no nonce opens twice under a key. The counters that a sender gives to its packets go up, wherever the packets are said to start, as long as they fit in 64 bits: no nonce seals twice under a key |
-| [Counts](aeneas/Hearth/Proto/Counts.lean) | `proto/src/lib.rs` (`blob_tokens`, `blob_chunks`, `blob_chunk_len`, `recipients_at_once`, `payload_fits`) | The chunks of a blob are the blob: none empty, none past the end, as many bytes together; a blob that a relay takes costs the tokens of one request at most; a message that may be sent goes to 256 recipients at most at once and never costs a relay more than one request allows |
+| [Media](aeneas/Clos/Proto/Media.lean) | `proto/src/media.rs` | A media packet is read if and only if it is one that the writer makes, with a kind and a version that go together, and gives back the same kind, version and fields; a version that the code does not know is refused; reading never panics, whatever the bytes |
+| [Record](aeneas/Clos/Proto/Record.lean) | `proto/src/record.rs` | However a stream of records is cut on its way, the reader gives the same records, whole and in order; it never panics |
+| [Replay](aeneas/Clos/Crypto/Replay.lean) | `crypto/src/replay.rs` | For any sequence of packets, each counter is taken once at most, and `check` and `mark` never panic |
+| [Pad](aeneas/Clos/Crypto/Pad.lean) | `prims.rs` (`pad`, `unpad`) | `unpad` gives back what `pad` was given, and refuses what is not padded |
+| [File](aeneas/Clos/Crypto/File.lean) | `crypto/src/file.rs` | What one key seals, up to 100 MiB, comes back the same (a larger file is several parts, of 64 MiB and a key each); what opens is exactly what was sealed, each chunk in its place, with none missing or added; no nonce serves twice for a key; no chunk size or offset overflows |
+| [Taken](aeneas/Clos/Crypto/Taken.lean) | `crypto/src/taken.rs` | A first message that was taken is refused as long as its signed prekey is there and fewer than 4,096 others were taken under it, whatever happens under other prekeys; only those that were taken are refused, and memory stays bounded |
+| [Seen](aeneas/Clos/Client/Seen.lean) | `client/src/seen.rs` | A message id that was taken is refused as long as fewer than 20,000 others came after it, and memory stays bounded |
+| [Admins](aeneas/Clos/Client/Admins.lean) | `client/src/admins.rs` | Whatever the order in which members hear of lists of administrators, all end with the same one; a change replaces the list that it was made from, and those who have that list accept it; nobody takes the role from an administrator named before them unless their list tells of another change by one of those |
+| [Devices](aeneas/Clos/Crypto/Devices.lean) | `crypto/src/devices.rs` (`replace`) | Whatever lists of devices come for an identity and in whatever order, the one that is kept is of that identity, is never older than it was, and no list that came is later; a list that was replaced never comes back |
+| [Chain](aeneas/Clos/Crypto/Chain.lean) | `crypto/src/sender_key.rs` (`step`, `aad`) | Whatever messages come for the chain of a sender in a group and in whatever order, a message that opened never opens again, 500 keys are kept at most, and each message is opened with the key of its number and no other; two messages are bound to the same bytes only if they have the same group, sender, chain and number |
+| [Skip](aeneas/Clos/Crypto/Skip.lean) | `crypto/src/ratchet.rs` (`skip`) | For any number, `skip` never panics; it refuses a message more than 1,000 ahead and changes nothing then, keeps 2,000 keys at most, those of the messages skipped, and never goes back |
+| [Nonce](aeneas/Clos/Crypto/Nonce.lean) | `crypto/src/media.rs` (`nonce`, `not_before`, `count`) | The nonce of a media packet is its epoch, then its counter: two packets share one only if they have both; with Replay, no nonce opens twice under a key. The counters that a sender gives to its packets go up, wherever the packets are said to start, as long as they fit in 64 bits: no nonce seals twice under a key |
+| [Counts](aeneas/Clos/Proto/Counts.lean) | `proto/src/lib.rs` (`blob_tokens`, `blob_chunks`, `blob_chunk_len`, `recipients_at_once`, `payload_fits`) | The chunks of a blob are the blob: none empty, none past the end, as many bytes together; a blob that a relay takes costs the tokens of one request at most; a message that may be sent goes to 256 recipients at most at once and never costs a relay more than one request allows |
 
-One file is not about translated code: [Curve](aeneas/Hearth/Crypto/Curve.lean)
+One file is not about translated code: [Curve](aeneas/Clos/Crypto/Curve.lean)
 proves, for any group whose points are multiplied by numbers, the equalities
 that `curve.rs`, `identity.rs` and `devices.rs` rely on: the secret number of
 a key that is moved or multiplied, that a signature made with it is checked
@@ -306,7 +306,7 @@ imports nothing, and is checked with the rest.
   what it does. `GroupKeyStore`, which keeps the chain of a message only if
   it opened, is not translated either: `take` in `Chain.lean` says it again.
 - Counters that do not overflow, where a theorem says so (`room`, and `Room`
-  for the numbers of the messages of a group). `Hearth.lean` prints the
+  for the numbers of the messages of a group). `Clos.lean` prints the
   axioms that the proofs use and the names that the models leave without a
   definition.
 
@@ -316,7 +316,7 @@ imports nothing, and is checked with the rest.
   counts the changes of each administrator, but nothing proves them. A
   malicious administrator can tell of a change that an older one did not make,
   in which that one leaves, and members accept it (`claimed_change` in
-  [Admins](aeneas/Hearth/Client/Admins.lean)). The older one sees it, and any
+  [Admins](aeneas/Clos/Client/Admins.lean)). The older one sees it, and any
   administrator can name them again. Changes signed by whoever makes them
   would close it.
 

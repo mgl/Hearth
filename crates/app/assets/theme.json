@@ -2,7 +2,7 @@
   "name": "Clos",
   "themes": [
     {
-      "name": "Hearth Light",
+      "name": "Clos Light",
       "mode": "light",
       "colors": {
         "background": "#ffffff",
@@ -51,7 +51,7 @@
       }
     },
     {
-      "name": "Hearth Dark",
+      "name": "Clos Dark",
       "mode": "dark",
       "colors": {
         "background": "#111213",

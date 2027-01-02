@@ -8,8 +8,8 @@ use crate::sessions::Delivered;
 use crate::store::{Added, OTK_LOW_WATERMARK, Queued, Share};
 use crate::wake;
 use bytes::Bytes;
-use hearth_crypto::token::Grant;
-use hearth_proto::{ErrorCode, IdentityKey, Pass, Recipient, now_millis};
+use clos_crypto::token::Grant;
+use clos_proto::{ErrorCode, IdentityKey, Pass, Recipient, now_millis};
 use std::collections::HashSet;
 use std::sync::Arc;
 

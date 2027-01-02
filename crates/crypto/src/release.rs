@@ -6,7 +6,7 @@
 use crate::identity::{Identity, IdentityKey, identity_to_string, verify_from};
 use crate::prims::random;
 use crate::{CryptoError, Result};
-use hearth_proto::{PublicKey, Signature};
+use clos_proto::{PublicKey, Signature};
 
 const RELEASE_CONTEXT: &[u8] = b"hearth-release-v1";
 /// Most that a signature takes, its public key included.

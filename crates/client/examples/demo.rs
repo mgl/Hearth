@@ -1,8 +1,8 @@
-//! Populates a demo profile: `cargo run -p hearth-client --example demo -- <server> <alice-data-dir> <scratch-dir>`.
+//! Populates a demo profile: `cargo run -p clos-client --example demo -- <server> <alice-data-dir> <scratch-dir>`.
 //! Creates headless peers (Bob, Carol, Dave) that exchange E2E messages with
 //! Alice, and a stranger (Erin) who writes and invites her to a group, then stays online so Alice's GUI can be started on her data dir.
 
-use hearth_client::*;
+use clos_client::*;
 use std::time::Duration;
 
 fn cfg(server: &str, dir: std::path::PathBuf) -> ClientConfig {
@@ -162,7 +162,7 @@ async fn main() -> anyhow::Result<()> {
         conv: ConvId::Group(g),
         channel: None,
         name: "logo.png".into(),
-        data: include_bytes!("../../app/icons/hearth.png").to_vec(),
+        data: include_bytes!("../../app/icons/clos.png").to_vec(),
         caption: "The new logo: a room and its door".into(),
         reply: None,
         original: false,

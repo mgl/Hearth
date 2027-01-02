@@ -33,7 +33,7 @@ pub struct Command {
 
 #[derive(Clone)]
 struct Opt {
-    /// As Discord has it, and as Hearth does.
+    /// As Discord has it, and as Clos does.
     of: Value,
     name: String,
     choices: Vec<String>,
@@ -103,7 +103,7 @@ impl Commands {
             .find(|c| c.name.eq_ignore_ascii_case(name))
     }
 
-    /// For `hearth-bot`.
+    /// For `clos-bot`.
     pub fn told(&self) -> Value {
         let all = self.known.iter().map(|c| {
             let options = c.options.iter().map(|o| {
@@ -333,7 +333,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn commands_take_names_that_hearth_has() {
+    fn commands_take_names_that_clos_has() {
         assert_eq!(word("Été à Rome!"), "t-rome");
         assert_eq!(word("set_up"), "set_up");
         assert_eq!(word(&"ab".repeat(20)).len(), 32);

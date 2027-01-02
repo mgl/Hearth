@@ -2,12 +2,12 @@
 
 mod common;
 
+use clos_crypto::identity::Identity;
+use clos_proto::{ClientMsg, Health, Maintenance, ServerMsg, now_millis, short_code};
+use clos_server::admin::{self, Ask, Told};
+use clos_server::config::AlertFormat;
+use clos_server::{Config, health::Status};
 use common::Peer;
-use hearth_crypto::identity::Identity;
-use hearth_proto::{ClientMsg, Health, Maintenance, ServerMsg, now_millis, short_code};
-use hearth_server::admin::{self, Ask, Told};
-use hearth_server::config::AlertFormat;
-use hearth_server::{Config, health::Status};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -18,7 +18,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let name = format!("hearth-operator-{name}-{}", std::process::id());
+        let name = format!("clos-operator-{name}-{}", std::process::id());
         let dir = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&dir);
         Self(dir)
@@ -53,7 +53,7 @@ async fn the_commands_reach_the_relay_that_runs() {
     let config = config(&dir.0);
     let none = admin::ask(&config, Ask::Status).await.unwrap_err();
     assert!(none.to_string().contains("no relay runs"), "{none:#}");
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     let mut here = Peer::new(server.addr).await;
     let start = Instant::now();
     let s = loop {
@@ -97,7 +97,7 @@ async fn the_commands_reach_the_relay_that_runs() {
     assert!(!dir.0.join("admin.json").exists());
     let stopped = admin::ask(&config, Ask::Status).await.unwrap_err();
     assert!(stopped.to_string().contains("no relay runs"), "{stopped:#}");
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     let mut back = Peer::new(server.addr).await;
     assert_eq!(back.next().await, told);
     admin::ask(&config, Ask::Maintenance(None)).await.unwrap();
@@ -113,7 +113,7 @@ async fn the_commands_reach_the_relay_that_runs() {
 
 /// Runs the program as an operator does: how it ends and what it says.
 async fn run(config: &Config, args: &[&str]) -> (i32, String) {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_hearth-server"));
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_clos-server"));
     command.args(args);
     command.arg("--data").arg(config.data.as_ref().unwrap());
     let run = tokio::task::spawn_blocking(move || command.output());
@@ -128,7 +128,7 @@ async fn the_program_says_how_the_relay_does() {
     let mut config = config(&dir.0);
     let (code, says) = run(&config, &["status"]).await;
     assert!(code == 2 && says.contains("no relay runs"), "{code} {says}");
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     let (code, says) = run(&config, &["status"]).await;
     assert!(code == 0 && says.contains("All is well."), "{code} {says}");
     let (code, says) = run(&config, &["status", "--json"]).await;
@@ -147,7 +147,7 @@ async fn the_program_says_how_the_relay_does() {
     server.shutdown().await;
 
     config.connections.max = 1;
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     let _here = Peer::new(server.addr).await;
     let start = Instant::now();
     while status(&config).await.problems.is_empty() {
@@ -166,12 +166,12 @@ async fn the_program_says_how_the_relay_does() {
 async fn the_program_answers_those_who_ask_to_join() {
     let dir = Folder::new("join");
     let mut config = config(&dir.0);
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     let (code, says) = run(&config, &["members"]).await;
     assert!(code == 0 && says.contains("open to all"), "{says}");
     server.shutdown().await;
     config.private = true;
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     let mut asks = Vec::new();
     for name in ["Ann", "Bob", "Eve"] {
         let mut p = Peer::knock(server.addr, Identity::generate()).await;
@@ -199,7 +199,7 @@ async fn the_program_answers_those_who_ask_to_join() {
 async fn who_has_not_the_secret_is_not_answered() {
     let dir = Folder::new("secret");
     let config = config(&dir.0);
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     status(&config).await;
     let door = dir.0.join("admin.json");
     #[cfg(unix)]
@@ -248,7 +248,7 @@ async fn posted(listener: &tokio::net::TcpListener, status: &str) -> (String, St
 async fn alerts_go_where_the_operator_asked() {
     let dir = Folder::new("alerts");
     let mut config = config(&dir.0);
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     status(&config).await;
     let none = admin::ask(&config, Ask::TryAlert).await.unwrap_err();
     assert!(none.to_string().contains("alerts.url is empty"), "{none:#}");
@@ -286,7 +286,7 @@ async fn alerts_go_where_the_operator_asked() {
 
     // what the relay finds by itself: as many connections as allowed
     config.connections.max = 1;
-    let server = hearth_server::start(config.clone()).await.unwrap();
+    let server = clos_server::start(config.clone()).await.unwrap();
     let _here = Peer::new(server.addr).await;
     let (_, body) = posted(&there, "200 OK").await;
     assert!(body.contains("Chess: nearly at the limit"), "{body}");
@@ -300,12 +300,12 @@ async fn a_copy_of_the_keys_makes_the_same_relay() {
     let (dir, copy) = (Folder::new("keys"), Folder::new("copy"));
     let first = config(&dir.0);
     assert!(admin::back_up(&first, &copy.0).is_err(), "no relay yet");
-    let server = hearth_server::start(first.clone()).await.unwrap();
+    let server = clos_server::start(first.clone()).await.unwrap();
     let known = (server.cert_der.clone(), server.web_hashes());
     // while it runs
     assert!(admin::back_up(&first, &copy.0).unwrap() > 2);
     server.shutdown().await;
-    let server = hearth_server::start(config(&copy.0)).await.unwrap();
+    let server = clos_server::start(config(&copy.0)).await.unwrap();
     assert_eq!((server.cert_der.clone(), server.web_hashes()), known);
     server.shutdown().await;
 

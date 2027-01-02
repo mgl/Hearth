@@ -74,8 +74,7 @@ mod imp {
         // the desktop remembers the user's answer under this name. Without it
         // (an older portal, no installed .desktop file) it may still know us
         if let Err(e) =
-            register_host_app_with_connection(bus.clone(), AppID::try_from("app.hearth.Hearth")?)
-                .await
+            register_host_app_with_connection(bus.clone(), AppID::try_from("app.clos.Clos")?).await
         {
             tracing::debug!("not registered with the desktop portal: {e}");
         }

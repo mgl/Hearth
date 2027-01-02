@@ -3,9 +3,9 @@
 
 use super::picker::begun;
 use super::*;
+use clos_client::mentions::{EVERYONE, mentions};
 use emojis::Emoji;
 use gpui_component::input::{Enter, IndentInline, MoveDown, MoveUp};
-use hearth_client::mentions::{EVERYONE, mentions};
 use std::ops::Range;
 
 /// Names offered at once.
@@ -55,7 +55,7 @@ fn offered(mut names: Vec<String>, query: &str) -> Vec<String> {
     names
 }
 
-impl HearthApp {
+impl ClosApp {
     /// What the others of the open group call themselves: a name we gave them
     /// would mean nothing there.
     fn member_names(&self) -> Vec<String> {

@@ -1,5 +1,5 @@
-#ifndef HEARTH_STRING_H
-#define HEARTH_STRING_H
+#ifndef CLOS_STRING_H
+#define CLOS_STRING_H
 #include <stddef.h>
 /* Provided by Rust's compiler-builtins on wasm32. */
 void *memcpy(void *restrict d, const void *restrict s, size_t n);

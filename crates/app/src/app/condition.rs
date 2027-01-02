@@ -84,7 +84,7 @@ fn conditions(health: &Health, online: bool, now: u64) -> Vec<Condition> {
     trouble.into_iter().chain(maintenance).collect()
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn conditions(&self, now: u64) -> Vec<Condition> {
         let online = matches!(self.conn, ConnState::Connected { .. });
         conditions(&self.relay_health, online, now)

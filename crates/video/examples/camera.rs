@@ -1,8 +1,8 @@
 //! What the cameras of this machine give: opens each one for a few seconds.
-//! `cargo run --release -p hearth-video --features capture --example camera`.
+//! `cargo run --release -p clos-video --features capture --example camera`.
 
-use hearth_video::capture::{Slot, Taken, camera, cameras};
-use hearth_video::ladder::Format;
+use clos_video::capture::{Slot, Taken, camera, cameras};
+use clos_video::ladder::Format;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

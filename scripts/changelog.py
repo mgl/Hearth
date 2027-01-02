@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 
 KINDS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
-CHART = "deploy/helm/hearth/Chart.yaml"
+CHART = "deploy/helm/clos/Chart.yaml"
 # the packages of the kits for bots: that of Rust takes the version of Cargo.toml
 KITS = ["sdk/python/pyproject.toml", "sdk/typescript/package.json"]
 PROTOCOL = "crates/proto/src/lib.rs"

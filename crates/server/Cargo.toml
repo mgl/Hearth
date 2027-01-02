@@ -1,5 +1,5 @@
 [package]
-name = "hearth-server"
+name = "clos-server"
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -9,7 +9,7 @@ license.workspace = true
 path = "src/lib.rs"
 
 [[bin]]
-name = "hearth-server"
+name = "clos-server"
 path = "src/main.rs"
 
 [features]
@@ -24,9 +24,9 @@ opentelemetry = { version = "0.33", default-features = false, features = ["metri
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "trace", "rt-tokio", "internal-logs"], optional = true }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "gzip-tonic", "tls-aws-lc", "tls-webpki-roots", "metrics", "trace", "internal-logs"], optional = true }
 tracing-opentelemetry = { version = "0.34", default-features = false, optional = true }
-hearth-proto = { workspace = true, features = ["quic", "tcp"] }
+clos-proto = { workspace = true, features = ["quic", "tcp"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
-hearth-crypto.workspace = true
+clos-crypto.workspace = true
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["rt"] }
 # browsers whose network blocks UDP

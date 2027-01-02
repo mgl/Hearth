@@ -12,7 +12,7 @@ fn with_command(key: &str) -> String {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn shortcuts_part(&self, p: Pal) -> Div {
         let (send, line) = match self.preferences.enter_sends {
             true => ("Enter".to_string(), "Shift+Enter".to_string()),

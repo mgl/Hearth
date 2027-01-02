@@ -2,7 +2,7 @@
 //! relay. Its own test binary: the providers are process-wide.
 #![cfg(feature = "otel")]
 
-use hearth_server::otel::Otel;
+use clos_server::otel::Otel;
 use opentelemetry::trace::{Span, Tracer};
 
 fn recording() -> bool {

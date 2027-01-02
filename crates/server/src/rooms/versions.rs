@@ -1,9 +1,9 @@
 //! Who gets which version of a voice or a video
-//! ([`Version`](hearth_proto::media::Version)). One member with a poor
+//! ([`Version`](clos_proto::media::Version)). One member with a poor
 //! connection does not lower what all the others get: the senders make a light
 //! version for those like them.
 
-use hearth_proto::rate::TWO_VERSIONS_PCT;
+use clos_proto::rate::TWO_VERSIONS_PCT;
 
 /// What a member can take, and whether it gets the light version at present.
 #[derive(Clone, Copy)]

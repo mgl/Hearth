@@ -1,6 +1,6 @@
 use anyhow::Context as _;
 use clap::Parser;
-use hearth_server::config::{Config, DEFAULTS, LogFormat, Sources, parse_duration};
+use clos_server::config::{Config, DEFAULTS, LogFormat, Sources, parse_duration};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -15,13 +15,13 @@ const RELOAD_EVERY: Duration = Duration::from_secs(5);
 
 /// Clos relay server (untrusted, account-less, E2E-only).
 ///
-/// Without options it runs with the defaults, which `hearth-server config
+/// Without options it runs with the defaults, which `clos-server config
 /// --default` prints and documents.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
     /// Configuration file (TOML), read again when it changes.
-    #[arg(long, global = true, env = "HEARTH_CONFIG")]
+    #[arg(long, global = true, env = "CLOS_CONFIG")]
     config: Option<PathBuf>,
     /// Change a setting, for example `--set files.max_size="20 MiB"`.
     #[arg(long, global = true, value_name = "KEY=VALUE", value_parser = key_value)]
@@ -148,28 +148,28 @@ async fn main() -> anyhow::Result<ExitCode> {
     };
     // traces and metrics over OTLP, when an endpoint is configured
     #[cfg(feature = "otel")]
-    let otel = hearth_server::otel::Otel::init(|k| std::env::var(k).ok())?;
+    let otel = clos_server::otel::Otel::init(|k| std::env::var(k).ok())?;
     #[cfg(feature = "otel")]
     let otel_layer = otel
         .as_ref()
         .map(|o| tracing_opentelemetry::layer().with_tracer(o.tracer()))
         // what the libraries say may name addresses, and the export has its own
         .with_filter(tracing_subscriber::filter::filter_fn(|m| {
-            m.target().starts_with("hearth")
+            m.target().starts_with("clos")
         }));
     #[cfg(not(feature = "otel"))]
     let otel_layer = None::<tracing_subscriber::layer::Identity>;
     tracing_subscriber::registry()
         .with(filter)
         .with(fmt)
-        .with(hearth_server::CountProblems)
+        .with(clos_server::CountProblems)
         .with(otel_layer)
         .init();
     #[cfg(feature = "otel")]
     if otel.is_some() {
         tracing::info!("exporting traces and metrics over OTLP");
     }
-    let server = hearth_server::start(config.clone()).await?;
+    let server = clos_server::start(config.clone()).await?;
     if format == LogFormat::Text {
         introduce(&server);
     }
@@ -188,15 +188,15 @@ async fn main() -> anyhow::Result<ExitCode> {
 
 /// What clients need, whatever the level of the log. Not among lines of JSON,
 /// which hold it too.
-fn introduce(server: &hearth_server::ServerHandle) {
-    println!("hearth-server listening on {}", server.addr);
+fn introduce(server: &clos_server::ServerHandle) {
+    println!("clos-server listening on {}", server.addr);
     println!(
         "certificate fingerprint (SHA-256): {}",
-        hearth_server::cert_fingerprint(&server.cert_der)
+        clos_server::cert_fingerprint(&server.cert_der)
     );
     let web = server.web_hashes();
     if !web.is_empty() {
-        let list: Vec<String> = web.iter().map(|h| hearth_server::hex(h)).collect();
+        let list: Vec<String> = web.iter().map(|h| clos_server::hex(h)).collect();
         println!("browser certificate hashes: {}", list.join(","));
     }
 }
@@ -206,7 +206,7 @@ fn introduce(server: &hearth_server::ServerHandle) {
 async fn follow(
     sources: &Sources,
     mut config: Config,
-    server: &hearth_server::ServerHandle,
+    server: &clos_server::ServerHandle,
     set_log_level: impl Fn(&Config) -> anyhow::Result<()>,
 ) {
     let mut problem = String::new();

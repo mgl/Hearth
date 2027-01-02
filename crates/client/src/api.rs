@@ -6,18 +6,18 @@ use crate::antivirus::Scan;
 use crate::markup::plain;
 use crate::store::BackupKey;
 use crate::text::Text;
-use hearth_proto::hex;
+use clos_proto::hex;
 pub use links::{DeviceLink, GroupInvite, Invite, Link, page};
 
 use crate::commands::BotCommand;
 use crate::group::Person;
 use crate::parts::{Act, ActOn, Answer, Parts};
 use crate::rights::{Access, Role, RoleId};
-use hearth_crypto::sender_key::GroupId;
-use hearth_proto::{
+use clos_crypto::sender_key::GroupId;
+use clos_proto::{
     Decision, Health, IdentityKey, MemberInfo, Outside, Standing, WakeAddress, WakeKey,
 };
-use hearth_video::Source;
+use clos_video::Source;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub type MsgId = [u8; 16];
 
 /// Largest file that can be sent, if the relay takes it ([`Event::MaxFile`]).
-pub use hearth_proto::MAX_FILE;
+pub use clos_proto::MAX_FILE;
 /// Largest file that goes through memory: [`Command::SendFile`] and
 /// [`Command::FetchFile`], the only ones in a browser.
 pub const MAX_IN_MEMORY: u64 = 100 << 20;
@@ -109,7 +109,7 @@ impl ClientConfig {
     pub fn default_data_dir() -> PathBuf {
         dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("hearth")
+            .join("clos")
     }
 }
 
@@ -351,7 +351,7 @@ pub enum Command {
         send: bool,
     },
     /// Send a recorded voice message (an Ogg Opus file from
-    /// `hearth_voice::note`).
+    /// `clos_voice::note`).
     SendVoice {
         conv: ConvId,
         channel: Option<String>,
@@ -1457,7 +1457,7 @@ impl VideoQuality {
     /// In bits per second, the camera and the screen together.
     pub fn most(self) -> u32 {
         match self {
-            Self::Best => hearth_proto::rate::MAX_VIDEO,
+            Self::Best => clos_proto::rate::MAX_VIDEO,
             Self::Medium => 1_000_000,
             Self::Low => 300_000,
         }
@@ -1614,9 +1614,9 @@ impl DailyBackup {
     /// In `folder`, under a name of its own: other devices may use the same
     /// folder.
     pub fn new(folder: &std::path::Path, key: BackupKey, now: u64) -> Self {
-        let name: [u8; 4] = hearth_crypto::prims::random();
+        let name: [u8; 4] = clos_crypto::prims::random();
         Self {
-            file: folder.join(format!("hearth-backup-{}.hearth", hex(&name))),
+            file: folder.join(format!("clos-backup-{}.clos", hex(&name))),
             key,
             last: None,
             check: now + 7 * DAY_MS,
@@ -2155,7 +2155,7 @@ mod tests {
     fn a_lower_quality_sends_less() {
         use VideoQuality::*;
         let most = [Best, Medium, Low].map(VideoQuality::most);
-        assert_eq!(most, [hearth_proto::rate::MAX_VIDEO, 1_000_000, 300_000]);
+        assert_eq!(most, [clos_proto::rate::MAX_VIDEO, 1_000_000, 300_000]);
     }
 
     #[test]
@@ -2282,8 +2282,8 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn the_default_profile_is_a_hearth_folder() {
-        assert!(ClientConfig::default_data_dir().ends_with("hearth"));
+    fn the_default_profile_is_a_clos_folder() {
+        assert!(ClientConfig::default_data_dir().ends_with("clos"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-package hearthbot
+package closbot
 
 import (
 	"encoding/json"
@@ -89,7 +89,7 @@ type Menu struct {
 
 func (m Menu) put(to *content) { to.Rows = append(to.Rows, m) }
 
-// MarshalJSON is for hearth-bot.
+// MarshalJSON is for clos-bot.
 func (m Menu) MarshalJSON() ([]byte, error) {
 	of := object{"name": m.Name, "options": m.Options}
 	if m.Hint != "" {
@@ -129,7 +129,7 @@ type Question struct {
 	Long     bool
 }
 
-// MarshalJSON is for hearth-bot.
+// MarshalJSON is for clos-bot.
 func (q Question) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Name     string `json:"name"`

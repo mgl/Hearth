@@ -3,8 +3,8 @@
 use super::*;
 use crate::calls;
 use crate::media::VoiceSenders;
-use hearth_crypto::media::{MediaKey, OwnKey};
-use hearth_proto::media::MAX_PROOFS;
+use clos_crypto::media::{MediaKey, OwnKey};
+use clos_proto::media::MAX_PROOFS;
 use std::collections::BTreeMap;
 
 /// How long the microphone is still heard once the key of push-to-talk is

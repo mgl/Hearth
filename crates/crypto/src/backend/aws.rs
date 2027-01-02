@@ -3,7 +3,7 @@ use crate::{CryptoError, Result};
 use aws_lc_rs::encoding::AsBigEndian;
 use aws_lc_rs::signature::{self, Ed25519KeyPair, KeyPair, PqdsaKeyPair};
 use aws_lc_rs::{aead, agreement, digest, hkdf, hmac, rand};
-use hearth_proto::DSA_PUBLIC;
+use clos_proto::DSA_PUBLIC;
 
 pub fn random<const N: usize>() -> [u8; N] {
     rand::generate(&rand::SystemRandom::new())

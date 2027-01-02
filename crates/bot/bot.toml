@@ -1,4 +1,4 @@
-# A Clos bot. Start it with `hearth-bot --config bot.toml`.
+# A Clos bot. Start it with `clos-bot --config bot.toml`.
 # Paths are relative to this file.
 
 # What people see.
@@ -7,7 +7,7 @@ name = "Dice"
 
 # Who owns the bot, by the link that the app copies ("Copy my link"), or by ID.
 # Only its owners can write to it or add it to a group.
-owners = ["hearth://add/..."]
+owners = ["clos://add/..."]
 # Let anyone do so instead.
 open = false
 
@@ -16,7 +16,7 @@ open = false
 # relay = "relay.example.org:7443"
 
 # Folder of the bot's identity and messages. Keep it: without it, the bot is
-# someone else. Set HEARTH_BOT_PASSPHRASE to encrypt it with a passphrase.
+# someone else. Set CLOS_BOT_PASSPHRASE to encrypt it with a passphrase.
 data = "bot-data"
 
 # The program that decides what the bot says. It reads one JSON object per line

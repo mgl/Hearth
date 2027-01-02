@@ -18,7 +18,7 @@ pub(super) enum Sound {
 }
 
 impl Sound {
-    /// Made by `cargo run -p hearth-voice --example sounds`.
+    /// Made by `cargo run -p clos-voice --example sounds`.
     fn file(self) -> &'static [u8] {
         match self {
             Self::Calling => include_bytes!("../../assets/calling.ogg"),
@@ -271,7 +271,7 @@ mod tests {
             (Ended, 800),
             (Message, 500),
         ] {
-            let pcm = hearth_voice::note::decode(sound.file()).unwrap();
+            let pcm = clos_voice::note::decode(sound.file()).unwrap();
             assert_eq!(pcm.len(), ms * 48, "{sound:?}");
             let peak = pcm.iter().fold(0f32, |m, s| m.max(s.abs()));
             assert!((0.08..0.4).contains(&peak), "{sound:?}: {peak}");

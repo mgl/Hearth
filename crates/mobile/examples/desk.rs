@@ -1,14 +1,14 @@
 //! What a phone needs around it, for trying the app by hand and in its tests:
 //! a relay, a computer to join and a friend who answers.
 //!
-//!   cargo run -p hearth-mobile --example desk -- [address the phone reaches]
+//!   cargo run -p clos-mobile --example desk -- [address the phone reaches]
 //!
 //! It prints the text of the QR code, then accepts the phone that reads it.
 //! With `10.0.2.2:7443`, an emulator reaches this computer. The relay and the
 //! profiles last as long as the program.
 
 use anyhow::{Context, Result};
-use hearth_client::*;
+use clos_client::*;
 
 fn say(h: &ClientHandle, conv: ConvId, channel: Option<String>, body: String) {
     h.send(Command::SendText {
@@ -23,13 +23,13 @@ fn say(h: &ClientHandle, conv: ConvId, channel: Option<String>, body: String) {
 async fn main() -> Result<()> {
     let seen = std::env::args().nth(1);
     let port = seen.as_ref().and_then(|a| a.rsplit(':').next());
-    let relay = hearth_server::start(hearth_server::Config {
+    let relay = clos_server::start(clos_server::Config {
         listen: format!("0.0.0.0:{}", port.unwrap_or("0")).parse()?,
         ..Default::default()
     })
     .await?;
     let here = format!("127.0.0.1:{}", relay.addr.port());
-    let dirs = std::env::temp_dir().join(format!("hearth-desk-{}", std::process::id()));
+    let dirs = std::env::temp_dir().join(format!("clos-desk-{}", std::process::id()));
     let open = |who: &str| {
         let h = start(ClientConfig {
             server: Some(here.clone()),

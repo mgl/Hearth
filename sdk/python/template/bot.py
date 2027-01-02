@@ -4,7 +4,7 @@ import random
 import re
 from typing import Annotated
 
-from hearth_bot import Bot, Button, Message, Press
+from clos_bot import Bot, Button, Message, Press
 
 bot = Bot()
 

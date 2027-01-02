@@ -60,7 +60,7 @@ const TIMES: [f64; 15] = [
 
 fn meter() -> Meter {
     opentelemetry::global::meter_with_scope(
-        opentelemetry::InstrumentationScope::builder("hearth-relay")
+        opentelemetry::InstrumentationScope::builder("clos-relay")
             .with_version(env!("CARGO_PKG_VERSION"))
             .build(),
     )
@@ -72,69 +72,69 @@ pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
     let m = meter();
     Metrics {
         connections: m
-            .i64_up_down_counter("hearth.relay.connections")
+            .i64_up_down_counter("clos.relay.connections")
             .with_description("Connections open, signed in or anonymous")
             .build(),
         handshakes: m
-            .u64_counter("hearth.relay.handshakes")
+            .u64_counter("clos.relay.handshakes")
             .with_description("Connection handshakes, by transport and result")
             .build(),
         rejected: m
-            .u64_counter("hearth.relay.connections.rejected")
+            .u64_counter("clos.relay.connections.rejected")
             .with_description("Connections turned away before the Clos handshake, by reason")
             .build(),
         messages: m
-            .u64_counter("hearth.relay.messages")
+            .u64_counter("clos.relay.messages")
             .with_description("End-to-end messages accepted, per recipient")
             .build(),
         message_bytes: m
-            .u64_counter("hearth.relay.message.bytes")
+            .u64_counter("clos.relay.message.bytes")
             .with_description("End-to-end payload bytes accepted, all recipients")
             .with_unit("By")
             .build(),
         wakes: m
-            .u64_counter("hearth.relay.wakes")
+            .u64_counter("clos.relay.wakes")
             .with_description("Requests to push services to wake a device, by result")
             .build(),
         refusals: m
-            .u64_counter("hearth.relay.refusals")
+            .u64_counter("clos.relay.refusals")
             .with_description("Requests refused, by error code")
             .build(),
         misbehaved: m
-            .u64_counter("hearth.relay.connections.misbehaved")
+            .u64_counter("clos.relay.connections.misbehaved")
             .with_description("Connections closed for doing what no Clos app does")
             .build(),
         datagrams_in: m
-            .u64_counter("hearth.relay.datagrams.received")
+            .u64_counter("clos.relay.datagrams.received")
             .with_description("Media datagrams received from talkers")
             .build(),
         datagrams_out: m
-            .u64_counter("hearth.relay.datagrams.forwarded")
+            .u64_counter("clos.relay.datagrams.forwarded")
             .with_description("Media datagrams forwarded to listeners")
             .build(),
         datagrams_dropped: m
-            .u64_counter("hearth.relay.datagrams.dropped")
+            .u64_counter("clos.relay.datagrams.dropped")
             .with_description("Media datagrams dropped, by reason")
             .build(),
         blob_bytes: m
-            .u64_counter("hearth.relay.blob.bytes")
+            .u64_counter("clos.relay.blob.bytes")
             .with_description("Attachment bytes uploaded and downloaded, by direction")
             .with_unit("By")
             .build(),
         request_time: m
-            .f64_histogram("hearth.relay.request.duration")
+            .f64_histogram("clos.relay.request.duration")
             .with_description("Time to handle a request, by kind")
             .with_unit("s")
             .with_boundaries(TIMES.to_vec())
             .build(),
         storage_time: m
-            .f64_histogram("hearth.relay.storage.duration")
+            .f64_histogram("clos.relay.storage.duration")
             .with_description("Time the disk or the bucket took, by operation and result")
             .with_unit("s")
             .with_boundaries(TIMES.to_vec())
             .build(),
         problems: m
-            .u64_counter("hearth.relay.logged")
+            .u64_counter("clos.relay.logged")
             .with_description("Warnings and errors logged, by level")
             .build(),
     }
@@ -146,94 +146,94 @@ type Read = fn(&crate::Shared) -> Option<u64>;
 
 const GAUGES: [(&str, &str, &str, Read); 19] = [
     (
-        "hearth.relay.rooms",
+        "clos.relay.rooms",
         "",
         "Call rooms with at least one member",
         |s| Some(s.rooms.counts().0 as u64),
     ),
     (
-        "hearth.relay.room_members",
+        "clos.relay.room_members",
         "",
         "Members of all call rooms",
         |s| Some(s.rooms.counts().1 as u64),
     ),
     (
-        "hearth.relay.cluster.relays",
+        "clos.relay.cluster.relays",
         "",
         "Relays of the cluster, this one included",
         |s| Some(s.cluster.counts().0 as u64),
     ),
     (
-        "hearth.relay.cluster.reachable",
+        "clos.relay.cluster.reachable",
         "",
         "Relays of the cluster that this one reaches, itself included",
         |s| Some(s.cluster.counts().1 as u64),
     ),
     (
-        "hearth.relay.connection_limit",
+        "clos.relay.connection_limit",
         "",
         "Most connections open at once",
         |s| Some(s.config.read().connections.max as u64),
     ),
     (
-        "hearth.relay.queued_messages",
+        "clos.relay.queued_messages",
         "",
         "Messages stored for offline recipients",
         |s| Some(s.store.queued().0),
     ),
     (
-        "hearth.relay.queued_bytes",
+        "clos.relay.queued_bytes",
         "By",
         "Bytes of the messages stored for offline recipients",
         |s| Some(s.store.queued().1),
     ),
     (
-        "hearth.relay.queued_limit_bytes",
+        "clos.relay.queued_limit_bytes",
         "By",
         "Most bytes of messages the relay stores",
         |s| Some(s.config.read().messages.storage),
     ),
-    ("hearth.relay.blobs", "", "Attachments stored", |s| {
+    ("clos.relay.blobs", "", "Attachments stored", |s| {
         Some(s.blobs.stored().0)
     }),
     (
-        "hearth.relay.blob.stored_bytes",
+        "clos.relay.blob.stored_bytes",
         "By",
         "Bytes of the attachments stored",
         |s| Some(s.blobs.stored().1),
     ),
     (
-        "hearth.relay.blob.storage_limit_bytes",
+        "clos.relay.blob.storage_limit_bytes",
         "By",
         "Most bytes of attachments the relay stores",
         |s| Some(s.config.read().files.storage),
     ),
     (
-        "hearth.relay.storage.failing",
+        "clos.relay.storage.failing",
         "",
         "1 while the disk refuses what the relay stores, 0 otherwise",
         |s| Some(s.store.failing().into()),
     ),
     (
-        "hearth.relay.slow",
+        "clos.relay.slow",
         "",
         "1 while people wait longer than they should, 0 otherwise",
         |s| Some(s.health.is_slow().into()),
     ),
     (
-        "hearth.relay.disk.used_bytes",
+        "clos.relay.disk.used_bytes",
         "By",
         "Bytes used on the disk of the data folder, by anything",
         |s| s.health.disk().map(|d| d.used),
     ),
     (
-        "hearth.relay.disk.size_bytes",
+        "clos.relay.disk.size_bytes",
         "By",
         "Size of that disk",
         |s| s.health.disk().map(|d| d.max),
     ),
     (
-        "hearth.relay.certificate.expires",
+        "clos.relay.certificate.expires",
         "s",
         "When the operator's certificate for browsers expires, as a Unix time",
         |s| s.certs.expires(),
@@ -330,7 +330,7 @@ impl<S: tracing::Subscriber> Layer<S> for CountProblems {
             _ => return,
         };
         // not those of the export itself, which would count without end
-        if event.metadata().target().starts_with("hearth") {
+        if event.metadata().target().starts_with("clos") {
             METRICS.problems.add(1, &[KeyValue::new("level", level)]);
         }
     }

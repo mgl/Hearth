@@ -2,7 +2,7 @@
 // Where invite links lead (crates/client/src/api/links.rs): opens the app, or
 // says how to get it. What the link says is after its `#`: it stays in the
 // browser, and this page sends it to nobody.
-import logo from '../assets/hearth.svg';
+import logo from '../assets/clos.svg';
 import '../styles/custom.css';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -98,7 +98,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 				say('install', t.install);
 				say('installHelp', t.installHelp);
 				say('copy', t.copy);
-				const app = `hearth://${invite.said}`;
+				const app = `clos://${invite.said}`;
 				get<HTMLAnchorElement>('open').href = app;
 				if (runs) get<HTMLAnchorElement>('browser').href = `${base}/app/#${invite.said}`;
 				else get('browser').removeAttribute('href');
@@ -198,7 +198,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 			}
 			.first {
 				border-color: transparent;
-				background: var(--hearth-flame);
+				background: var(--clos-flame);
 				color: #17100d;
 			}
 			button {

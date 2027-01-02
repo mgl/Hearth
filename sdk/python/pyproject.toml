@@ -3,26 +3,26 @@ requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "hearth-bot"
+name = "clos-bot"
 version = "0.1.0"
 description = "Write bots for Clos."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = []
-keywords = ["bot", "chat", "hearth", "end-to-end encryption"]
+keywords = ["bot", "chat", "clos", "end-to-end encryption"]
 classifiers = ["Development Status :: 4 - Beta", "Framework :: AsyncIO", "Topic :: Communications :: Chat", "Typing :: Typed"]
 
 [project.urls]
-Documentation = "https://mgl.github.io/Hearth/bots/create/"
-Source = "https://github.com/mgl/Hearth"
-Changelog = "https://github.com/mgl/Hearth/blob/main/CHANGELOG.md"
+Documentation = "https://mgl.github.io/clos/bots/create/"
+Source = "https://github.com/mgl/clos"
+Changelog = "https://github.com/mgl/clos/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.sdist]
-only-include = ["hearth_bot"]
+only-include = ["clos_bot"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["hearth_bot"]
+packages = ["clos_bot"]
 
 [tool.mypy]
 strict = true

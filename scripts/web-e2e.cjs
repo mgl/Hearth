@@ -565,7 +565,7 @@ async function phone(url, peer, out) {
   await shot(page, `${out}/web-backup.png`);
   const download = page.waitForEvent('download');
   await press('Enter');
-  const backup = `${out}/hearth-backup.hearth`;
+  const backup = `${out}/clos-backup.clos`;
   await (await download).saveAs(backup);
   at = mark();
   await page.goto(url.replace('profile=e2e', 'profile=restored'));

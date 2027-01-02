@@ -72,18 +72,18 @@ fn tls_with(provider: rustls::crypto::CryptoProvider, alpn: &[u8]) -> rustls::Cl
 }
 
 /// Of everyone in these tests who has a bundle.
-pub const PASS: hearth_proto::Pass = [0x5A; 16];
+pub const PASS: clos_proto::Pass = [0x5A; 16];
 
 /// `who`, as those who know them write to them.
-pub fn known(who: hearth_proto::IdentityKey) -> hearth_proto::Recipient {
+pub fn known(who: clos_proto::IdentityKey) -> clos_proto::Recipient {
     let pass = Some(PASS);
-    hearth_proto::Recipient { pass, ..who.into() }
+    clos_proto::Recipient { pass, ..who.into() }
 }
 
 /// What the relay wakes devices with.
-pub fn wake_key(p: &Peer) -> Option<hearth_proto::WakeKey> {
+pub fn wake_key(p: &Peer) -> Option<clos_proto::WakeKey> {
     match p.welcome {
-        hearth_proto::ServerMsg::Welcome { wake_key, .. } => wake_key,
+        clos_proto::ServerMsg::Welcome { wake_key, .. } => wake_key,
         _ => None,
     }
 }
@@ -91,8 +91,7 @@ pub fn wake_key(p: &Peer) -> Option<hearth_proto::WakeKey> {
 /// A QUIC connection to the relay, or why there is none.
 pub async fn quic(addr: SocketAddr) -> Result<quinn::Connection, quinn::ConnectionError> {
     let mut ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
-    let crypto =
-        quinn::crypto::rustls::QuicClientConfig::try_from(tls(hearth_proto::ALPN)).unwrap();
+    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls(clos_proto::ALPN)).unwrap();
     ep.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
     ep.connect(addr, "localhost").unwrap().await
 }
@@ -102,7 +101,7 @@ pub async fn tcp(
     addr: SocketAddr,
 ) -> std::io::Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
     let tcp = tokio::net::TcpStream::connect(addr).await?;
-    tokio_rustls::TlsConnector::from(Arc::new(tls(hearth_proto::TCP_ALPN[0])))
+    tokio_rustls::TlsConnector::from(Arc::new(tls(clos_proto::TCP_ALPN[0])))
         .connect("localhost".try_into().unwrap(), tcp)
         .await
 }
@@ -121,33 +120,33 @@ pub async fn browser_certificate(
 
 /// An authenticated client over TLS/TCP, speaking the control protocol.
 pub struct Peer {
-    pub id: hearth_crypto::identity::Identity,
-    pub welcome: hearth_proto::ServerMsg,
-    send: hearth_proto::tcp::ControlSend,
-    recv: hearth_proto::tcp::ControlRecv,
+    pub id: clos_crypto::identity::Identity,
+    pub welcome: clos_proto::ServerMsg,
+    send: clos_proto::tcp::ControlSend,
+    recv: clos_proto::tcp::ControlRecv,
     scratch: Vec<u8>,
-    pub session: hearth_proto::tcp::TcpSession,
+    pub session: clos_proto::tcp::TcpSession,
 }
 
 impl Peer {
     /// Signs in with a new identity.
     pub async fn new(addr: SocketAddr) -> Self {
-        Self::with(addr, hearth_crypto::identity::Identity::generate()).await
+        Self::with(addr, clos_crypto::identity::Identity::generate()).await
     }
 
     /// Signs in with `id`.
-    pub async fn with(addr: SocketAddr, id: hearth_crypto::identity::Identity) -> Self {
+    pub async fn with(addr: SocketAddr, id: clos_crypto::identity::Identity) -> Self {
         Self::greet(addr, id, true).await.welcomed()
     }
 
     /// The same at a relay that may not let it in: `welcome` says.
-    pub async fn knock(addr: SocketAddr, id: hearth_crypto::identity::Identity) -> Self {
+    pub async fn knock(addr: SocketAddr, id: clos_crypto::identity::Identity) -> Self {
         Self::greet(addr, id, true).await
     }
 
     /// An anonymous connection that the relay may not let in.
     pub async fn knock_anonymously(addr: SocketAddr) -> Self {
-        Self::greet(addr, hearth_crypto::identity::Identity::generate(), false).await
+        Self::greet(addr, clos_crypto::identity::Identity::generate(), false).await
     }
 
     /// An anonymous connection; its `id` is one the relay never learns.
@@ -157,15 +156,12 @@ impl Peer {
 
     fn welcomed(self) -> Self {
         let w = &self.welcome;
-        assert!(
-            matches!(w, hearth_proto::ServerMsg::Welcome { .. }),
-            "{w:?}"
-        );
+        assert!(matches!(w, clos_proto::ServerMsg::Welcome { .. }), "{w:?}");
         self
     }
 
-    async fn greet(addr: SocketAddr, id: hearth_crypto::identity::Identity, sign_in: bool) -> Self {
-        use hearth_proto::*;
+    async fn greet(addr: SocketAddr, id: clos_crypto::identity::Identity, sign_in: bool) -> Self {
+        use clos_proto::*;
         let tls = tokio::time::timeout(std::time::Duration::from_secs(10), tcp(addr))
             .await
             .expect("no answer from the relay")
@@ -203,8 +199,8 @@ impl Peer {
 
     /// Publishes a new bundle.
     pub async fn publish(&mut self) {
-        let prekeys = hearth_crypto::x3dh::PrekeyStore::new(hearth_proto::now_millis());
-        self.send(&hearth_proto::ClientMsg::PublishBundle {
+        let prekeys = clos_crypto::x3dh::PrekeyStore::new(clos_proto::now_millis());
+        self.send(&clos_proto::ClientMsg::PublishBundle {
             key: Box::new(self.id.key().clone()),
             signed_prekey: Box::new(prekeys.signed_prekey(&self.id)),
             pass: PASS,
@@ -215,21 +211,21 @@ impl Peer {
     }
 
     /// Disconnects, keeping the identity to sign in with again.
-    pub fn into_identity(self) -> hearth_crypto::identity::Identity {
+    pub fn into_identity(self) -> clos_crypto::identity::Identity {
         self.id
     }
 
-    pub async fn send(&mut self, m: &hearth_proto::ClientMsg) {
-        hearth_proto::frame::write_frame(&mut self.send, m)
+    pub async fn send(&mut self, m: &clos_proto::ClientMsg) {
+        clos_proto::frame::write_frame(&mut self.send, m)
             .await
             .unwrap();
     }
 
     /// The next message from the relay (within 10 s).
-    pub async fn next(&mut self) -> hearth_proto::ServerMsg {
+    pub async fn next(&mut self) -> clos_proto::ServerMsg {
         tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            hearth_proto::frame::read_frame(&mut self.recv, &mut self.scratch),
+            clos_proto::frame::read_frame(&mut self.recv, &mut self.scratch),
         )
         .await
         .expect("no message from the relay")
@@ -241,7 +237,7 @@ impl Peer {
     /// sends before).
     pub async fn closed(&mut self) -> bool {
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while let Ok(Some(_)) = hearth_proto::frame::read_frame::<_, hearth_proto::ServerMsg>(
+            while let Ok(Some(_)) = clos_proto::frame::read_frame::<_, clos_proto::ServerMsg>(
                 &mut self.recv,
                 &mut self.scratch,
             )
@@ -254,12 +250,12 @@ impl Peer {
 
     /// Everything the relay sent before it answers a ping: what earlier
     /// messages caused, in order.
-    pub async fn sync(&mut self) -> Vec<hearth_proto::ServerMsg> {
-        self.send(&hearth_proto::ClientMsg::Ping { t: 7 }).await;
+    pub async fn sync(&mut self) -> Vec<clos_proto::ServerMsg> {
+        self.send(&clos_proto::ClientMsg::Ping { t: 7 }).await;
         let mut before = Vec::new();
         loop {
             match self.next().await {
-                hearth_proto::ServerMsg::Pong { t: 7 } => return before,
+                clos_proto::ServerMsg::Pong { t: 7 } => return before,
                 m => before.push(m),
             }
         }
@@ -271,7 +267,7 @@ pub fn certificate(
     dir: &std::path::Path,
     host: &str,
 ) -> (
-    hearth_server::config::Browsers,
+    clos_server::config::Browsers,
     rustls::pki_types::CertificateDer<'static>,
 ) {
     std::fs::create_dir_all(dir).unwrap();
@@ -282,7 +278,7 @@ pub fn certificate(
         .unwrap();
     std::fs::write(dir.join("cert.pem"), cert.pem()).unwrap();
     std::fs::write(dir.join("key.pem"), key.serialize_pem()).unwrap();
-    let browsers = hearth_server::config::Browsers {
+    let browsers = clos_server::config::Browsers {
         certificate: Some(dir.join("cert.pem")),
         key: Some(dir.join("key.pem")),
         hosts: vec![host.into()],
@@ -292,9 +288,9 @@ pub fn certificate(
 
 /// Upload tokens granted to `peer`: `count`, or fewer if that is all it may
 /// have.
-pub async fn tokens(peer: &mut Peer, anon: &mut Peer, count: usize) -> Vec<hearth_proto::Token> {
-    use hearth_crypto::token::{Grant, Request};
-    use hearth_proto::{ClientMsg, ServerMsg};
+pub async fn tokens(peer: &mut Peer, anon: &mut Peer, count: usize) -> Vec<clos_proto::Token> {
+    use clos_crypto::token::{Grant, Request};
+    use clos_proto::{ClientMsg, ServerMsg};
     anon.send(&ClientMsg::GetTokenKey { req: 1 }).await;
     let ServerMsg::TokenKey { req: 1, key } = anon.next().await else {
         panic!("no key");

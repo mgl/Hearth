@@ -16,7 +16,7 @@
 //!
 //! ```text
 //! c  = SHA-256(both keys, their owner)
-//! t  = SHA-512("hearth-id-v3", A, c), as a number below the order of the curve
+//! t  = SHA-512("clos-id-v3", A, c), as a number below the order of the curve
 //! ID = A + t·G
 //! ```
 //!
@@ -50,11 +50,11 @@ use crate::backend::{DsaSigner, Signer, dsa_verify, ed25519_verify};
 use crate::curve::{self, Scalar};
 use crate::prims::{hmac256, random, sha256};
 use crate::{CryptoError, Result};
-use hearth_proto::{PublicKey, Signature};
+use clos_proto::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-pub use hearth_proto::IdentityKey;
+pub use clos_proto::IdentityKey;
 
 const SIGN_CONTEXT: &[u8] = b"hearth-signature-v2";
 const KEYS_CONTEXT: &[u8] = b"hearth-keys-v2";
@@ -137,7 +137,7 @@ impl Identity {
 
     pub fn sign(&self, msg: &[u8]) -> Signature {
         let msg = signed_message(&self.public, msg);
-        let mut sig = [0; hearth_proto::SIGNATURE];
+        let mut sig = [0; clos_proto::SIGNATURE];
         let (ed, dsa) = sig.split_at_mut(ED_SIGNATURE);
         ed.copy_from_slice(&self.ed.sign(&msg));
         self.dsa.sign(&msg, dsa.try_into().unwrap());
@@ -256,7 +256,7 @@ mod tests {
     fn both_signatures_count() {
         let (id, other) = (Identity::generate(), Identity::generate());
         let (good, theirs) = (id.sign(b"msg"), id.sign(b"other"));
-        for range in [0..ED_SIGNATURE, ED_SIGNATURE..hearth_proto::SIGNATURE] {
+        for range in [0..ED_SIGNATURE, ED_SIGNATURE..clos_proto::SIGNATURE] {
             let mut half = good.clone();
             half.0[range.clone()].copy_from_slice(&theirs.0[range]);
             let checked = verify(id.key(), b"msg", &half);

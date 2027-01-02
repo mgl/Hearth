@@ -169,7 +169,7 @@ fn free_path(
     to
 }
 
-impl HearthApp {
+impl ClosApp {
     /// What the button that sends files says.
     pub(super) fn attach_tip(&self) -> Cow<'static, str> {
         let web = cfg!(target_arch = "wasm32");
@@ -773,7 +773,7 @@ impl HearthApp {
             && m.status != MessageStatus::Failed;
         let failed = m.status == MessageStatus::Failed || expired.is_some();
         if self.graphics_card && a.mime.starts_with("video/") && media::plays(a) {
-            hearth_client::player::prepare();
+            clos_client::player::prepare();
         }
         let offers = match media::plays(a) && !failed {
             true => Offers::Play(self.unplayable.get(&m.id).cloned()),
@@ -826,7 +826,7 @@ fn picture(
     image: &Picture,
     frame: Div,
     named: bool,
-    cx: &mut Context<HearthApp>,
+    cx: &mut Context<ClosApp>,
 ) -> AnyElement {
     let (id, p) = (m.id, Pal::of(cx));
     let tip = SharedString::from(format!("{} · {}", a.name, fmt_size(a.size)));
@@ -882,7 +882,7 @@ pub(super) fn file_card(
     expired: Option<u64>,
     offers: Offers,
     p: Pal,
-    cx: &mut Context<HearthApp>,
+    cx: &mut Context<ClosApp>,
 ) -> AnyElement {
     let mut moving = false;
     let scans = scan == Some(&Scan::Started);

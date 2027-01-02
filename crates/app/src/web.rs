@@ -4,9 +4,9 @@
 //! Without `relay`, it is the one the page names, or the one the person types.
 //! After a `#`, what an invite link says: `#add/...` or `#join/...`.
 
+use clos_client::{ClientConfig, ClientHandle, Command, Profiles};
 use gpui::{App, Task, WindowOptions};
 use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
-use hearth_client::{ClientConfig, ClientHandle, Command, Profiles};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -28,12 +28,12 @@ fn meta(window: &web_sys::Window, name: &str) -> Option<String> {
 }
 
 /// The relay this page is for: the URL's `?relay=`, else the one the page
-/// names (`hearth-web serve --relay`), else this host. `None` when the page
+/// names (`clos-web serve --relay`), else this host. `None` when the page
 /// names an empty one: it serves people of any relay, who type theirs.
 pub fn relay() -> Option<String> {
     let given = query("relay").filter(|r| !r.is_empty());
     let window = web_sys::window()?;
-    match given.or_else(|| meta(&window, "hearth-relay")) {
+    match given.or_else(|| meta(&window, "clos-relay")) {
         Some(relay) => Some(relay).filter(|r| !r.is_empty()),
         None => {
             let host = window.location().hostname().unwrap_or_default();
@@ -49,7 +49,7 @@ fn take_link() -> Option<String> {
     let window = web_sys::window()?;
     let location = window.location();
     let said = location.hash().ok()?;
-    let link = format!("hearth://{}", said.strip_prefix('#')?);
+    let link = format!("clos://{}", said.strip_prefix('#')?);
     let page = location.pathname().ok()? + &location.search().ok()?;
     let history = window.history().ok()?;
     if let Err(e) = history.replace_state_with_url(&JsValue::NULL, "", Some(&page)) {
@@ -112,8 +112,8 @@ pub fn pick_files() -> impl std::future::Future<Output = Result<Vec<(String, Vec
         if let Some(files) = input.files() {
             for i in 0..files.length() {
                 let Some(f) = files.get(i) else { continue };
-                if f.size() > hearth_client::MAX_IN_MEMORY as f64 {
-                    let max = hearth_client::MAX_IN_MEMORY >> 20;
+                if f.size() > clos_client::MAX_IN_MEMORY as f64 {
+                    let max = clos_client::MAX_IN_MEMORY >> 20;
                     return Err(format!(
                         "{} is over {max} MiB, which only the app for computers sends",
                         f.name()
@@ -258,7 +258,7 @@ pub fn start() {
                 });
                 match cfg {
                     Ok(cfg) => cx.spawn(async move |_| {
-                        hearth_client::start_remote(cfg, debug)
+                        clos_client::start_remote(cfg, debug)
                             .await
                             .map_err(|e| format!("{e:#}"))
                     }),
@@ -288,7 +288,7 @@ pub fn start() {
             });
             cx.spawn(async move |_| {
                 if let Err(e) = opened.await {
-                    tracing::error!("hearth: cannot open the window: {e:#}");
+                    tracing::error!("clos: cannot open the window: {e:#}");
                 }
             })
             .detach();

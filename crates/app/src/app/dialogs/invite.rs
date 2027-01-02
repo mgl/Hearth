@@ -46,7 +46,7 @@ pub(super) fn qr_code(qr: Arc<QrCode>) -> impl IntoElement {
     )
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Our invite link, to send or to scan.
     pub(in crate::app) fn open_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match ShownLink::new(self.invite_link()) {

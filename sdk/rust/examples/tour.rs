@@ -1,7 +1,7 @@
 //! The bot that every kit writes: it answers `sdk/protocol/told.jsonl` with
 //! `sdk/protocol/asked.jsonl`.
 
-use hearth_bot_sdk::{
+use clos_bot_sdk::{
     Bot, Button, Card, Color, Command, Content, Form, Menu, Message, Person, Question, Result,
 };
 use serde::Deserialize;

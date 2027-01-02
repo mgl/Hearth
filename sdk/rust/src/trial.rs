@@ -1,8 +1,8 @@
 //! Test a bot without Clos.
 //!
 //! ```
-//! # use hearth_bot_sdk::{Bot, Command, Message};
-//! # use hearth_bot_sdk::trial::Trial;
+//! # use clos_bot_sdk::{Bot, Command, Message};
+//! # use clos_bot_sdk::trial::Trial;
 //! # use serde_json::json;
 //! # let runtime = tokio::runtime::Runtime::new().unwrap();
 //! # runtime.block_on(async {
@@ -178,17 +178,17 @@ impl Trial {
             .await
     }
 
-    /// Tell the bot anything that `hearth-bot` can.
+    /// Tell the bot anything that `clos-bot` can.
     ///
     /// # Panics
-    /// If it is nothing that `hearth-bot` tells.
+    /// If it is nothing that `clos-bot` tells.
     pub async fn tell(&mut self, event: Value) -> Vec<Did> {
         let mut told = VecDeque::from([event]);
         let mut did = Vec::new();
         loop {
             while let Some(event) = told.pop_front() {
                 let line = event.to_string();
-                self.bot.tell(&line).expect("something hearth-bot tells");
+                self.bot.tell(&line).expect("something clos-bot tells");
             }
             let (lines, running) = self.bot.work();
             // in this order: what a handler asked before it ended counts

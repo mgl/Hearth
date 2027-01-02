@@ -69,7 +69,7 @@ impl Chosen {
         if images.is_empty() {
             return Vec::new();
         }
-        let made = hearth_client::make_aside(Make::Preview(SMALL), images).await;
+        let made = clos_client::make_aside(Make::Preview(SMALL), images).await;
         let mut made = made.unwrap_or_default().into_iter();
         let small = |data| image(&data).then(|| made.next()?.ok().map(shown))?;
         first().map(small).collect()
@@ -143,7 +143,7 @@ impl ToSend {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Send files to the open conversation, once the user agreed if they are
     /// photos or videos, or if we are to `ask`.
     pub(super) fn send_chosen(

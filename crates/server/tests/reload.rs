@@ -2,7 +2,7 @@
 
 mod common;
 
-use hearth_server::{Config, config::Connections};
+use clos_server::{Config, config::Connections};
 use std::time::Duration;
 
 fn config(max: usize, per_ip: usize) -> Config {
@@ -23,7 +23,7 @@ fn config(max: usize, per_ip: usize) -> Config {
 #[tokio::test]
 async fn new_limits_apply_without_closing_connections() {
     tokio::time::timeout(Duration::from_secs(30), async {
-        let server = hearth_server::start(config(9, 1)).await.unwrap();
+        let server = clos_server::start(config(9, 1)).await.unwrap();
         let first = common::quic(server.addr).await.expect("the first");
         assert!(common::quic(server.addr).await.is_err(), "over per_ip");
         assert!(server.reload(&config(9, 9)).unwrap());
@@ -46,8 +46,8 @@ async fn new_limits_apply_without_closing_connections() {
 
 #[tokio::test]
 async fn limits_follow_the_settings() {
-    use hearth_proto::{ClientMsg, ErrorCode, ServerMsg};
-    let server = hearth_server::start(config(9, 9)).await.unwrap();
+    use clos_proto::{ClientMsg, ErrorCode, ServerMsg};
+    let server = clos_server::start(config(9, 9)).await.unwrap();
     let mut new = config(9, 9);
     new.files.max_size = 1000;
     new.name = "Chez Zoé".into();
@@ -85,10 +85,10 @@ async fn limits_follow_the_settings() {
 
 #[tokio::test]
 async fn a_renewed_certificate_is_served() {
-    let dir = std::env::temp_dir().join(format!("hearth-renewal-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("clos-renewal-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let served = |addr| async move { common::browser_certificate(addr).await };
-    let server = hearth_server::start(config(9, 9)).await.unwrap();
+    let server = clos_server::start(config(9, 9)).await.unwrap();
     let own = served(server.addr).await;
 
     let (browsers, first) = common::certificate(&dir, "relay.example");
@@ -125,8 +125,8 @@ async fn a_renewed_certificate_is_served() {
 
 #[tokio::test]
 async fn files_go_at_the_rate_of_the_settings() {
-    use hearth_proto::{BLOB_CHUNK, ClientMsg};
-    let server = hearth_server::start(config(9, 9)).await.unwrap();
+    use clos_proto::{BLOB_CHUNK, ClientMsg};
+    let server = clos_server::start(config(9, 9)).await.unwrap();
     let mut new = config(9, 9);
     new.files.rate = 10 * BLOB_CHUNK as u64;
     server.reload(&new).unwrap();

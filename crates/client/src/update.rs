@@ -1,7 +1,7 @@
 //! Updates of the desktop app, from the releases on GitHub.
 //!
 //! A release lists its files in `SHA256SUMS`, and signs that list. The app
-//! knows the public key from its build (`HEARTH_UPDATE_KEY`, see
+//! knows the public key from its build (`CLOS_UPDATE_KEY`, see
 //! CONTRIBUTING.md): one built without it never looks for updates. Neither GitHub nor
 //! the network is trusted, only the key: the version, taken from the names in
 //! the signed list, must be newer than this one, so an old release cannot be
@@ -18,20 +18,20 @@ mod install;
 use crate::api::ProxySettings;
 use crate::text::{Text, text};
 use anyhow::{Context, Result, ensure};
+use clos_crypto::prims::sha256;
+use clos_crypto::{IdentityKey, parse_identity, release};
 use fetch::{download, get};
-use hearth_crypto::prims::sha256;
-use hearth_crypto::{IdentityKey, parse_identity, release};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Where the releases are: `HEARTH_UPDATE_URL` at build time, to try an
+/// Where the releases are: `CLOS_UPDATE_URL` at build time, to try an
 /// update without publishing one.
-const RELEASES: &str = match given(option_env!("HEARTH_UPDATE_URL")) {
+const RELEASES: &str = match given(option_env!("CLOS_UPDATE_URL")) {
     Some(url) => url,
-    None => "https://github.com/mgl/hearth/releases",
+    None => "https://github.com/mgl/clos/releases",
 };
-const KEY: Option<&str> = given(option_env!("HEARTH_UPDATE_KEY"));
+const KEY: Option<&str> = given(option_env!("CLOS_UPDATE_KEY"));
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The file of a release for this system, after its version.
 const SUFFIX: &str = if cfg!(windows) {
@@ -147,7 +147,7 @@ pub fn look(proxy: &ProxySettings) -> Result<Option<Found>> {
     let (Some(dir), Some(text)) = (DIR.get(), KEY) else {
         return Ok(None);
     };
-    let key = parse_identity(text).context("HEARTH_UPDATE_KEY")?;
+    let key = parse_identity(text).context("CLOS_UPDATE_KEY")?;
     look_at(RELEASES, dir, &key, VERSION, install::obstacle(), proxy)
 }
 
@@ -241,7 +241,7 @@ fn clean(dir: &Path, keep: impl Fn(&str) -> bool) {
 fn find(list: &str, suffix: &str) -> Option<(String, String, [u8; 32])> {
     list.lines().find_map(|line| {
         let (hash, file) = line.split_once("  ")?;
-        let v = file.strip_prefix("hearth-")?.strip_suffix(suffix)?;
+        let v = file.strip_prefix("clos-")?.strip_suffix(suffix)?;
         version(v)?;
         Some((v.into(), file.into(), unhex(hash)?))
     })
@@ -301,7 +301,7 @@ impl Update {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_proto::hex;
+    use clos_proto::hex;
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
     use std::sync::{Arc, Mutex};
@@ -376,7 +376,7 @@ mod tests {
     }
 
     fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hearth-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -384,13 +384,13 @@ mod tests {
     const APP: &[u8] = b"the app";
 
     fn name() -> String {
-        format!("hearth-0.2.0{SUFFIX}")
+        format!("clos-0.2.0{SUFFIX}")
     }
 
     /// A release `0.2.0` with a file for this system, signed by `key`.
     fn release(key: &Key) -> HashMap<String, Vec<u8>> {
         let list = format!(
-            "{}  hearth-relay-0.9.0{SUFFIX}\n{}  {}\n",
+            "{}  clos-relay-0.9.0{SUFFIX}\n{}  {}\n",
             hex(&[0; 32]),
             hex(&sha256(&[APP])),
             name()
@@ -473,7 +473,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(&part, left).unwrap();
-            std::fs::write(dir.join("hearth-0.1.5.part"), "old").unwrap();
+            std::fs::write(dir.join("clos-0.1.5.part"), "old").unwrap();
             let at = site(release(&key));
             look_from(&at, &dir, &key).unwrap();
             assert!(ready(&dir, &key.public, "0.1.0").is_some(), "{left}");
@@ -482,7 +482,7 @@ mod tests {
             let ranges: Vec<&str> = ranges.iter().filter_map(|a| a.strip_prefix(&app)).collect();
             assert_eq!(ranges, asked, "{left}");
             assert!(!part.exists());
-            assert!(!dir.join("hearth-0.1.5.part").exists());
+            assert!(!dir.join("clos-0.1.5.part").exists());
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -547,7 +547,7 @@ mod tests {
         let ten = format!("{}/ten", at.url);
         assert_eq!(get(&ten, 10, &ProxySettings::default()).unwrap().len(), 10);
         get(&ten, 9, &ProxySettings::default()).unwrap_err();
-        let file = std::env::temp_dir().join(format!("hearth-ten-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("clos-ten-{}", std::process::id()));
         for (left, max, fits) in [
             ("", 10, true),
             ("", 9, false),

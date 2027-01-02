@@ -3,7 +3,7 @@
 import unittest
 
 from bot import bot
-from hearth_bot.testing import Trial
+from clos_bot.testing import Trial
 
 
 class Rolls(unittest.TestCase):

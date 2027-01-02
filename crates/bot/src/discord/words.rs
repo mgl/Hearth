@@ -1,4 +1,4 @@
-//! What a message of Discord says, as Hearth shows it: its embeds make a card,
+//! What a message of Discord says, as Clos shows it: its embeds make a card,
 //! its components rows, and its text loses the signs that only Discord has.
 
 use serde_json::{Value, json};
@@ -294,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn signs_of_discord_become_those_of_hearth() {
+    fn signs_of_discord_become_those_of_clos() {
         for (from, to) in [
             (
                 "hi <@7> and <@!7>, <#7>, <@&7>",

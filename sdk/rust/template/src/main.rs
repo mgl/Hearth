@@ -1,6 +1,6 @@
 //! Rolls dice: /roll, /roll 20, /roll 2d6.
 
-use hearth_bot_sdk::{Bot, Button, Command, Content, Message, Result};
+use clos_bot_sdk::{Bot, Button, Command, Content, Message, Result};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -41,7 +41,7 @@ async fn main() -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_bot_sdk::trial::Trial;
+    use clos_bot_sdk::trial::Trial;
     use serde_json::json;
 
     #[tokio::test]

@@ -3,25 +3,25 @@
 mod common;
 
 use bytes::Bytes;
+use clos_crypto::x3dh::PrekeyStore;
+use clos_proto::media::{MAX_MEDIA_PACKET, MediaKind, STAMP_LEN};
+use clos_proto::{ClientMsg, Recipient, ServerMsg, WakeAddress, WakeKey};
 use common::Peer;
 use common::metrics::Exported;
-use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::media::{MAX_MEDIA_PACKET, MediaKind, STAMP_LEN};
-use hearth_proto::{ClientMsg, Recipient, ServerMsg, WakeAddress, WakeKey};
 use std::time::Duration;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn messages_calls_and_connections_are_counted() {
     let metrics = Exported::new();
-    let count = |name: &str| metrics.now(&format!("hearth.relay.{name}"));
+    let count = |name: &str| metrics.now(&format!("clos.relay.{name}"));
     let fake = common::s3::Fake::start().await;
     let (endpoint, secret) = fake.access();
-    let dir = std::env::temp_dir().join(format!("hearth-traffic-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("clos-traffic-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         data: Some(dir.clone()),
-        bucket: hearth_server::config::Bucket {
+        bucket: clos_server::config::Bucket {
             endpoint,
             name: "files".into(),
             region: "here".into(),
@@ -143,7 +143,7 @@ async fn messages_calls_and_connections_are_counted() {
     assert_eq!(count("request.duration"), expected);
 
     // one who is away is woken, or not: nobody can seal for this key
-    let prekeys = PrekeyStore::new(hearth_proto::now_millis());
+    let prekeys = PrekeyStore::new(clos_proto::now_millis());
     let publish = ClientMsg::PublishBundle {
         key: Box::new(b.id.key().clone()),
         signed_prekey: Box::new(prekeys.signed_prekey(&b.id)),

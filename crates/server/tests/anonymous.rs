@@ -4,17 +4,17 @@
 
 mod common;
 
-use common::Peer;
-use hearth_crypto::devices::{Device, Root, open_record, record_slot};
-use hearth_crypto::identity::Identity;
-use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::{
+use clos_crypto::devices::{Device, Root, open_record, record_slot};
+use clos_crypto::identity::Identity;
+use clos_crypto::x3dh::PrekeyStore;
+use clos_proto::{
     ClientMsg, ErrorCode, MAX_RECIPIENTS, MAX_SIGNAL, PROTOCOL_VERSION, Recipient, Record,
     ServerMsg, TOKEN_BYTES,
 };
+use common::Peer;
 
-async fn relay() -> hearth_server::ServerHandle {
-    hearth_server::start(hearth_server::Config {
+async fn relay() -> clos_server::ServerHandle {
+    clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     })
@@ -64,7 +64,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
             one_time_remaining: 0,
             signed_prekey: None,
             pass: None,
-            max_file: hearth_server::config::Config::default().files.max_size,
+            max_file: clos_server::config::Config::default().files.max_size,
             keep_messages: 30 * 86_400,
             keep_files: 2_592_000,
             name: String::new(),
@@ -94,7 +94,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
     }
 
     // a's prekey bundle
-    let prekeys = PrekeyStore::new(hearth_proto::now_millis());
+    let prekeys = PrekeyStore::new(clos_proto::now_millis());
     a.send(&ClientMsg::PublishBundle {
         key: Box::new(a.id.key().clone()),
         signed_prekey: Box::new(prekeys.signed_prekey(&a.id)),
@@ -222,12 +222,12 @@ async fn a_signal_counts_for_each_recipient() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_upload_is_paid_once_and_in_full() {
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
-        files: hearth_server::config::Files {
+        files: clos_server::config::Files {
             storage: 2 * TOKEN_BYTES,
             daily_upload: 5 * TOKEN_BYTES,
-            ..hearth_server::Config::default().files
+            ..clos_server::Config::default().files
         },
         ..Default::default()
     })
@@ -340,7 +340,7 @@ async fn a_device_list_is_kept_for_who_has_the_id() {
 async fn an_anonymous_connection_cannot_act_as_an_identity() {
     let server = relay().await;
     let mut anon = Peer::anonymous(server.addr).await;
-    let prekeys = PrekeyStore::new(hearth_proto::now_millis());
+    let prekeys = PrekeyStore::new(clos_proto::now_millis());
     let refused = [
         ClientMsg::PublishBundle {
             key: Box::new(anon.id.key().clone()),
@@ -399,13 +399,13 @@ async fn an_anonymous_connection_cannot_sign_in_later() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_signed_in_connection_cannot_send_fetch_transfer_files_or_call() {
-    let mut config = hearth_server::Config {
+    let mut config = clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
     };
     // all of them on one connection
     config.connections.check_clients = false;
-    let server = hearth_server::start(config).await.unwrap();
+    let server = clos_server::start(config).await.unwrap();
     let mut a = Peer::new(server.addr).await;
     let b = Peer::new(server.addr).await.id.public;
     let refused = [

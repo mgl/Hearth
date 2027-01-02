@@ -12,9 +12,9 @@ use crate::Shared;
 use crate::members;
 use anyhow::{Context, Result, ensure};
 use bytes::{BufMut, Bytes, BytesMut};
-use hearth_crypto::prims::hmac256;
-use hearth_proto::frame::{read_frame, write_frame};
-use hearth_proto::{MAX_PAYLOAD, RoomId};
+use clos_crypto::prims::hmac256;
+use clos_proto::frame::{read_frame, write_frame};
+use clos_proto::{MAX_PAYLOAD, RoomId};
 use quinn::rustls::{self, pki_types::CertificateDer};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -466,7 +466,7 @@ async fn media(shared: &Shared, conn: &quinn::Connection) {
 mod tests {
     use super::*;
     use crate::cluster::tests::{relays, until};
-    use hearth_crypto::prims::random;
+    use clos_crypto::prims::random;
 
     #[tokio::test]
     async fn the_proof_is_of_the_secret_the_relay_and_the_connection() {

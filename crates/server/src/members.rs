@@ -26,9 +26,9 @@ use crate::store::{SHARES, Share};
 use crate::tokens::Tokens;
 use crate::wire::Wire;
 use crate::{Shared, alerts};
-use hearth_crypto::prims::sha256;
-use hearth_crypto::token::Grant;
-use hearth_proto::*;
+use clos_crypto::prims::sha256;
+use clos_crypto::token::Grant;
+use clos_proto::*;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -676,11 +676,11 @@ pub async fn ask(
         return Ok(());
     }
     // nobody is named in the log
-    tracing::info!("someone asks to join: `hearth-server requests` says who");
+    tracing::info!("someone asks to join: `clos-server requests` says who");
     if shared.members.alerts(now) {
         alerts::tell(
             shared,
-            "someone asks to join. Answer in the app, or with `hearth-server requests`. \
+            "someone asks to join. Answer in the app, or with `clos-server requests`. \
              There is no other alert about it for an hour.",
         );
     }
@@ -1082,7 +1082,7 @@ mod tests {
         let asked = |rx: &mut crate::outbox::Waiting| matches!(rx.try_recv(), Ok(ServerMsg::Entry { key }) if key == members.entry_key());
         let wire = || {
             let (near, far) = tokio::io::duplex(1 << 10);
-            let (conn, send, recv) = hearth_proto::tcp::start(near, 64, Duration::from_secs(600));
+            let (conn, send, recv) = clos_proto::tcp::start(near, 64, Duration::from_secs(600));
             (Wire::Tcp(conn), (far, send, recv))
         };
         let (tx, mut told_a) = outbox::sized(4, 1 << 20);
@@ -1145,7 +1145,7 @@ mod tests {
         let shared = &relays[0].shared;
         shared.members.private.store(true, Release);
         let (near, _far) = tokio::io::duplex(1 << 10);
-        let (conn, _send, _recv) = hearth_proto::tcp::start(near, 64, Duration::from_secs(600));
+        let (conn, _send, _recv) = clos_proto::tcp::start(near, 64, Duration::from_secs(600));
         let (tx, _told) = outbox::sized(4, 1 << 20);
         shared.members.came(1, &tx, &Wire::Tcp(conn.clone()), None);
         tokio::time::pause();

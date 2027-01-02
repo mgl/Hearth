@@ -80,7 +80,7 @@ fn judge(dir: &Path, current: &str) -> Result<Verdict> {
 }
 
 /// See [`super::start`].
-pub fn start(dir: &Path, key: &hearth_crypto::IdentityKey, install_now: bool) -> Result<bool> {
+pub fn start(dir: &Path, key: &clos_crypto::IdentityKey, install_now: bool) -> Result<bool> {
     match judge(dir, VERSION)? {
         Verdict::Trying => return Ok(false),
         Verdict::GoBack => {
@@ -157,15 +157,15 @@ pub fn keep(dir: &Path) {
     }
 }
 
-/// What is replaced: `Hearth.app` on macOS, the program elsewhere.
+/// What is replaced: `Clos.app` on macOS, the program elsewhere.
 fn place() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     if cfg!(target_os = "macos") {
-        // Hearth.app/Contents/MacOS/hearth
-        let app = exe.ancestors().nth(3).context("not in Hearth.app")?;
+        // Clos.app/Contents/MacOS/clos
+        let app = exe.ancestors().nth(3).context("not in Clos.app")?;
         ensure!(
             app.extension() == Some(OsStr::new("app")),
-            "not in Hearth.app"
+            "not in Clos.app"
         );
         return Ok(app.into());
     }
@@ -194,12 +194,12 @@ pub fn obstacle() -> Option<Text> {
 /// Whether the script of the archive put the Linux app at `place`, where this
 /// user can do it again.
 fn ours(place: &Path) -> bool {
-    place.ends_with("bin/hearth") && !place.starts_with("/usr/bin") && writable(place)
+    place.ends_with("bin/clos") && !place.starts_with("/usr/bin") && writable(place)
 }
 
 /// Whether files can be made beside `place`.
 fn writable(place: &Path) -> bool {
-    let test = place.with_file_name(format!(".hearth-{}", std::process::id()));
+    let test = place.with_file_name(format!(".clos-{}", std::process::id()));
     let made = std::fs::write(&test, "").is_ok();
     remove(&test);
     made
@@ -262,7 +262,7 @@ fn restore(previous: &Path, place: &Path) -> Result<()> {
 /// Install the archive `file` of the Linux app with its own script, which
 /// also knows where the icons and the desktop entry go.
 fn unpack_over(file: &Path, work: &Path, place: &Path) -> Result<()> {
-    // <prefix>/bin/hearth
+    // <prefix>/bin/clos
     let prefix = place.ancestors().nth(2).context("not in a prefix")?;
     remove(work);
     std::fs::create_dir(work)?;
@@ -283,7 +283,7 @@ fn unpack_over(file: &Path, work: &Path, place: &Path) -> Result<()> {
 /// Put the app of the archive `zip` in the place of `app`, or leave it as it
 /// was.
 fn replace_app(zip: &Path, app: &Path) -> Result<()> {
-    let name = app.file_name().context("not in Hearth.app")?;
+    let name = app.file_name().context("not in Clos.app")?;
     let work = aside(app);
     remove(&work);
     let unzip = ["-x".as_ref(), "-k".as_ref(), zip.as_os_str()];
@@ -297,7 +297,7 @@ fn replace_app(zip: &Path, app: &Path) -> Result<()> {
         let new = if named.exists() {
             named
         } else {
-            work.join("Hearth.app")
+            work.join("Clos.app")
         };
         swap(&new, app)
     });
@@ -335,7 +335,7 @@ fn swap(_: &Path, _: &Path) -> Result<()> {
 /// ([`environment::app`]), or the app would ask for it.
 fn helper(program: &str) -> Command {
     let mut helper = Command::new(program);
-    helper.env_remove("HEARTH_PASSPHRASE");
+    helper.env_remove("CLOS_PASSPHRASE");
     helper
 }
 
@@ -378,12 +378,11 @@ mod tests {
         let helper = helper("tar");
         assert_eq!(helper.get_program(), "tar");
         let envs: Vec<_> = helper.get_envs().collect();
-        assert_eq!(envs, [("HEARTH_PASSPHRASE".as_ref(), None)]);
+        assert_eq!(envs, [("CLOS_PASSPHRASE".as_ref(), None)]);
     }
 
     fn folder(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("hearth-install-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-install-{name}-{}", std::process::id()));
         remove(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -399,11 +398,11 @@ mod tests {
     fn the_app_to_go_back_to_is_kept_beside_the_app() {
         for (app, kept) in [
             (
-                "/home/a/.local/bin/hearth",
-                "/home/a/.local/bin/hearth.previous",
+                "/home/a/.local/bin/clos",
+                "/home/a/.local/bin/clos.previous",
             ),
-            ("C:/Hearth/hearth.exe", "C:/Hearth/hearth.previous"),
-            ("/Applications/Hearth.app", "/Applications/Hearth.previous"),
+            ("C:/Clos/clos.exe", "C:/Clos/clos.previous"),
+            ("/Applications/Clos.app", "/Applications/Clos.previous"),
         ] {
             assert_eq!(previous(Path::new(app)), Path::new(kept));
         }
@@ -412,12 +411,12 @@ mod tests {
     #[test]
     fn a_start_without_an_update_clears_what_is_left() {
         let dir = folder("clear");
-        for name in ["hearth-0.0.1.exe", "hearth-9.0.0.exe.part", REFUSED] {
+        for name in ["clos-0.0.1.exe", "clos-9.0.0.exe.part", REFUSED] {
             std::fs::write(dir.join(name), "x").unwrap();
         }
         assert!(!start(&dir, &[0; 32], true).unwrap());
-        assert!(!dir.join("hearth-0.0.1.exe").exists());
-        assert!(dir.join("hearth-9.0.0.exe.part").exists());
+        assert!(!dir.join("clos-0.0.1.exe").exists());
+        assert!(dir.join("clos-9.0.0.exe.part").exists());
         assert!(dir.join(REFUSED).exists());
         remove(&dir);
     }
@@ -476,7 +475,7 @@ mod tests {
     #[test]
     fn the_program_before_is_put_back() {
         let dir = folder("restore");
-        let (app, previous) = (dir.join("hearth"), dir.join(PREVIOUS));
+        let (app, previous) = (dir.join("clos"), dir.join(PREVIOUS));
         std::fs::write(&app, "new").unwrap();
         restore(&previous, &app).unwrap_err();
         assert_eq!(read(&app), "new");
@@ -490,16 +489,16 @@ mod tests {
     #[test]
     fn only_a_folder_one_can_write_to_is_writable() {
         let dir = folder("writable");
-        assert!(writable(&dir.join("hearth")));
+        assert!(writable(&dir.join("clos")));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-        assert!(!writable(&dir.join("missing/hearth")));
+        assert!(!writable(&dir.join("missing/clos")));
         let bin = dir.join("bin");
-        assert!(!ours(&bin.join("hearth")));
+        assert!(!ours(&bin.join("clos")));
         std::fs::create_dir(&bin).unwrap();
-        assert!(ours(&bin.join("hearth")));
+        assert!(ours(&bin.join("clos")));
         assert!(!ours(&bin.join("other")));
-        assert!(!ours(&dir.join("hearth")));
-        assert!(!ours(Path::new("/usr/bin/hearth")));
+        assert!(!ours(&dir.join("clos")));
+        assert!(!ours(Path::new("/usr/bin/clos")));
         // the program of the tests is in no place an update could go
         assert!(obstacle().is_some());
         remove(&dir);
@@ -509,11 +508,11 @@ mod tests {
     #[test]
     fn the_archive_is_installed_or_nothing_changes() {
         let dir = folder("archive");
-        let (new, prefix) = (dir.join("hearth-0.2.0"), dir.join("prefix"));
-        let (app, work) = (prefix.join("bin/hearth"), dir.join("work"));
+        let (new, prefix) = (dir.join("clos-0.2.0"), dir.join("prefix"));
+        let (app, work) = (prefix.join("bin/clos"), dir.join("work"));
         std::fs::create_dir_all(new.join("share/icons")).unwrap();
         std::fs::create_dir_all(prefix.join("bin")).unwrap();
-        std::fs::write(new.join("hearth"), "new").unwrap();
+        std::fs::write(new.join("clos"), "new").unwrap();
         std::fs::write(new.join("share/icons/icon"), "icon").unwrap();
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/install.sh");
         std::fs::copy(script, new.join("install.sh")).unwrap();
@@ -528,7 +527,7 @@ mod tests {
             "-C".as_ref(),
             dir.as_os_str(),
         ];
-        tool("tar", pack.into_iter().chain(["hearth-0.2.0".as_ref()])).unwrap();
+        tool("tar", pack.into_iter().chain(["clos-0.2.0".as_ref()])).unwrap();
         unpack_over(&file, &work, &app).unwrap();
         assert_eq!(read(&app), "new");
         assert_eq!(read(&prefix.join("share/icons/icon")), "icon");
@@ -541,7 +540,7 @@ mod tests {
     #[test]
     fn the_app_is_replaced_or_left_as_it_was() {
         let dir = folder("app");
-        let (app, new) = (dir.join("Hearth.app"), dir.join("new/Hearth.app"));
+        let (app, new) = (dir.join("Clos.app"), dir.join("new/Clos.app"));
         for (app, version) in [(&app, "old"), (&new, "new")] {
             std::fs::create_dir_all(app).unwrap();
             std::fs::write(app.join("version"), version).unwrap();

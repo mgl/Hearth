@@ -12,7 +12,7 @@
 //!
 //! The cpal device callbacks only touch wait-free SPSC ring buffers (`rtrb`),
 //! never locks or allocations. Encoding and mixing run on dedicated threads
-//! woken by the callbacks; the codec work itself is `hearth_voice`, shared
+//! woken by the callbacks; the codec work itself is `clos_voice`, shared
 //! with the browser.
 
 #[cfg(sound_devices)]
@@ -29,10 +29,10 @@ use crate::engine::Internal;
 use crate::media::{MediaShared, Spoken};
 use crate::text::text;
 use anyhow::{Result, anyhow};
-use hearth_proto::IdentityKey;
-use hearth_voice::note::{self, NoteEncoder, Player};
-use hearth_voice::pipeline::{Mixer, Packet, Tune, VoiceVersions, amplify, desktop_complexity};
-use hearth_voice::{FRAME, RATE, codec};
+use clos_proto::IdentityKey;
+use clos_voice::note::{self, NoteEncoder, Player};
+use clos_voice::pipeline::{Mixer, Packet, Tune, VoiceVersions, amplify, desktop_complexity};
+use clos_voice::{FRAME, RATE, codec};
 use processing::Processing;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -165,7 +165,7 @@ impl AudioEngine {
         *self.notes.player.lock() = Playback::Decoding;
         let (notes, events) = (self.notes.clone(), self.events.clone());
         let r = std::thread::Builder::new()
-            .name("hearth-note-decode".into())
+            .name("clos-note-decode".into())
             .spawn(move || {
                 let decoded = note::decode(&file);
                 let mut p = notes.player.lock();
@@ -243,7 +243,7 @@ impl AudioEngine {
             let (media, stop, queued_ms) = (media.clone(), stop.clone(), queued_ms.clone());
             let notes = notes.clone();
             std::thread::Builder::new()
-                .name("hearth-audio-enc".into())
+                .name("clos-audio-enc".into())
                 .spawn(move || {
                     encoder_thread(media, mic, notes, stop, cap_cons, far_cons, queued_ms)
                 })?
@@ -252,7 +252,7 @@ impl AudioEngine {
             let (media, stop, events) = (media.clone(), stop.clone(), events.clone());
             let notes = notes.clone();
             std::thread::Builder::new()
-                .name("hearth-audio-mix".into())
+                .name("clos-audio-mix".into())
                 .spawn(move || {
                     mixer_thread(media, notes, stop, out_prod, far_prod, queued_ms, events)
                 })?
@@ -273,7 +273,7 @@ impl AudioEngine {
                 events: events.clone(),
             };
             std::thread::Builder::new()
-                .name("hearth-audio-io".into())
+                .name("clos-audio-io".into())
                 .spawn(move || hold_devices(wanted, ready))?
         };
         let engine = Self {

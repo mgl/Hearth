@@ -1,10 +1,10 @@
 //! How long a large group takes on a real relay:
-//! `cargo run --release -p hearth-client --no-default-features --example large -- <server> <scratch-dir> [members]`.
+//! `cargo run --release -p clos-client --no-default-features --example large -- <server> <scratch-dir> [members]`.
 //!
 //! One creates the group, then writes, renames it, removes someone and writes
 //! again. Each time, prints when half of the members and all of them had it.
 
-use hearth_client::*;
+use clos_client::*;
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 

@@ -6,7 +6,7 @@ use crate::outbox::Outbox;
 use crate::store::{MAX_QUEUE_MSGS, Queued};
 use crate::wire::Wire;
 use bytes::Bytes;
-use hearth_proto::{Health, IdentityKey, ServerMsg, Standing};
+use clos_proto::{Health, IdentityKey, ServerMsg, Standing};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -359,8 +359,8 @@ pub(crate) mod tests {
     pub fn session(room: usize, twice: bool) -> (Arc<Session>, Waiting) {
         let (tx, rx) = outbox::sized(room, OUTBOX_BYTES);
         let (end, _) = tokio::io::duplex(64);
-        let (conn, ..) = hearth_proto::tcp::start(end, 64, Duration::from_secs(60));
-        let who = hearth_crypto::prims::random();
+        let (conn, ..) = clos_proto::tcp::start(end, 64, Duration::from_secs(60));
+        let who = clos_crypto::prims::random();
         (
             Session::new(who, 1, 1, tx, Wire::Tcp(conn), twice, None),
             rx,

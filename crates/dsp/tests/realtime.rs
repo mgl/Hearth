@@ -2,10 +2,10 @@
 //! DeepFilterNet3 noise suppression, AGC2): CPU time per 10 ms frame. The
 //! audio thread runs it on every captured frame, so it must stay well under
 //! the frame length. Run in release:
-//! `cargo test --release -p hearth-dsp --test realtime -- --ignored --nocapture`.
-//! `HEARTH_BENCH_DIR=<dir>` writes `<dir>/dsp.json` for `scripts/perf-report.cjs`.
+//! `cargo test --release -p clos-dsp --test realtime -- --ignored --nocapture`.
+//! `CLOS_BENCH_DIR=<dir>` writes `<dir>/dsp.json` for `scripts/perf-report.cjs`.
 
-use hearth_dsp::{CaptureProcessor, FRAME, Networks, RATE, Settings};
+use clos_dsp::{CaptureProcessor, FRAME, Networks, RATE, Settings};
 use std::time::Instant;
 
 const FRAMES: usize = 3000; // 30 s
@@ -64,7 +64,7 @@ fn capture_chain_cost() {
             "\"{n}\":{{\"mean_us\":{mean:.1},\"p99_us\":{p99:.1},\"realtime_pct\":{rt:.2}}}"
         ));
     }
-    if let Some(dir) = std::env::var_os("HEARTH_BENCH_DIR") {
+    if let Some(dir) = std::env::var_os("CLOS_BENCH_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             std::path::Path::new(&dir).join("dsp.json"),

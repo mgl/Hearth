@@ -4,7 +4,7 @@
 use super::*;
 use crate::app::files::{Picture, file_card};
 use crate::app::messages::excerpt;
-use hearth_client::markup::plain;
+use clos_client::markup::plain;
 
 /// Shown at first, and more each time it is asked: a picture has to be
 /// downloaded to show.
@@ -51,7 +51,7 @@ impl KeptPart {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(in crate::app) fn kept_button(&self, p: Pal, cx: &mut Context<Self>) -> Button {
         Button::new("kept")
             .icon(I::FolderOpen)

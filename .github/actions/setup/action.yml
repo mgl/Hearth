@@ -47,8 +47,8 @@ runs:
     # DeepFilterNet3 model fetched by crates/dsp/build.rs, pinned by hash
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cargo/hearth-models
-        key: hearth-models-${{ hashFiles('crates/dsp/build.rs') }}
+        path: ~/.cargo/clos-models
+        key: clos-models-${{ hashFiles('crates/dsp/build.rs') }}
     # the CLI must match the wasm-bindgen crate in Cargo.lock exactly
     - id: wasm-bindgen
       if: inputs.node == 'true'

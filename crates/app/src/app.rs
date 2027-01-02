@@ -4,6 +4,8 @@
 //! client core; every update arrives as an event.
 
 use crate::i18n::{counted, decimal};
+use clos_client::antivirus::{self, Scan};
+use clos_client::*;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Edges, ElementId, Entity,
     FocusHandle, FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels, Role,
@@ -21,8 +23,6 @@ use gpui_component::{
     v_flex, window_paddings,
 };
 use gpui_kit_assets::IconName as I;
-use hearth_client::antivirus::{self, Scan};
-use hearth_client::*;
 use rust_i18n::t;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -109,7 +109,7 @@ pub(crate) use talk::TalkKey;
 use talk::{Held, Talking, key_name};
 
 actions!(
-    hearth,
+    clos,
     [
         Quit,
         OpenSettings,
@@ -189,20 +189,20 @@ pub fn bind_keys(cx: &mut App) {
     }
     cx.bind_keys([
         KeyBinding::new(k!("q"), Quit, None),
-        KeyBinding::new(k!(","), OpenSettings, Some("HearthApp")),
-        KeyBinding::new(k!("/"), OpenShortcuts, Some("HearthApp")),
-        KeyBinding::new(k!("n"), AddContact, Some("HearthApp")),
-        KeyBinding::new(k!("shift-n"), NewGroup, Some("HearthApp")),
-        KeyBinding::new(k!("i"), ConversationInfo, Some("HearthApp")),
-        KeyBinding::new(k!("f"), Search, Some("HearthApp")),
-        KeyBinding::new(k!("shift-m"), ToggleMute, Some("HearthApp")),
-        KeyBinding::new(k!("shift-d"), ToggleDeafen, Some("HearthApp")),
-        KeyBinding::new(k!("shift-e"), ToggleCamera, Some("HearthApp")),
-        KeyBinding::new(k!("c"), CopySelection, Some("HearthApp")),
-        KeyBinding::new(k!("l"), LockNow, Some("HearthApp")),
-        KeyBinding::new("alt-up", PreviousConversation, Some("HearthApp")),
-        KeyBinding::new("alt-down", NextConversation, Some("HearthApp")),
-        KeyBinding::new("escape", Back, Some("HearthSettings")),
+        KeyBinding::new(k!(","), OpenSettings, Some("ClosApp")),
+        KeyBinding::new(k!("/"), OpenShortcuts, Some("ClosApp")),
+        KeyBinding::new(k!("n"), AddContact, Some("ClosApp")),
+        KeyBinding::new(k!("shift-n"), NewGroup, Some("ClosApp")),
+        KeyBinding::new(k!("i"), ConversationInfo, Some("ClosApp")),
+        KeyBinding::new(k!("f"), Search, Some("ClosApp")),
+        KeyBinding::new(k!("shift-m"), ToggleMute, Some("ClosApp")),
+        KeyBinding::new(k!("shift-d"), ToggleDeafen, Some("ClosApp")),
+        KeyBinding::new(k!("shift-e"), ToggleCamera, Some("ClosApp")),
+        KeyBinding::new(k!("c"), CopySelection, Some("ClosApp")),
+        KeyBinding::new(k!("l"), LockNow, Some("ClosApp")),
+        KeyBinding::new("alt-up", PreviousConversation, Some("ClosApp")),
+        KeyBinding::new("alt-down", NextConversation, Some("ClosApp")),
+        KeyBinding::new("escape", Back, Some("ClosSettings")),
     ]);
     relays::bind_keys(cx);
 }
@@ -254,10 +254,10 @@ pub(crate) enum Asked {
     Show,
 }
 
-impl gpui::EventEmitter<Asked> for HearthApp {}
+impl gpui::EventEmitter<Asked> for ClosApp {}
 
 /// One relay, and the profile we have on it.
-pub struct HearthApp {
+pub struct ClosApp {
     start: Start,
     panes: Panes,
     client: ClientHandle,
@@ -461,7 +461,7 @@ pub struct HearthApp {
     _subs: Vec<Subscription>,
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(crate) fn new(
         client: ClientHandle,
         start: Start,
@@ -723,7 +723,7 @@ impl HearthApp {
     }
 }
 
-impl Render for HearthApp {
+impl Render for ClosApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
         if let Some(screen) = self.render_lock(cx) {
@@ -754,7 +754,7 @@ impl Render for HearthApp {
         messages::with_emojis(v_flex().size_full())
             .children(call)
             .child(div().flex_1().min_h_0().w_full().child(body))
-            .key_context("HearthApp")
+            .key_context("ClosApp")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, e, window, cx| {
                 this.key_down(e, window, cx);

@@ -1,4 +1,4 @@
-// Has discord.js talk to hearth-bot, on this machine.
+// Has discord.js talk to clos-bot, on this machine.
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,6 +22,6 @@ for (const path of new Set(rest)) {
   }
 }
 
-// hearth-bot holds our input open for as long as it is there
+// clos-bot holds our input open for as long as it is there
 process.stdin.on("end", () => process.exit()).resume();
 process.stdin.unref?.();

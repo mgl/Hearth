@@ -127,7 +127,7 @@ impl Suppression {
             return Self::ready(denoiser(Ok(n)));
         }
         let loading = std::thread::Builder::new()
-            .name("hearth-dsp-load".into())
+            .name("clos-dsp-load".into())
             .spawn(|| denoiser(Networks::load()));
         match loading {
             Ok(l) => Self::Loading(l),

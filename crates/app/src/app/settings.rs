@@ -274,7 +274,7 @@ pub(super) fn set_autostart(on: bool, window: &mut Window, cx: &mut App) {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // where people wait for an answer
         let part = match self.door.waiting {
@@ -659,7 +659,7 @@ impl HearthApp {
         };
         h_flex()
             .id("settings")
-            .key_context("HearthSettings")
+            .key_context("ClosSettings")
             .track_focus(&s.focus)
             .on_action(cx.listener(|this, _: &Back, window, cx| this.settings_back(window, cx)))
             .size_full()

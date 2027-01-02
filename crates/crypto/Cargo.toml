@@ -1,12 +1,12 @@
 [package]
-name = "hearth-crypto"
+name = "clos-crypto"
 version.workspace = true
 publish = false
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-hearth-proto.workspace = true
+clos-proto.workspace = true
 serde.workspace = true
 serde-big-array.workspace = true
 serde_bytes.workspace = true

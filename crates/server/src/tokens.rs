@@ -1,4 +1,4 @@
-//! Upload tokens (`hearth_crypto::token`): what each identity may upload is
+//! Upload tokens (`clos_crypto::token`): what each identity may upload is
 //! counted when it gets tokens, signed in, and nobody can tell whose they are
 //! when an anonymous connection spends them.
 //!
@@ -12,8 +12,8 @@
 //! midnight, an identity may get its share again, and a token be spent again.
 
 use crate::cluster::Secret;
-use hearth_crypto::token::{Grant, Issuer};
-use hearth_proto::{ErrorCode, IdentityKey, TOKEN_BATCH, TOKEN_BYTES, Token};
+use clos_crypto::token::{Grant, Issuer};
+use clos_proto::{ErrorCode, IdentityKey, TOKEN_BATCH, TOKEN_BYTES, Token};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -157,7 +157,7 @@ impl Tokens {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::token::Request;
+    use clos_crypto::token::Request;
 
     const ALICE: IdentityKey = [1; 32];
     const BOB: IdentityKey = [2; 32];
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn a_token_is_good_at_every_relay_of_a_cluster() {
-        let secret = Secret::new(&hearth_crypto::prims::random::<32>()).unwrap();
+        let secret = Secret::new(&clos_crypto::prims::random::<32>()).unwrap();
         let [a, b] = [(); 2].map(|_| Tokens::new(T0, Some(secret.clone())));
         let mine = get(&a, ALICE, 1).unwrap();
         assert_eq!(b.check(&mine, T0), [mine[0].nonce]);

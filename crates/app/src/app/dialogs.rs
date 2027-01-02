@@ -4,9 +4,9 @@
 
 use super::sending::ToSend;
 use super::*;
+use clos_client::caution::{Doubt, Program, Target};
 use gpui_component::TITLE_BAR_HEIGHT;
 use gpui_component::dialog::{Dialog, DialogFooter};
-use hearth_client::caution::{Doubt, Program, Target};
 use std::cell::Cell;
 
 mod devices;
@@ -256,7 +256,7 @@ impl DialogExt for Dialog {
     }
 }
 
-impl HearthApp {
+impl ClosApp {
     pub(super) fn text_input(
         placeholder: impl Into<SharedString>,
         value: Option<String>,

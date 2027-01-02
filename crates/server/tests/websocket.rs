@@ -5,10 +5,10 @@
 
 mod common;
 
+use clos_proto::frame::{read_frame, write_frame};
+use clos_proto::record::{self, Parser};
+use clos_proto::*;
 use futures_util::{SinkExt, StreamExt};
-use hearth_proto::frame::{read_frame, write_frame};
-use hearth_proto::record::{self, Parser};
-use hearth_proto::*;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
@@ -20,11 +20,11 @@ type Ws =
 async fn relay(
     dir: &std::path::Path,
 ) -> (
-    hearth_server::ServerHandle,
+    clos_server::ServerHandle,
     rustls::pki_types::CertificateDer<'static>,
 ) {
     let (browsers, cert) = common::certificate(dir, "localhost");
-    let server = hearth_server::start(hearth_server::Config {
+    let server = clos_server::start(clos_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         browsers,
         ..Default::default()
@@ -109,7 +109,7 @@ async fn recv(ws: &mut Ws, parser: &mut Parser, control: &mut Vec<u8>) -> Option
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn browsers_connect_over_a_websocket() {
-    let dir = std::env::temp_dir().join(format!("hearth-ws-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("clos-ws-{}", std::process::id()));
     let (server, ca) = relay(&dir).await;
     tokio::time::timeout(Duration::from_secs(20), async {
         // only the Clos path
@@ -126,7 +126,7 @@ async fn browsers_connect_over_a_websocket() {
         else {
             panic!("no challenge");
         };
-        let me = hearth_crypto::identity::Identity::generate();
+        let me = clos_crypto::identity::Identity::generate();
         let binding = WebBinding::Host("localhost".into());
         let hello = |binding: WebBinding, sig| ClientMsg::WebHello {
             version: PROTOCOL_VERSION,

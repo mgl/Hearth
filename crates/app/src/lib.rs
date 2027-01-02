@@ -33,9 +33,9 @@ pub use assets::Assets;
 pub use background::{Setup, run};
 pub use boot::{OnStart, Starter};
 
+use clos_client::{Appearance, Profiles};
 use gpui::{App, AppContext, Entity, Window};
 use gpui_component::Root;
-use hearth_client::{Appearance, Profiles};
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -49,7 +49,7 @@ pub fn init(language: Option<String>, cx: &mut App) {
     }
     gpui_component::init(cx);
     // notifications bear this name; Windows also wants an identifier
-    cx.set_app_identity("app.hearth.Hearth", "Clos");
+    cx.set_app_identity("app.clos.Clos", "Clos");
     app::bind_keys(cx);
 }
 

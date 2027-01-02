@@ -5,9 +5,9 @@ use crate::congestion::{MAX_WIRE, Tuning, versions};
 use crate::net::Net;
 use crate::rt::{self, Instant};
 use bytes::Bytes;
-use hearth_crypto::media::{MediaReceiver, MediaSender, OwnKey};
-use hearth_proto::media::{MediaKind, Version};
-use hearth_proto::{IdentityKey, LightVoice};
+use clos_crypto::media::{MediaReceiver, MediaSender, OwnKey};
+use clos_proto::media::{MediaKind, Version};
+use clos_proto::{IdentityKey, LightVoice};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -314,7 +314,7 @@ impl MediaShared {
     }
 
     /// Cap and the others' downlink loss from the relay
-    /// ([`hearth_proto::ServerMsg::RateCap`]), applied at once: the encoder
+    /// ([`clos_proto::ServerMsg::RateCap`]), applied at once: the encoder
     /// takes them with its next packet.
     pub fn set_rate_cap(&self, bps: u32, loss_pct: u32, light: Option<LightVoice>) {
         let bps = if bps >= crate::congestion::MAX_WIRE {
@@ -472,7 +472,7 @@ impl MediaShared {
         if !self.is_active() {
             return;
         }
-        let Some((relay_ms, d)) = hearth_proto::media::unstamp(&d) else {
+        let Some((relay_ms, d)) = clos_proto::media::unstamp(&d) else {
             self.frames_rejected.fetch_add(1, Ordering::Relaxed);
             return;
         };
@@ -481,7 +481,7 @@ impl MediaShared {
         match opened {
             Ok(f) => {
                 self.bytes_received.fetch_add(
-                    (len + hearth_proto::media::STAMP_LEN) as u64,
+                    (len + clos_proto::media::STAMP_LEN) as u64,
                     Ordering::Relaxed,
                 );
                 let owd = local_ms().wrapping_sub(relay_ms);
@@ -523,8 +523,8 @@ impl MediaShared {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::media::MediaKey;
-    use hearth_crypto::prims::random;
+    use clos_crypto::media::MediaKey;
+    use clos_crypto::prims::random;
 
     #[tokio::test(start_paused = true)]
     async fn between_calls_there_is_rest_until_one_starts() {
@@ -641,7 +641,7 @@ mod tests {
         let mut packet = Vec::new();
         let mut datagram = |relay_ms| {
             s.seal(b"opus", &mut packet);
-            Bytes::from(hearth_proto::media::stamp(relay_ms, &packet))
+            Bytes::from(clos_proto::media::stamp(relay_ms, &packet))
         };
         m.on_datagram(datagram(0));
         assert_eq!(m.frames_received.load(Ordering::Relaxed), 0, "no call");
@@ -702,7 +702,7 @@ mod tests {
         let mut packet = Vec::new();
         let mut hear = |key: &OwnKey| {
             MediaSender::new(&alice, 1, key).seal(b"opus", &mut packet);
-            m.on_datagram(hearth_proto::media::stamp(0, &packet).into());
+            m.on_datagram(clos_proto::media::stamp(0, &packet).into());
             (
                 m.inbox.lock().len(),
                 m.frames_rejected.load(Ordering::Relaxed),
@@ -726,7 +726,7 @@ mod tests {
             let mut packet = Vec::new();
             for _ in 0..3 {
                 sender.seal(b"opus", &mut packet);
-                m.on_datagram(hearth_proto::media::stamp(0, &packet).into());
+                m.on_datagram(clos_proto::media::stamp(0, &packet).into());
             }
         };
         assert_eq!(m.voices(), 0);
@@ -832,7 +832,7 @@ mod tests {
         assert_eq!(m.packets_sent(), sent as u64 + 3);
         // behind what a video may have there: 40 ms at 1.6 Mb/s
         m.video.reset();
-        m.video.show(hearth_video::Source::Camera, true);
+        m.video.show(clos_video::Source::Camera, true);
         m.video.set_budget(crate::congestion::MAX_WIRE + 1_600_000);
         assert_eq!(m.video.queue_room(), 8000);
         while m.send_frame(&[0; 80], 1, &mut scratch) {

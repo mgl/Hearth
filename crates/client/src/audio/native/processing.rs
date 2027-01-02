@@ -35,7 +35,7 @@ pub(super) use computer::Processing;
 mod computer {
     use super::*;
     use crate::api::VoiceSettings;
-    use hearth_dsp::{CaptureProcessor, FRAME as SUB, Settings};
+    use clos_dsp::{CaptureProcessor, FRAME as SUB, Settings};
 
     const _: () = assert!(FRAME.is_multiple_of(SUB));
 

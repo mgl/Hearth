@@ -58,4 +58,4 @@ Linux. The same code runs in Chromium browsers.
 - There are no public communities.
 
 See also the [known limits](../../security/limits/) and the
-[roadmap](https://github.com/mgl/hearth/blob/main/ROADMAP.md).
+[roadmap](https://github.com/mgl/clos/blob/main/ROADMAP.md).

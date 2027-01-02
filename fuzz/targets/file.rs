@@ -2,7 +2,7 @@
 #![no_main]
 
 use arbitrary::Arbitrary;
-use hearth_client::fuzz::{FileRef, Part, accept, clean_name, sniff};
+use clos_client::fuzz::{FileRef, Part, accept, clean_name, sniff};
 use libfuzzer_sys::fuzz_target;
 
 #[derive(Arbitrary, Debug)]

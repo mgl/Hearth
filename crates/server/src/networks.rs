@@ -6,7 +6,7 @@
 
 use crate::config::Config;
 use crate::limits::TokenBucket;
-use hearth_proto::{ErrorCode, TOKEN_BYTES};
+use clos_proto::{ErrorCode, TOKEN_BYTES};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};

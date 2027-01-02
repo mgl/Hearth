@@ -80,7 +80,7 @@ pub const BULK_OUTBOX: usize = 4;
 /// (`MOST` in its `transfer/pace.rs`), which is 2 MiB when all are uploads.
 pub const FILES_WAITING: usize = 32;
 /// Media datagrams per second (burst) per connection: voice (50/s), the most
-/// video (`hearth_proto::rate::MAX_VIDEO`, 450/s) and what is sent again.
+/// video (`clos_proto::rate::MAX_VIDEO`, 450/s) and what is sent again.
 pub const DATAGRAM_RATE: (f64, f64) = (700.0, 1400.0);
 /// Outgoing control frames buffered per connection before it is considered stuck.
 pub const OUTBOX: usize = 4096;
@@ -89,7 +89,7 @@ pub const OUTBOX: usize = 4096;
 pub const OUTBOX_BYTES: usize = 8 * 1024 * 1024;
 
 // a message of our apps is never more than it takes in one go
-const _: () = assert!(hearth_proto::SEND_COST as f64 <= BYTES_RATE.1);
+const _: () = assert!(clos_proto::SEND_COST as f64 <= BYTES_RATE.1);
 
 #[cfg(test)]
 mod tests {

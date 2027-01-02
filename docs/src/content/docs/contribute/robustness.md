@@ -41,16 +41,16 @@ A client that starts and stops gives back everything it took:
 
 ## Memory
 
-- **Valgrind** runs the unit tests of the crates that call C: `hearth-voice`,
-  `hearth-dsp`, `hearth-crypto` and `hearth-proto`.
+- **Valgrind** runs the unit tests of the crates that call C: `clos-voice`,
+  `clos-dsp`, `clos-crypto` and `clos-proto`.
 - **Miri** runs those of the protocol and the cryptography, with the pure Rust
   backend. The tests too long for it are marked `cfg_attr(miri, ignore)`.
 
 ```bash
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="valgrind -q --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite" \
-  cargo test --lib -p hearth-voice -p hearth-dsp -p hearth-crypto -p hearth-proto --features hearth-proto/tcp
+  cargo test --lib -p clos-voice -p clos-dsp -p clos-crypto -p clos-proto --features clos-proto/tcp
 rustup toolchain install nightly-2026-12-21 --component miri,rust-src
-MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-12-21 miri test -p hearth-proto -p hearth-crypto --lib
+MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-12-21 miri test -p clos-proto -p clos-crypto --lib
 ```
 
 ## Fuzzing
@@ -96,23 +96,23 @@ a time. A change that no test notices is a missing test.
 
 ```bash
 cargo install cargo-mutants --locked
-cargo mutants -p hearth-proto
+cargo mutants -p clos-proto
 cargo mutants --in-diff <(git diff main)
 ```
 
-[.cargo/mutants.toml](https://github.com/mgl/hearth/blob/main/.cargo/mutants.toml)
+[.cargo/mutants.toml](https://github.com/mgl/clos/blob/main/.cargo/mutants.toml)
 lists what is left out: the interface, browser glue, sound devices, and the
 relay's entry point.
 
 ## Formal verification
 
-[formal/](https://github.com/mgl/hearth/blob/main/formal/README.md) models the
+[formal/](https://github.com/mgl/clos/blob/main/formal/README.md) models the
 protocols in ProVerif: signatures, PQXDH, the Double Ratchet, sealed envelopes,
 groups, files, calls, devices and the record of their list, upload tokens and signing in to the relay. `scripts/formal.sh` proves
 each model, its scenarios and its mutants, and compares what ProVerif answers
-with `formal/proverif/results`; `HEARTH_BLESS=1` records them again. A mutant
+with `formal/proverif/results`; `CLOS_BLESS=1` records them again. A mutant
 drops one check that the code makes, and must break a property. CI
-([formal.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/formal.yml))
+([formal.yml](https://github.com/mgl/clos/blob/main/.github/workflows/formal.yml))
 runs them on changes to `crates/crypto` or to the models, and every week.
 
 ```bash
@@ -122,8 +122,8 @@ scripts/formal.sh ratchet    # one model, its scenarios and mutants
 
 Part of the Rust code is proved as well. Aeneas translates it to Lean, and the
 proofs in `formal/aeneas` are about that translation, made again at each run
-([what is proved, and how to install the tools](https://github.com/mgl/hearth/blob/main/formal/README.md#the-code)).
-CI ([aeneas.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/aeneas.yml))
+([what is proved, and how to install the tools](https://github.com/mgl/clos/blob/main/formal/README.md#the-code)).
+CI ([aeneas.yml](https://github.com/mgl/clos/blob/main/.github/workflows/aeneas.yml))
 runs them on changes to that code:
 
 ```bash

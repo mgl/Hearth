@@ -3,15 +3,15 @@
 // else Windows opens a terminal with the app, and closing it stops the app
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use clos_app::autostart;
+use clos_client::{
+    Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, desktop, instance,
+    logs, memory, update,
+};
 use gpui::{
     App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px, size,
 };
 use gpui_component::TitleBar;
-use hearth_app::autostart;
-use hearth_client::{
-    Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, desktop, instance,
-    logs, memory, update,
-};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -38,13 +38,10 @@ struct Launch {
 }
 
 impl Launch {
-    /// The argument: an invite link (`hearth://add/...`, `https://.../#join/...`),
+    /// The argument: an invite link (`clos://add/...`, `https://.../#join/...`),
     /// or a relay, which replaces the one saved in the first profile. Without either, the app asks for one.
     fn new(arg: Option<String>, passphrase: Option<String>) -> Result<Self, &'static str> {
-        let scheme = |a: &String| {
-            a.get(..7)
-                .is_some_and(|s| s.eq_ignore_ascii_case("hearth:"))
-        };
+        let scheme = |a: &String| a.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("clos:"));
         let link = arg.clone();
         let link = link.filter(|a| scheme(a) || a.contains('#') && Link::parse(a).is_some());
         if link.as_deref().is_some_and(|l| Link::parse(l).is_none()) {
@@ -65,19 +62,19 @@ impl Launch {
         }
         let server = arg
             .filter(|_| link.is_none())
-            .or_else(|| std::env::var("HEARTH_SERVER").ok());
+            .or_else(|| std::env::var("CLOS_SERVER").ok());
         let cfg = ClientConfig {
             server,
-            data_dir: std::env::var_os("HEARTH_DATA")
+            data_dir: std::env::var_os("CLOS_DATA")
                 .map_or_else(ClientConfig::default_data_dir, Into::into),
             passphrase: None,
-            audio: std::env::var_os("HEARTH_NO_AUDIO").is_none(),
+            audio: std::env::var_os("CLOS_NO_AUDIO").is_none(),
         };
         Ok(Self {
             message: link.unwrap_or_default(),
             cfg,
             passphrase,
-            theme: match std::env::var("HEARTH_THEME").as_deref() {
+            theme: match std::env::var("CLOS_THEME").as_deref() {
                 Ok("light") => Some(Appearance::Light),
                 Ok("dark") => Some(Appearance::Dark),
                 _ => None,
@@ -101,7 +98,7 @@ struct Links {
 
 fn main() {
     // before any thread starts: nothing that the app starts inherits it
-    let passphrase = hearth_client::environment::take_passphrase();
+    let passphrase = clos_client::environment::take_passphrase();
     // also how the installer finds out whether the app can run
     if std::env::args().nth(1).as_deref() == Some("--version") {
         desktop::use_terminal();
@@ -130,7 +127,7 @@ fn main() {
         return;
     }
     let (sender, opened) = async_channel::unbounded::<String>();
-    let app = platform().with_assets(hearth_app::Assets);
+    let app = platform().with_assets(clos_app::Assets);
     let tx = sender.clone();
     // a click on the icon in the dock: a link that leads nowhere
     app.on_reopen(move |_| _ = tx.try_send(String::new()));
@@ -155,7 +152,7 @@ fn platform() -> gpui::Application {
 }
 
 fn open(launch: Launch, links: Links, hidden: bool, cx: &mut App) {
-    hearth_app::init(std::env::var("HEARTH_LANG").ok(), cx);
+    clos_app::init(std::env::var("CLOS_LANG").ok(), cx);
     let clients = Clients::default();
     let Links { sender, opened } = links;
     if !launch.message.is_empty() {
@@ -163,7 +160,7 @@ fn open(launch: Launch, links: Links, hidden: bool, cx: &mut App) {
     }
     stop_at_the_end(clients.clone(), cx);
     let profiles = Profiles::new(launch.cfg.data_dir.clone());
-    let launch = hearth_app::Launch {
+    let launch = clos_app::Launch {
         on_start: on_start(clients, launch.cfg.data_dir.clone(), sender),
         start: starter(launch.cfg, profiles.clone(), launch.message),
         profiles,
@@ -171,13 +168,13 @@ fn open(launch: Launch, links: Links, hidden: bool, cx: &mut App) {
         theme: launch.theme,
         links: opened,
     };
-    let setup = hearth_app::Setup {
+    let setup = clos_app::Setup {
         launch,
         window: window_options,
         trim,
         hidden,
     };
-    hearth_app::run(setup, cx);
+    clos_app::run(setup, cx);
 }
 
 /// Give back to the system the memory that nothing uses any more.
@@ -196,15 +193,15 @@ fn window_options(cx: &App) -> WindowOptions {
         }),
         window_decorations: Some(WindowDecorations::Client),
         window_min_size: Some(size(px(360.), px(480.))),
-        // Wayland app id: matches the installed app.hearth.Hearth.desktop,
+        // Wayland app id: matches the installed app.clos.Clos.desktop,
         // which gives the window its name and icon in the shell
-        app_id: Some("app.hearth.Hearth".into()),
+        app_id: Some("app.clos.Clos".into()),
         ..TitleBar::window_options()
     }
 }
 
 /// Starts the client of a profile, with its passphrase if it has one.
-fn starter(cfg: ClientConfig, profiles: Profiles, message: String) -> hearth_app::Starter {
+fn starter(cfg: ClientConfig, profiles: Profiles, message: String) -> clos_app::Starter {
     Rc::new(move |profile, passphrase, cx| {
         // where another app listens, whatever the profile
         let data_dir = cfg.data_dir.clone();
@@ -217,7 +214,7 @@ fn starter(cfg: ClientConfig, profiles: Profiles, message: String) -> hearth_app
         };
         let message = message.clone();
         cx.background_executor().spawn(async move {
-            let started = hearth_client::start(cfg).map_err(|e| {
+            let started = clos_client::start(cfg).map_err(|e| {
                 let e = format!("{e:#}");
                 // another app may be starting on this profile: it took the
                 // profile, its listener is not up yet
@@ -253,7 +250,7 @@ fn on_start(
     clients: Clients,
     data_dir: PathBuf,
     sender: async_channel::Sender<String>,
-) -> hearth_app::OnStart {
+) -> clos_app::OnStart {
     let mut once = Some(sender);
     Rc::new(RefCell::new(
         move |profile: &str, c: &ClientHandle, _: &mut App| {

@@ -22,7 +22,7 @@ url = "https://ntfy.sh/a-name-nobody-can-guess"
 | Clos | the [webhook of a bot](../../bots/run/#webhooks), best on another relay | `"text"` |
 
 ```bash
-hearth-server try-alert --config relay.toml
+clos-server try-alert --config relay.toml
 ```
 
 sends one at once. An alert says what is wrong, what to do about it, and later
@@ -38,9 +38,9 @@ On the machine of the relay, with the same settings as the relay (`--config`,
 `--data` or the environment):
 
 ```bash
-hearth-server status
-docker exec hearth-relay hearth-server status               # with Docker
-kubectl exec hearth-relay-0 -- hearth-server status         # with the chart
+clos-server status
+docker exec clos-relay clos-server status               # with Docker
+kubectl exec clos-relay-0 -- clos-server status         # with the chart
 ```
 
 ```
@@ -90,10 +90,10 @@ go early, then new ones are refused, whatever `files.storage` says.
 ## Announce a maintenance
 
 ```bash
-hearth-server maintenance --starts-in "2 hours" --lasts "30 minutes" \
+clos-server maintenance --starts-in "2 hours" --lasts "30 minutes" \
   --note "A larger disk, for larger files."
-hearth-server maintenance --lasts "10 minutes"   # from now on
-hearth-server maintenance --over                 # done early, or called off
+clos-server maintenance --lasts "10 minutes"   # from now on
+clos-server maintenance --over                 # done early, or called off
 ```
 
 Everyone sees it above their messages, with the time on their own clock, those
@@ -107,11 +107,11 @@ relay at a time can be updated without telling anyone.
 ## Update it
 
 1. Read what is marked **Breaking** in the
-   [changelog](https://github.com/mgl/hearth/blob/main/CHANGELOG.md).
+   [changelog](https://github.com/mgl/clos/blob/main/CHANGELOG.md).
 2. Announce it, if it takes more than a moment. A restart takes a few seconds:
    the apps connect again by themselves, and calls start again.
 3. Replace the program or the image, and start it with the same data folder.
-4. `hearth-server status`, then `hearth-server maintenance --over`.
+4. `clos-server status`, then `clos-server maintenance --over`.
 
 ## Keep a copy of its keys
 
@@ -119,7 +119,7 @@ The apps know a relay by its certificate. Without it, a new machine is another
 relay, which they refuse.
 
 ```bash
-hearth-server backup /root/hearth-relay-keys
+clos-server backup /root/clos-relay-keys
 ```
 
 copies the certificate and the keys, a few small files, while the relay runs.

@@ -4,9 +4,9 @@
 use super::picker::PickFor;
 use super::sending::Chosen;
 use super::*;
+use clos_client::markup::{plain, shows_nothing};
 use gpui::{Anchor, ClipboardEntry, MouseButton, Point};
 use gpui_component::popover::Popover;
-use hearth_client::markup::{plain, shows_nothing};
 use std::time::Duration;
 
 /// Lines of a passage quoted that show above an answer.
@@ -161,7 +161,7 @@ pub(super) fn is_slow(since: u64) -> bool {
     u128::from(now_ms().saturating_sub(since)) >= SLOW.as_millis()
 }
 
-impl HearthApp {
+impl ClosApp {
     /// Draw again once what starts now is slow.
     pub(super) fn draw_once_slow(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -800,7 +800,7 @@ impl HearthApp {
     pub(super) fn open_link(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) {
         match Link::parse(link) {
             Some(invite) => self.open_add_contact(Some(invite), window, cx),
-            None if link.starts_with("hearth") => {}
+            None if link.starts_with("clos") => {}
             None => match caution::target(link) {
                 Some(to) if to.doubt.is_some() => self.open_modal(Modal::Link(to), window, cx),
                 Some(to) => cx.open_url(&to.url),

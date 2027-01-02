@@ -1,6 +1,6 @@
 //! The program of the bot: started again when it stops, told what happens on
 //! its standard input, and heard on its standard output. What it writes on its
-//! standard error goes to that of `hearth-bot`.
+//! standard error goes to that of `clos-bot`.
 
 use crate::talk::{Asked, Place};
 use std::path::PathBuf;
@@ -115,7 +115,7 @@ impl Keeper {
         Command::new(&self.run[0])
             .args(&self.run[1..])
             .current_dir(&self.folder)
-            .env_remove("HEARTH_BOT_PASSPHRASE")
+            .env_remove("CLOS_BOT_PASSPHRASE")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)

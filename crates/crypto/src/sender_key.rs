@@ -18,7 +18,7 @@ use crate::prims::{
 };
 use crate::ratchet::kdf_ck;
 use crate::{CryptoError, Result};
-use hearth_proto::Tag;
+use clos_proto::Tag;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use zeroize::Zeroize;

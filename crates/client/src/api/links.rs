@@ -1,23 +1,23 @@
 //! Links that add a contact or join a group.
 //!
 //! They lead to a page of the website, since most messengers make nothing of
-//! a `hearth://` link. That page opens the app, or says how to get it. What
+//! a `clos://` link. That page opens the app, or says how to get it. What
 //! the link says is after its `#`, which browsers send to no server: whoever
 //! hosts the page learns neither who invites nor how to join.
 
 use super::{Command, Relay};
-use hearth_crypto::sender_key::GroupId;
-use hearth_crypto::{identity_to_string, parse_identity};
-use hearth_proto::{IdentityKey, hex};
+use clos_crypto::sender_key::GroupId;
+use clos_crypto::{identity_to_string, parse_identity};
+use clos_proto::{IdentityKey, hex};
 use serde::{Deserialize, Serialize};
 
-/// The address of the website, `HEARTH_SITE` when this is compiled.
-const SITE: &str = match option_env!("HEARTH_SITE") {
+/// The address of the website, `CLOS_SITE` when this is compiled.
+const SITE: &str = match option_env!("CLOS_SITE") {
     Some(site) if !site.is_empty() => site,
-    _ => "https://mgl.github.io/Hearth/",
+    _ => "https://mgl.github.io/clos/",
 };
 /// How the links that the system opens in the app begin.
-const APP: &str = "hearth://";
+const APP: &str = "clos://";
 
 /// The address of a page of the website.
 pub fn page(path: &str) -> String {
@@ -41,7 +41,7 @@ fn said(link: &str) -> Option<&str> {
 
 /// What a friend needs to reach you, shared as a link:
 /// `<website>/invite/#add/<ID>?relay=<host:port>&pin=<hex>&name=<name>`, or
-/// `hearth://add/…` for the app alone. Opened, or pasted in the app, it adds
+/// `clos://add/…` for the app alone. Opened, or pasted in the app, it adds
 /// the contact and, for a profile without a relay yet, joins theirs
 /// ([`Command::AcceptInvite`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,7 +82,7 @@ impl Invite {
 
 /// What it takes to join a group, shared as a link:
 /// `<website>/invite/#join/<group>/<secret>?admin=<ID>&relay=…&pin=…&name=…`,
-/// or `hearth://join/…`. The administrators it names are asked ([`Command::JoinGroup`]), and any of
+/// or `clos://join/…`. The administrators it names are asked ([`Command::JoinGroup`]), and any of
 /// them lets in whoever has the secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupInvite {
@@ -127,7 +127,7 @@ impl GroupInvite {
 }
 
 /// What makes a new device one of ours, shown as a QR code by the main one:
-/// `hearth://device/<code>?relay=<host:port>&pin=<hex>`. It holds the secret
+/// `clos://device/<code>?relay=<host:port>&pin=<hex>`. It holds the secret
 /// code, so it is only read off a screen: [`Link::parse`] does not take it,
 /// and no app opens it from another.
 #[derive(Clone, PartialEq, Eq)]
@@ -138,7 +138,7 @@ pub struct DeviceLink {
 }
 
 impl DeviceLink {
-    const PREFIX: &str = "hearth://device/";
+    const PREFIX: &str = "clos://device/";
 
     pub fn link(&self) -> String {
         let mut q = Query::new(format!("{}{}", Self::PREFIX, self.code));
@@ -148,7 +148,7 @@ impl DeviceLink {
 
     pub fn parse(s: &str) -> Option<Self> {
         let (code, params) = Params::parse(s.trim().strip_prefix(Self::PREFIX)?)?;
-        hearth_crypto::link::LinkCode::parse(code)?;
+        clos_crypto::link::LinkCode::parse(code)?;
         Some(Self {
             code: code.to_string(),
             relay: params.relay?,
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn an_invite_link_round_trips() {
-        let id = hearth_crypto::Identity::generate().public;
+        let id = clos_crypto::Identity::generate().public;
         let full = Invite {
             id,
             name: "Zoé & co/100%".into(),
@@ -356,12 +356,12 @@ mod tests {
         assert_eq!(Invite::parse(&bare.link()), Some(bare.clone()));
         // a bare ID is an invite with nothing else
         assert_eq!(
-            Invite::parse(&hearth_crypto::identity_to_string(&id)),
+            Invite::parse(&clos_crypto::identity_to_string(&id)),
             Some(bare)
         );
         // the same for the app alone, or from another address of the website
         let (_, said) = link.split_once('#').unwrap();
-        for start in ["hearth://", "https://hearth.example/app/?lang=fr#"] {
+        for start in ["clos://", "https://clos.example/app/?lang=fr#"] {
             let link = format!("{start}{said}");
             assert_eq!(Invite::parse(&link), Some(full.clone()), "{link}");
         }
@@ -374,8 +374,8 @@ mod tests {
         assert_eq!(Invite::parse(&jr.link()), Some(jr));
         // unknown parameters are ignored, a relay without pins is trusted on first use
         let link = format!(
-            "hearth://add/{}?v=2&relay=r.example:7443",
-            hearth_crypto::identity_to_string(&id)
+            "clos://add/{}?v=2&relay=r.example:7443",
+            clos_crypto::identity_to_string(&id)
         );
         let r = Invite::parse(&link).unwrap().relay.unwrap();
         assert_eq!((r.addr.as_str(), r.pins.len()), ("r.example:7443", 0));
@@ -389,32 +389,32 @@ mod tests {
             path.ends_with("/start/relay/") && !path.contains("//"),
             "{page}"
         );
-        if option_env!("HEARTH_SITE").is_none_or(str::is_empty) {
-            assert_eq!(page, "https://mgl.github.io/Hearth/start/relay/");
+        if option_env!("CLOS_SITE").is_none_or(str::is_empty) {
+            assert_eq!(page, "https://mgl.github.io/clos/start/relay/");
         }
     }
 
     #[test]
     fn a_broken_invite_is_refused() {
-        let id = hearth_crypto::identity_to_string(&hearth_crypto::Identity::generate().public);
+        let id = clos_crypto::identity_to_string(&clos_crypto::Identity::generate().public);
         for bad in [
-            format!("hearth://add/{id}?relay=host:1%0D/%0D"),
-            format!("hearth://add/{id}?relay=my%20host:1"),
+            format!("clos://add/{id}?relay=host:1%0D/%0D"),
+            format!("clos://add/{id}?relay=my%20host:1"),
             String::new(),
-            format!("http://hearth.example/invite/#add/{id}"),
-            format!("https://hearth.example/invite/add/{id}"),
-            format!("https://hearth.example/invite/#{id}"),
-            "https://hearth.example/invite/#add/".into(),
-            "hearth://add/".into(),
-            "hearth://add/notanid".into(),
+            format!("http://clos.example/invite/#add/{id}"),
+            format!("https://clos.example/invite/add/{id}"),
+            format!("https://clos.example/invite/#{id}"),
+            "https://clos.example/invite/#add/".into(),
+            "clos://add/".into(),
+            "clos://add/notanid".into(),
             // `0` is not a base58 digit: `x` could still decode to a key
             format!("{id}0"),
-            format!("hearth://add/{id}?name=%E9"),
-            format!("hearth://add/{id}?name=%4"),
-            format!("hearth://add/{id}?name=%zz"),
-            format!("hearth://add/{id}?relay=r:1&pin=abcd"),
-            format!("hearth://add/{id}?pin={}", "ab".repeat(32)),
-            format!("hearth://add/{id}?relay="),
+            format!("clos://add/{id}?name=%E9"),
+            format!("clos://add/{id}?name=%4"),
+            format!("clos://add/{id}?name=%zz"),
+            format!("clos://add/{id}?relay=r:1&pin=abcd"),
+            format!("clos://add/{id}?pin={}", "ab".repeat(32)),
+            format!("clos://add/{id}?relay="),
         ] {
             assert_eq!(Invite::parse(&bad), None, "{bad}");
         }
@@ -422,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_group_link_round_trips() {
-        let id = || hearth_crypto::Identity::generate().public;
+        let id = || clos_crypto::Identity::generate().public;
         let full = GroupInvite {
             group: [0xab; 16],
             link: [1; 16],
@@ -463,16 +463,16 @@ mod tests {
 
         let (g, admin) = ("ab".repeat(16), identity_to_string(&kept[0]));
         for bad in [
-            format!("hearth://join/{g}/{g}"),
-            format!("hearth://join/{g}?admin={admin}"),
-            format!("hearth://join/{g}/{}?admin={admin}", &g[1..]),
-            format!("hearth://join/{g}/+{}?admin={admin}", &g[1..]),
-            format!("hearth://join/{g}/{g}?admin=nobody"),
+            format!("clos://join/{g}/{g}"),
+            format!("clos://join/{g}?admin={admin}"),
+            format!("clos://join/{g}/{}?admin={admin}", &g[1..]),
+            format!("clos://join/{g}/+{}?admin={admin}", &g[1..]),
+            format!("clos://join/{g}/{g}?admin=nobody"),
             format!(
-                "hearth://join/{g}/{g}?{}",
+                "clos://join/{g}/{g}?{}",
                 format!("admin={admin}&").repeat(4)
             ),
-            format!("hearth://add/{g}/{g}?admin={admin}"),
+            format!("clos://add/{g}/{g}?admin={admin}"),
         ] {
             assert_eq!(Link::parse(&bad), None, "{bad}");
         }
@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn a_device_link_round_trips_and_no_app_opens_it() {
-        let code = hearth_crypto::link::LinkCode::generate().text().to_string();
+        let code = clos_crypto::link::LinkCode::generate().text().to_string();
         let full = DeviceLink {
             code: code.clone(),
             relay: Relay {
@@ -491,12 +491,12 @@ mod tests {
         let link = full.link();
         assert!(DeviceLink::parse(&format!(" {link}\n")) == Some(full));
         assert_eq!(Link::parse(&link), None);
-        let shared = link.replace("hearth://", "https://hearth.example/#");
+        let shared = link.replace("clos://", "https://clos.example/#");
         assert!(DeviceLink::parse(&shared).is_none(), "{shared}");
         for bad in [
-            format!("hearth://device/{code}"),
-            format!("hearth://device/{}?relay=r:1", &code[1..]),
-            format!("hearth://add/{code}?relay=r:1"),
+            format!("clos://device/{code}"),
+            format!("clos://device/{}?relay=r:1", &code[1..]),
+            format!("clos://add/{code}?relay=r:1"),
             code,
         ] {
             assert!(DeviceLink::parse(&bad).is_none(), "{bad}");

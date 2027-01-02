@@ -4,15 +4,15 @@ description: Weak networks, processor time, the browser and the relay under stre
 ---
 
 `scripts/perf-report.cjs` compares the results with the limits of
-[perf/baseline.json](https://github.com/mgl/hearth/blob/main/perf/baseline.json)
+[perf/baseline.json](https://github.com/mgl/clos/blob/main/perf/baseline.json)
 and fails beyond them. CI also compares them with `main`, and warns when a
 metric is 25 % worse, or 5 % for the [micro-benchmarks](#micro-benchmarks).
 
 ```bash
-export HEARTH_BENCH_DIR=$PWD/target/perf
-cargo test --release -p hearth-client --test weak_network -- --nocapture
-cargo test --release -p hearth-voice -p hearth-dsp --test realtime -- --ignored --nocapture
-cargo bench --profile ci -p hearth-client --bench micro   # Linux, needs valgrind
+export CLOS_BENCH_DIR=$PWD/target/perf
+cargo test --release -p clos-client --test weak_network -- --nocapture
+cargo test --release -p clos-voice -p clos-dsp --test realtime -- --ignored --nocapture
+cargo bench --profile ci -p clos-client --bench micro   # Linux, needs valgrind
 node scripts/perf-report.cjs target/perf
 ```
 
@@ -33,9 +33,9 @@ rebuild.
 | Listener's downlink 32 kb/s | 100 % | 197 ms | |
 | Uplink 16 kb/s, 300 ms | 100 % | 538 ms | 8.9 % |
 
-- `HEARTH_SCENARIO=<part of a name>` runs the matching scenarios only.
-- `HEARTH_FIXED_RATE=1` turns rate control off.
-- `HEARTH_HARSH=1` adds the links of [Bad networks](../../internals/bad-networks/), which
+- `CLOS_SCENARIO=<part of a name>` runs the matching scenarios only.
+- `CLOS_FIXED_RATE=1` turns rate control off.
+- `CLOS_HARSH=1` adds the links of [Bad networks](../../internals/bad-networks/), which
   have no limits in CI.
 
 ## CPU
@@ -74,7 +74,7 @@ or Valgrind.
 - main thread CPU time for a scripted workload (typing, window resizes).
 
 ```bash
-target/debug/hearth-web serve --root web --listen 127.0.0.1:8090 &
+target/debug/clos-web serve --root web --listen 127.0.0.1:8090 &
 node scripts/web-bench.cjs "http://127.0.0.1:8090/?relay=127.0.0.1:9" target/perf
 ```
 
@@ -102,7 +102,7 @@ write. The arguments are the relay, the groups, the members of each, and the
 seconds:
 
 ```bash
-cargo run --release -p hearth-client --example loadgen -- 127.0.0.1:7443 20 5 300
+cargo run --release -p clos-client --example loadgen -- 127.0.0.1:7443 20 5 300
 ```
 
 `client/examples/large.rs` puts as many people as asked in one group, and says
@@ -110,6 +110,6 @@ how long each of them waits for what happens there. They all come from one
 address, of which the relay has to take more than usual:
 
 ```bash
-hearth-server --set connections.per_ip=5000 --set connections.new_per_ip=5000 --set "files.daily_upload_per_ip=900 TB"
-cargo run --release -p hearth-client --example large -- 127.0.0.1:7443 /tmp/large 1000
+clos-server --set connections.per_ip=5000 --set connections.new_per_ip=5000 --set "files.daily_upload_per_ip=900 TB"
+cargo run --release -p clos-client --example large -- 127.0.0.1:7443 /tmp/large 1000
 ```

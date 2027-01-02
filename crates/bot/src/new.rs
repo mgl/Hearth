@@ -1,11 +1,11 @@
-//! `hearth-bot new`: the folder of a bot that works, in one of several
+//! `clos-bot new`: the folder of a bot that works, in one of several
 //! languages. The kit it is written with goes in the folder: there is nothing
-//! to install, and it is the one that this `hearth-bot` understands.
+//! to install, and it is the one that this `clos-bot` understands.
 
 use crate::config::SAMPLE;
 use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum;
-use hearth_client::Invite;
+use clos_client::Invite;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -27,11 +27,11 @@ macro_rules! files {
 const PYTHON: Files = files!("python",
     "bot.py" <- "template/bot.py",
     "test_bot.py" <- "template/test_bot.py",
-    "hearth_bot/__init__.py" <- "hearth_bot/__init__.py",
-    "hearth_bot/_bot.py" <- "hearth_bot/_bot.py",
-    "hearth_bot/_model.py" <- "hearth_bot/_model.py",
-    "hearth_bot/testing.py" <- "hearth_bot/testing.py",
-    "hearth_bot/py.typed" <- "hearth_bot/py.typed",
+    "clos_bot/__init__.py" <- "clos_bot/__init__.py",
+    "clos_bot/_bot.py" <- "clos_bot/_bot.py",
+    "clos_bot/_model.py" <- "clos_bot/_model.py",
+    "clos_bot/testing.py" <- "clos_bot/testing.py",
+    "clos_bot/py.typed" <- "clos_bot/py.typed",
 );
 const TYPESCRIPT: Files = files!("typescript",
     "bot.ts" <- "template/bot.ts",
@@ -96,7 +96,7 @@ impl Lang {
                 "Python",
                 "bot.py",
                 "test_bot.py",
-                "hearth_bot/",
+                "clos_bot/",
                 "python",
                 guide!("python", "tests/tour.py"),
             ),
@@ -127,7 +127,7 @@ impl Lang {
         };
         // without what it says of itself to those who write the kits
         let (_, tour) = tour.split_once("\n\n").expect("its first lines");
-        let tour = tour.replace("../src/index.ts", "#hearth-bot");
+        let tour = tour.replace("../src/index.ts", "#clos-bot");
         let parts = [
             ("{language}", language),
             ("{program}", program),
@@ -143,7 +143,7 @@ impl Lang {
         parts.into_iter().fold(ASSISTANT.into(), fill)
     }
 
-    /// What `hearth-bot` starts.
+    /// What `clos-bot` starts.
     fn run(self) -> &'static [&'static str] {
         match self {
             Self::Python => &[PYTHON_RUNS, "bot.py"],
@@ -201,7 +201,7 @@ pub fn new(folder: &Path, lang: Lang, owner: Option<&str>) -> Result<String> {
     };
     let test = lang.test();
     Ok(format!(
-        "{name} is in {shown}.{owner}\n\n  cd {shown}\n  {test}\n  hearth-bot\n\n\
+        "{name} is in {shown}.{owner}\n\n  cd {shown}\n  {test}\n  clos-bot\n\n\
          To have an AI write it, open the folder in your assistant, and ask:\n\n  \
          Read AGENTS.md, then make this bot: <what it does>\n"
     ))
@@ -223,7 +223,7 @@ fn settings(name: &str, lang: Lang, owner: Option<&str>) -> String {
             "run = [\"python3\", \"dice.py\"]",
             &format!("run = [{run}]"),
         )
-        .replace("hearth://add/...", owner.unwrap_or("hearth://add/..."))
+        .replace("clos://add/...", owner.unwrap_or("clos://add/..."))
 }
 
 /// A manifest out of the workspace of Clos.
@@ -249,10 +249,10 @@ mod tests {
 
     #[test]
     fn a_new_bot_has_its_settings_and_its_kit() {
-        let dir = std::env::temp_dir().join(format!("hearth-new-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clos-new-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let id = hearth_client::identity_to_string(&[7; 32]);
-        let link = format!("hearth://add/{id}?relay=relay.example.org:7443");
+        let id = clos_client::identity_to_string(&[7; 32]);
+        let link = format!("clos://add/{id}?relay=relay.example.org:7443");
         let own = ["bot.py", "bot.ts", "main.go", "src/main.rs"];
         let starts = [PYTHON_RUNS, "node", "go", "cargo"];
         let langs = Lang::value_variants().iter();

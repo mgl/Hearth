@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Trial } from "#hearth-bot/testing";
+import { Trial } from "#clos-bot/testing";
 import { bot } from "./bot.ts";
 
 test("roll, and again", async () => {

@@ -12,17 +12,17 @@ use super::{Decode, DecoderFactory, Picture, Pictures, Shown, Video, What};
 use crate::api::{AudioDevice, Event, ScreenView};
 use crate::engine::Internal;
 use crate::media::MediaShared;
+use clos_proto::IdentityKey;
+use clos_video::capture::{self, Slot, Taken};
+use clos_video::codec::Config;
+use clos_video::hardware::{self, Player, decodes};
+use clos_video::ladder::{Ladder, largest};
+use clos_video::packet::Stream;
+use clos_video::picture::{I420, Order, Pixels, Scaler, fit, to_bgra};
+use clos_video::receive::Frame;
+use clos_video::timing::Timing;
+use clos_video::{Codec, Codecs, Source};
 use encoding::{Encoded, Encoding, Terms};
-use hearth_proto::IdentityKey;
-use hearth_video::capture::{self, Slot, Taken};
-use hearth_video::codec::Config;
-use hearth_video::hardware::{self, Player, decodes};
-use hearth_video::ladder::{Ladder, largest};
-use hearth_video::packet::Stream;
-use hearth_video::picture::{I420, Order, Pixels, Scaler, fit, to_bgra};
-use hearth_video::receive::Frame;
-use hearth_video::timing::Timing;
-use hearth_video::{Codec, Codecs, Source};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,7 +112,7 @@ impl Devices {
         let (real, internal) = (self.real, self.internal.clone());
         let camera_in_use = self.camera_in_use.clone();
         let spawned = thread::Builder::new()
-            .name(format!("hearth-{source:?}").to_lowercase())
+            .name(format!("clos-{source:?}").to_lowercase())
             .spawn(move || {
                 let _alone = (source == Source::Camera).then(|| camera_in_use.lock());
                 let error = job.run(&what, real).err();
@@ -386,7 +386,7 @@ impl DecoderFactory for Decoders {
         let broken = Arc::new(AtomicBool::new(false));
         let (pictures, card, failed) = (self.0.clone(), self.1.clone(), broken.clone());
         let spawned = thread::Builder::new()
-            .name("hearth-decoder".into())
+            .name("clos-decoder".into())
             .spawn(move || decode((Some(of), source), &queue, &pictures, &card, &failed));
         if let Err(e) = spawned {
             tracing::warn!("no thread to decode a video: {e}");
@@ -502,7 +502,7 @@ fn decode(
 
 /// Answers with [`Event::Cameras`].
 pub fn list_cameras(events: async_channel::Sender<Event>) {
-    list("hearth-cameras", events, || {
+    list("clos-cameras", events, || {
         let cameras = capture::cameras()?;
         Ok(Event::Cameras(
             (cameras.into_iter())
@@ -517,7 +517,7 @@ pub fn list_cameras(events: async_channel::Sender<Event>) {
 
 /// Answers with [`Event::Screens`].
 pub fn list_screens(events: async_channel::Sender<Event>) {
-    list("hearth-screens", events, || {
+    list("clos-screens", events, || {
         let screens = capture::screens()?;
         Ok(Event::Screens(
             (screens.into_iter())

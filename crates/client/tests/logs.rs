@@ -1,23 +1,23 @@
 //! The log file of the app. Its own test binary: the log and the panic hook
 //! are those of the whole process.
 
-use hearth_client::logs;
+use clos_client::logs;
 
 #[test]
 fn the_file_tells_what_went_wrong_and_quotes_nobody() {
-    let dir = std::env::temp_dir().join(format!("hearth-log-file-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("clos-log-file-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     logs::start();
-    tracing::info!(target: "hearth_client", "before the profile is known");
+    tracing::info!(target: "clos_client", "before the profile is known");
     assert_eq!(logs::file(), None);
     logs::keep(&dir);
     let file = logs::file().unwrap();
-    assert_eq!(file, dir.join("logs").join("hearth.log"));
+    assert_eq!(file, dir.join("logs").join("clos.log"));
     let read = || std::fs::read_to_string(&file).unwrap();
     let version = format!("Clos {} on ", env!("CARGO_PKG_VERSION"));
     assert!(read().contains(&version), "{}", read());
 
-    let detail = || tracing::debug!(target: "hearth_client", "a detail");
+    let detail = || tracing::debug!(target: "clos_client", "a detail");
     detail();
     assert!(!logs::detailed() && !read().contains("a detail"));
     logs::set_detailed(true);

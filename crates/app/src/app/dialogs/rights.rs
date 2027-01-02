@@ -2,9 +2,9 @@
 //! rooms are for, its roles, and those who are put out of it.
 
 use super::*;
+use clos_client::Role;
 use gpui_component::checkbox::Checkbox;
 use gpui_component::switch::Switch;
-use hearth_client::Role;
 
 /// A channel or a voice room, to change whom it is for.
 pub(in crate::app) struct AccessDialog {
@@ -101,7 +101,7 @@ pub(super) fn room_line(room: &RoomView, roles: &[Role]) -> Option<String> {
         .then(|| t!("For: %{who}", who = access_name(&room.enter, roles)).into())
 }
 
-impl HearthApp {
+impl ClosApp {
     /// The color of the first role of someone, where they speak.
     pub(in crate::app) fn role_color(
         &self,

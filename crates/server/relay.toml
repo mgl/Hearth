@@ -1,10 +1,10 @@
 # Clos relay configuration, with the default of every setting.
 #
 # Keep only what you change, and start the relay with `--config relay.toml`.
-# A setting can also come from the environment (HEARTH_FILES_MAX_SIZE for
+# A setting can also come from the environment (CLOS_FILES_MAX_SIZE for
 # max_size in [files]), which wins over the file, and from the command line
 # (--set files.max_size="20 MiB"), which wins over both.
-# `hearth-server config` checks the result and prints it.
+# `clos-server config` checks the result and prints it.
 #
 # The relay reads the file again when it changes. Everything applies at once,
 # without closing a connection, except `listen`, `data`, `log.format`, [bucket]
@@ -16,7 +16,7 @@
 name = ""
 
 # Only people who were let in may use the relay. Others can ask to join, from
-# their app: `hearth-server requests` shows them, and an operator can answer in
+# their app: `clos-server requests` shows them, and an operator can answer in
 # the app too. Those who already use the relay when it becomes private stay.
 private = false
 
@@ -26,7 +26,7 @@ listen = "0.0.0.0:7443"
 # Folder of the relay's identity, the messages waiting for their recipients
 # and the files. Keep it: apps refuse a relay whose identity changed.
 # Empty: nothing is written to disk, and all is lost when the relay stops.
-data = "hearth-server-data"
+data = "clos-server-data"
 
 [connections]
 # Open at once, all clients together.
@@ -148,9 +148,9 @@ copy_files_after = "5 minutes"
 # Where to tell you, the operator, that something is full, slow or failing, and
 # that it is over: an address that a message can be posted to. Empty: only the
 # log says so. Whoever knows the address can write there: keep it to yourself.
-# `hearth-server try-alert` sends one, to see that it comes.
+# `clos-server try-alert` sends one, to see that it comes.
 url = ""
-# What it expects: "text" for ntfy and hearth-bot, "slack" also for Mattermost
+# What it expects: "text" for ntfy and clos-bot, "slack" also for Mattermost
 # and Rocket.Chat, or "discord".
 format = "text"
 

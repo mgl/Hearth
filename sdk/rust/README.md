@@ -3,7 +3,7 @@
 On `tokio` and `serde`.
 
 ```rust,no_run
-use hearth_bot_sdk::{Bot, Command, Message, Result};
+use clos_bot_sdk::{Bot, Command, Message, Result};
 
 #[derive(serde::Deserialize)]
 struct Hello {
@@ -23,8 +23,8 @@ async fn main() -> Result {
 }
 ```
 
-`hearth-bot` starts the program and connects it to Clos: `hearth-bot new my-bot
+`clos-bot` starts the program and connects it to Clos: `clos-bot new my-bot
 --lang rust` makes a folder that is ready to run, with this kit in it.
 
-- [Create a bot](https://mgl.github.io/Hearth/bots/create/)
-- [What a bot can do](https://mgl.github.io/Hearth/bots/features/)
+- [Create a bot](https://mgl.github.io/clos/bots/create/)
+- [What a bot can do](https://mgl.github.io/clos/bots/features/)

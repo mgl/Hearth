@@ -1,4 +1,4 @@
-//! What is inside video packets, once open (`hearth_crypto::media`).
+//! What is inside video packets, once open (`clos_crypto::media`).
 //!
 //! A [`Piece`] of a frame:
 //!
@@ -13,8 +13,8 @@
 
 use crate::{Codec, Codecs};
 use bytes::Bytes;
-use hearth_proto::IdentityKey;
-use hearth_proto::media::MAX_FRAME;
+use clos_proto::IdentityKey;
+use clos_proto::media::MAX_FRAME;
 use serde::{Deserialize, Serialize};
 
 /// All but the data above.

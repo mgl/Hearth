@@ -270,7 +270,7 @@ fn outcomes(played: &[(Option<Outcome>, f32)]) -> Vec<Option<Outcome>> {
 
 #[test]
 fn packet_budget_fits_a_media_datagram() {
-    use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, PROOF_LEN};
+    use clos_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, PROOF_LEN};
     let around = HEADER_LEN + 16 + MAX_PROOFS * PROOF_LEN;
     assert_eq!(MAX_OPUS_BYTES + around, MAX_MEDIA_PACKET);
     // the full rate in the longest packets
