@@ -270,6 +270,8 @@ pub struct Engine {
     conn: ConnState,
     /// Whether a window shows what we tell.
     watched: bool,
+    /// How high it shows the videos of each one in a call.
+    sizes: BTreeMap<IdentityKey, u16>,
     /// Where the app wants this device to be woken, once it said so.
     wake_at: Option<Option<Box<clos_proto::WakeAddress>>>,
     /// Where the relay wakes it.
@@ -442,6 +444,7 @@ impl Engine {
             connected: false,
             conn: ConnState::Connecting { attempt: 0 },
             watched: true,
+            sizes: BTreeMap::new(),
             wake_at: None,
             woken_at: None,
             relay_keeps: None,
@@ -1044,6 +1047,7 @@ impl Engine {
             Command::SetPushToTalk(p) => self.set_push_to_talk(p),
             Command::Talk(down) => self.talk(down),
             Command::Watch(on) => self.watch(on),
+            Command::ShowSizes(sizes) => self.set_sizes(sizes),
             Command::SetBackground(on) => {
                 self.st.background = on;
                 self.dirty = true;

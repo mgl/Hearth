@@ -937,6 +937,7 @@
 "Too long to quote: %{n} characters, and at most %{max} fit. Select a part of it first.": "引用するには長すぎます。%{n}文字ありますが、%{max}文字までです。先に一部を選択してください。"
 "Too long: %{n} characters, and at most %{max} fit.": "長すぎます: %{n} 文字（最大 %{max} 文字）。"
 "Too many people asked to join from your network today. Try again tomorrow.": "今日はあなたのネットワークからの参加希望が多すぎます。明日もう一度お試しください。"
+"Too many people talk at once: nobody hears you": "同時に話している人が多すぎます。あなたの声は届きません"
 "Travel and places": "旅行と場所"
 "Try": "試す"
 "Try again": "再試行"

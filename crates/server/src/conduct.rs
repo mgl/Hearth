@@ -75,8 +75,10 @@ pub fn weight(msg: &ClientMsg) -> f64 {
         // everyone in the call is told who is there
         ClientMsg::JoinRoom { .. } => 50.0,
         // everyone in the call may have to change their rate; the apps send
-        // four a second at most
-        ClientMsg::DownlinkBudget { .. } | ClientMsg::WatchVideos(_) => 15.0,
+        // four a second at most, and the sizes of the videos twice
+        ClientMsg::DownlinkBudget { .. } | ClientMsg::WatchVideos(_) | ClientMsg::VideoSizes(_) => {
+            15.0
+        }
         _ => 1.0,
     }
 }
@@ -192,10 +194,11 @@ mod tests {
             weight(&ClientMsg::Ping { t: 0 }),
             weight(&budget),
             weight(&ClientMsg::WatchVideos(true)),
+            weight(&ClientMsg::VideoSizes(vec![])),
             weight(&join),
             weight(&publish),
         ];
-        assert_eq!(weights, [1.0, 15.0, 15.0, 50.0, 100.0]);
+        assert_eq!(weights, [1.0, 15.0, 15.0, 15.0, 50.0, 100.0]);
     }
 
     #[tokio::test(start_paused = true)]

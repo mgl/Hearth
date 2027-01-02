@@ -813,6 +813,7 @@ mod tests {
             camera: false,
             screen: false,
             videos: Vec::new(),
+            unheard: false,
             absence: Default::default(),
         };
         assert_eq!(s.apply(Event::Call(Some(call.clone()))), Some(Change::Home));

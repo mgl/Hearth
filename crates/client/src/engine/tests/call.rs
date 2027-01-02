@@ -568,11 +568,22 @@ async fn a_rate_cap_holds_for_the_call_it_names() {
             light: None,
             video_bps: 0,
             light_video_bps: None,
+            one_video_bps: 0,
         });
         assert_eq!(b.e.media.rate_cap(), cap);
-        let light = true;
-        b.e.server_msg(ServerMsg::VideoVersion { room, light });
-        assert_eq!(b.e.media.video.gets_light(), cap.is_some());
+        // the relay has its own names for those in the call
+        let name = [7; 32];
+        let names = &mut b.e.call.as_mut().unwrap().names;
+        names.insert(name, *PEER);
+        for (light, gets) in [(vec![[8; 32]], false), (vec![name], cap.is_some())] {
+            b.e.server_msg(ServerMsg::VideoVersion { room, light });
+            assert_eq!(b.e.media.video.gets_light(), gets);
+        }
+        b.e.server_msg(ServerMsg::VideoVersion {
+            room: ours,
+            light: vec![],
+        });
+        assert!(!b.e.media.video.gets_light());
     }
 }
 
@@ -710,4 +721,97 @@ async fn who_is_new_in_a_group_learns_who_is_in_its_voice_channel() {
     assert_eq!(told(&mut b), 1);
     b.e.command(Command::StartCall(*PEER));
     assert_eq!(told(&mut b), 0, "in another call");
+}
+
+/// The sizes that the relay was told since the last time.
+fn sizes_said(b: &mut Bench) -> Vec<Vec<(MemberId, u16)>> {
+    std::iter::from_fn(|| b.anon_out.try_recv().ok())
+        .filter_map(|m| match m {
+            ClientMsg::VideoSizes(sizes) => Some(sizes),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_relay_learns_how_large_each_video_is_shown() {
+    let mut b = Bench::new("video-sizes");
+    b.e.command(Command::StartCall(*PEER));
+    let (call, room) = {
+        let c = b.e.call.as_ref().unwrap();
+        (c.id, c.room)
+    };
+    let small = vec![(*PEER, 96), (*OTHER, 96)];
+    b.e.command(Command::ShowSizes(small.clone()));
+    assert!(sizes_said(&mut b).is_empty(), "nobody is there yet");
+    // the relay names them its own way, and knows nobody else
+    let name = crate::calls::member(&call, &PEER);
+    b.e.server_msg(ServerMsg::RoomPeers {
+        room,
+        peers: vec![name, [9; 32]],
+    });
+    let start = Instant::now();
+    b.e.say_sizes(start);
+    assert_eq!(sizes_said(&mut b), [[(name, 96)]]);
+    // as small still: nothing to say
+    b.e.command(Command::ShowSizes(vec![(*PEER, 180)]));
+    b.e.say_sizes(start + Duration::from_secs(1));
+    assert!(sizes_said(&mut b).is_empty());
+    // a window that is resized does not tell all the time
+    b.e.call.as_mut().unwrap().sizes_said.1 = Some(start);
+    b.e.command(Command::ShowSizes(vec![(*PEER, 300)]));
+    b.e.say_sizes(start + Duration::from_millis(499));
+    assert!(sizes_said(&mut b).is_empty());
+    b.e.say_sizes(start + Duration::from_millis(500));
+    assert_eq!(sizes_said(&mut b), [[(name, 300)]]);
+    // hidden, then as large as can be, which is what the relay assumes
+    b.e.call.as_mut().unwrap().sizes_said.1 = None;
+    b.e.command(Command::ShowSizes(vec![(*PEER, 0)]));
+    b.e.call.as_mut().unwrap().sizes_said.1 = None;
+    b.e.command(Command::ShowSizes(vec![(*PEER, 2_000)]));
+    assert_eq!(sizes_said(&mut b), [vec![(name, 0)], vec![]]);
+    // they come back under another name: said again for it
+    b.e.call.as_mut().unwrap().sizes_said.1 = None;
+    b.e.command(Command::ShowSizes(small));
+    assert_eq!(sizes_said(&mut b), [[(name, 96)]]);
+    let again = crate::calls::member(&call, &PEER);
+    b.e.server_msg(ServerMsg::RoomPeers {
+        room,
+        peers: vec![again],
+    });
+    b.e.say_sizes(start + Duration::from_secs(9));
+    assert_eq!(sizes_said(&mut b), [[(again, 96)]]);
+    // and on a new connection, where the relay knows nothing of us
+    b.e.join_room();
+    b.e.say_sizes(start + Duration::from_secs(10));
+    assert_eq!(sizes_said(&mut b), [[(again, 96)]]);
+}
+
+#[tokio::test]
+async fn a_voice_that_the_relay_does_not_forward_is_told_while_it_lasts() {
+    let mut b = Bench::new("unheard");
+    b.e.command(Command::StartCall(*PEER));
+    let room = b.e.call.as_ref().unwrap().room;
+    let unheard = |b: &mut Bench| {
+        let told = b.told().into_iter().filter_map(|e| match e {
+            Event::Call(Some(c)) => Some(c.unheard),
+            _ => None,
+        });
+        told.collect::<Vec<_>>()
+    };
+    assert_eq!(unheard(&mut b), [false]);
+    b.e.server_msg(ServerMsg::Unheard { room: [0; 16] });
+    assert!(unheard(&mut b).is_empty(), "another room");
+    b.e.server_msg(ServerMsg::Unheard { room });
+    assert_eq!(unheard(&mut b), [true]);
+    let since = b.e.call.as_ref().unwrap().unheard.unwrap();
+    b.e.server_msg(ServerMsg::Unheard { room });
+    assert!(unheard(&mut b).is_empty(), "known");
+    let again = b.e.call.as_ref().unwrap().unheard.unwrap();
+    b.e.heard_again(again + Duration::from_millis(3_999));
+    assert!(unheard(&mut b).is_empty() && again >= since);
+    b.e.heard_again(again + Duration::from_secs(4));
+    assert_eq!(unheard(&mut b), [false]);
+    b.e.heard_again(again + Duration::from_secs(5));
+    assert!(unheard(&mut b).is_empty());
 }

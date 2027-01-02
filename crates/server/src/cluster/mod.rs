@@ -36,7 +36,8 @@ use anyhow::{Context, Result};
 use bytes::Bytes;
 use clos_crypto::prims::sha256;
 use clos_proto::{
-    BlobId, ErrorCode, IdentityKey, OneTimePrekey, PrekeyBundle, Recipient, RecordSlot, RoomId,
+    BlobId, ErrorCode, IdentityKey, MemberId, OneTimePrekey, PrekeyBundle, Recipient, RecordSlot,
+    RoomId,
 };
 use link::Link;
 use parking_lot::{Mutex, RwLock};
@@ -242,9 +243,9 @@ impl Cluster {
     }
 
     /// Send a media datagram of a call to a relay with members in it.
-    pub fn send_media(&self, node: usize, room: &RoomId, data: &[u8]) {
+    pub fn send_media(&self, node: usize, room: &RoomId, from: &MemberId, data: &[u8]) {
         if let Some(l) = self.link(node) {
-            l.send_media(room, data);
+            l.send_media(room, from, data);
         }
     }
 }

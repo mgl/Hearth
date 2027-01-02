@@ -66,6 +66,31 @@ pub const START_VIDEO: u32 = 250_000;
 /// Two versions are worth it when the full one has at least this many times the
 /// rate of the light one: a percentage.
 pub const TWO_VERSIONS_PCT: u32 = 150;
+/// A room of more members than this is a crowd: the relay forwards the voices
+/// of those who talk only, not the faint sound of every open microphone, and
+/// [`VOICES`] of them at once.
+pub const CROWD: usize = 8;
+/// Most voices heard at once in a crowd: who has talked for the longest, and
+/// the last ones who started. More at once are not understood anyway.
+pub const VOICES: usize = 3;
+
+/// What a video shown `height` pixels high is worth, b/s: the rate from which
+/// its sender would make it larger than that, which nobody would see
+/// ([`ClientMsg::VideoSizes`](crate::ClientMsg::VideoSizes)). 0 when it is not
+/// shown, [`MAX_VIDEO`] when nothing is too much.
+pub const fn worth(height: u16) -> u32 {
+    match height {
+        0 => 0,
+        // 320 x 180
+        1..=220 => 170_000,
+        // 640 x 360
+        221..=420 => 440_000,
+        // 960 x 540
+        421..=620 => 880_000,
+        _ => MAX_VIDEO,
+    }
+}
+
 /// Most a member sends: voice and video.
 pub const MAX_CALL: u32 = MAX_WIRE + MAX_VIDEO;
 /// Most a member receives: what it says it can take is no more.
@@ -497,6 +522,18 @@ impl RateControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_is_worth_what_its_height_can_show() {
+        let worths = [0, 1, 220, 221, 420, 421, 620, 621, u16::MAX].map(worth);
+        let (small, medium, large) = (170_000, 440_000, 880_000);
+        assert_eq!(
+            worths,
+            [
+                0, small, small, medium, medium, large, large, MAX_VIDEO, MAX_VIDEO
+            ]
+        );
+    }
 
     struct Sim {
         rc: RateControl,

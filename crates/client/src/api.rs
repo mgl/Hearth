@@ -728,6 +728,11 @@ pub enum Command {
         on: ActOn,
         answer: Answer,
     },
+    /// How high the videos of those in the call are shown, in pixels of the
+    /// screen: the tallest of each one's, 0 for someone whose videos are not
+    /// shown. Those not named are shown as large as can be. The relay then
+    /// sends a small one in no more detail than can be seen.
+    ShowSizes(Vec<(IdentityKey, u16)>),
 }
 
 /// Which messages to find ([`Command::Find`]).
@@ -1238,6 +1243,9 @@ pub struct CallView {
     /// [`crate::ClientHandle::pictures`].
     pub videos: Vec<VideoView>,
     pub absence: Absence,
+    /// The relay does not forward our voice at present: the call is large,
+    /// and enough others talk.
+    pub unheard: bool,
 }
 
 /// Whether the user seems to have left their computer in a call: the videos of

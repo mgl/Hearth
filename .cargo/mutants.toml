@@ -323,4 +323,6 @@ exclude_re = [
     "delete ! in Members::everyone",
     # equivalent: nobody is refused, and nobody is told
     "replace > with >= in refuse_all",
+    # equivalent: no two members of a room have the same place
+    "replace < with <= in Room::turn",
 ]

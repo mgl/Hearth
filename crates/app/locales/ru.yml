@@ -975,6 +975,7 @@
 "Too long to quote: %{n} characters, and at most %{max} fit. Select a part of it first.": "Слишком длинно для цитаты: символов %{n}, а помещается не больше %{max}. Сначала выделите часть."
 "Too long: %{n} characters, and at most %{max} fit.": "Слишком длинно. Символов: %{n}, а помещается не больше %{max}."
 "Too many people asked to join from your network today. Try again tomorrow.": "Сегодня из вашей сети пришло слишком много запросов. Попробуйте завтра."
+"Too many people talk at once: nobody hears you": "Слишком много людей говорят одновременно: вас никто не слышит"
 "Travel and places": "Путешествия и места"
 "Try": "Проверить"
 "Try again": "Повторить"

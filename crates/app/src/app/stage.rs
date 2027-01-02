@@ -2,8 +2,9 @@
 //! by side or one of them large.
 
 use super::*;
-use gpui::{ObjectFit, RenderImage, img, relative};
+use gpui::{ObjectFit, RenderImage, canvas, img, relative};
 use gpui_component::switch::Switch;
+use std::cell::RefCell;
 
 /// Height of the others when one is large.
 const STRIP_H: f32 = 96.;
@@ -15,6 +16,11 @@ pub(super) struct Stage {
     large: Option<Shown>,
     /// It takes the place of the conversation.
     whole: bool,
+    /// How high each video of the others is on the screen, in its pixels, as
+    /// it was last painted.
+    heights: Rc<RefCell<HashMap<Shown, u16>>>,
+    /// What the client was last told of them.
+    sizes: Vec<(IdentityKey, u16)>,
     /// Those in a window of their own.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) detached: HashMap<Shown, super::detached::Open>,
@@ -37,6 +43,23 @@ impl Stage {
         self.large = self.large.filter(|of| !self.is_detached(of));
         self.whole &= !all.iter().all(|(of, _)| self.is_detached(of));
     }
+}
+
+/// How high each one's videos are shown, the tallest of each: what the relay
+/// is told, so that a small one comes in no more detail than can be seen.
+/// `heights`: those on the stage, once painted; one in a window of its own, or
+/// not measured yet, counts as large.
+fn sizes(theirs: &[Shown], heights: &HashMap<Shown, u16>) -> Vec<(IdentityKey, u16)> {
+    let mut sizes: Vec<(IdentityKey, u16)> = Vec::new();
+    for of in theirs {
+        let Some(who) = of.0 else { continue };
+        let height = heights.get(of).copied().unwrap_or(u16::MAX);
+        match sizes.iter_mut().find(|(id, _)| *id == who) {
+            Some((_, tallest)) => *tallest = height.max(*tallest),
+            None => sizes.push((who, height)),
+        }
+    }
+    sizes
 }
 
 /// As many columns as rows, or one more: `n` tiles in rows of this many.
@@ -128,6 +151,11 @@ impl ClosApp {
             }
         }
         self.stage.large = self.stage.large.filter(|of| there(&now, of));
+        self.stage
+            .heights
+            .borrow_mut()
+            .retain(|of, _| there(&now, of));
+        self.say_sizes();
         let screen = now
             .iter()
             .map(|(of, _)| *of)
@@ -167,6 +195,26 @@ impl ClosApp {
             self.screens = None;
             self.client.send(Command::ListScreens);
             self.open_modal(Modal::ShareScreen, window, cx);
+        }
+    }
+
+    /// Tell the client how high the videos of the others are shown, once it
+    /// changed.
+    pub(super) fn say_sizes(&mut self) {
+        let on_stage = self.on_stage();
+        let shown = |(of, _): &(Shown, bool)| (!self.stage.is_detached(of)).then_some(*of);
+        let painted: HashMap<Shown, u16> = {
+            let heights = self.stage.heights.borrow();
+            let painted = on_stage.iter().filter_map(shown);
+            painted
+                .filter_map(|of| Some((of, *heights.get(&of)?)))
+                .collect()
+        };
+        let theirs: Vec<Shown> = on_stage.iter().map(|(of, _)| *of).collect();
+        let sizes = sizes(&theirs, &painted);
+        if sizes != self.stage.sizes {
+            self.stage.sizes.clone_from(&sizes);
+            self.client.send(Command::ShowSizes(sizes));
         }
     }
 
@@ -349,6 +397,24 @@ impl ClosApp {
                 this.stage.large = (this.stage.large != Some(of)).then_some(of);
                 cx.notify();
             }))
+            .when(who.is_some(), |d| {
+                // how high it is, for the relay to send no more than shows
+                let (heights, app) = (self.stage.heights.clone(), cx.entity().downgrade());
+                let measure = canvas(
+                    move |bounds, window, cx| {
+                        let height = f32::from(bounds.size.height) * window.scale_factor();
+                        let height = height.round().clamp(1., f32::from(u16::MAX)) as u16;
+                        if heights.borrow_mut().insert(of, height) != Some(height) {
+                            let app = app.clone();
+                            cx.defer(move |cx| {
+                                let _ = app.update(cx, |this, _| this.say_sizes());
+                            });
+                        }
+                    },
+                    |_, (), _, _| {},
+                );
+                d.child(measure.absolute().size_full())
+            })
             .children(picture.map(|i| {
                 // out of the layout: an image there takes the height that goes
                 // with its width
@@ -521,6 +587,32 @@ mod tests {
     fn tiles_are_laid_out_in_a_square() {
         let got: Vec<_> = (1..=10).map(columns).collect();
         assert_eq!(got, [1, 2, 2, 2, 3, 3, 3, 3, 3, 4]);
+    }
+
+    #[test]
+    fn each_one_is_as_tall_as_their_tallest_video() {
+        let (ann, bob) = ([1; 32], [2; 32]);
+        let camera = |who| (Some(who), Source::Camera);
+        let theirs = [
+            camera(ann),
+            (Some(ann), Source::Screen),
+            camera(bob),
+            (None, Source::Camera),
+        ];
+        // nothing painted yet: as large as can be
+        let mut heights = HashMap::new();
+        let large = u16::MAX;
+        assert_eq!(sizes(&theirs, &heights), [(ann, large), (bob, large)]);
+        heights.extend([(theirs[0], 96), (theirs[2], 96), (theirs[3], 400)]);
+        assert_eq!(sizes(&theirs, &heights), [(ann, large), (bob, 96)]);
+        heights.insert(theirs[1], 540);
+        assert_eq!(sizes(&theirs, &heights), [(ann, 540), (bob, 96)]);
+        heights.insert(theirs[0], 720);
+        assert_eq!(sizes(&theirs, &heights), [(ann, 720), (bob, 96)]);
+        assert!(
+            sizes(&theirs[3..], &heights).is_empty(),
+            "ours is not theirs"
+        );
     }
 
     #[test]

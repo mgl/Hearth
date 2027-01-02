@@ -154,6 +154,10 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
   the others, it asks for a light version too, and forwards to each listener the
   one that fits. See [Voice](../voice/#slow-downlink).
 - A listener who does not look at the videos says so (`WatchVideos`), and no
-  longer gets their pictures.
+  longer gets their pictures. One who shows some of them small says how high
+  (`VideoSizes`), and gets their light version.
+- In a room of more than 8 members, the relay forwards a voice only once its
+  packets follow each other as those of someone who talks, and 3 voices at
+  once. See [Voice](../voice/#large-rooms).
 - **Video** uses what voice leaves of these budgets, and is the first to go on
   a congested path. See [Video](../video/).

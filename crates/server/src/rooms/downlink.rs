@@ -1,7 +1,9 @@
 //! The downlink of a member: what it can take, and how much may wait in it.
 
-use clos_proto::LightVoice;
+use bytes::Bytes;
 use clos_proto::rate::{LossMeter, MAX_VIDEO, MAX_WIRE};
+use clos_proto::{LightVoice, MemberId};
+use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -16,6 +18,11 @@ pub struct DownlinkRate {
     /// What it can take of each video sent to it, [`SOUND_ONLY`](clos_proto::rate::SOUND_ONLY) if it does
     /// not look; `None`: it gets none.
     pub(super) video: Option<u32>,
+    /// How high it shows the videos of some members, as it said
+    /// ([`ClientMsg::VideoSizes`](clos_proto::ClientMsg)).
+    pub(super) sizes: Vec<(MemberId, u16)>,
+    /// Those whose light video it gets, as it was last told.
+    pub(super) light_from: Vec<MemberId>,
     pub(super) sent: Caps,
 }
 
@@ -26,6 +33,8 @@ impl Default for DownlinkRate {
             counters: None,
             loss: LossMeter::default(),
             video: Some(MAX_VIDEOS),
+            sizes: Vec::new(),
+            light_from: Vec::new(),
             sent: Caps::default(),
         }
     }
@@ -39,6 +48,8 @@ pub(super) struct Caps {
     pub(super) light: Option<LightVoice>,
     pub(super) video: u32,
     pub(super) light_video: Option<u32>,
+    /// The most for a video in one version, when a light one is asked for.
+    pub(super) one_video: u32,
 }
 
 impl Default for Caps {
@@ -51,6 +62,7 @@ impl Default for Caps {
             light: None,
             video: MAX_VIDEO,
             light_video: None,
+            one_video: MAX_VIDEO,
         }
     }
 }
@@ -75,6 +87,7 @@ impl Caps {
             |a: u32, b: u32| a.abs_diff(b) >= 20_000 || (a == MAX_VIDEO) != (b == MAX_VIDEO);
         voice(self.voice, sent.voice)
             || video(self.video, sent.video)
+            || video(self.one_video, sent.one_video)
             || far(self.light, sent.light, voice)
             || far(self.light_video, sent.light_video, video)
     }
@@ -143,23 +156,38 @@ pub struct Pace {
     /// other without a silence.
     pub(super) voice_ms: AtomicU64,
     pub(super) followed: AtomicU64,
+    /// When the packets that follow each other began.
+    pub(super) began_ms: AtomicU64,
     /// When it last talked, and sent video, ms.
     pub(super) talked_ms: AtomicU64,
     pub(super) showed_ms: AtomicU64,
+    /// In a crowd, its voice packets that wait to know whether it talks, and
+    /// when the last of them came, ms.
+    pub(super) held: Mutex<(u64, Vec<Bytes>)>,
+    /// When it was last told that its voice is not forwarded, ms.
+    pub(super) unheard_ms: AtomicU64,
     /// Its downlink has no room for videos: it gets none, and does not hold
     /// back what the others get.
     pub(super) no_video: AtomicBool,
     /// It does not look at them: it gets their sound only.
     pub(super) looks_away: AtomicBool,
-    /// Which version of the voices, and of the videos, it gets when there are
-    /// two.
+    /// Its last packet of a video was of one of two versions.
+    pub(super) two: AtomicBool,
+    /// Which version of the voices it gets when there are two.
     pub(super) light_voice: AtomicBool,
-    pub(super) light_video: AtomicBool,
+    /// Whose light video it gets when there are two, and whose pictures it
+    /// does not show: a bit for the place of each in the room
+    /// ([`Member::slot`](super::Member)).
+    pub(super) light_from: AtomicU64,
+    pub(super) unseen: AtomicU64,
 }
 
 /// Packets of someone who talks follow each other within this. A microphone
 /// that is open in a silent room sends two now and then, 400 ms apart.
 const SILENCE_MS: u64 = 200;
+
+/// Most packets that wait in a crowd: three of each version of a voice.
+const HELD: usize = 6;
 
 impl Pace {
     /// A packet of its voice came at `now`, in ms.
@@ -167,9 +195,41 @@ impl Pace {
         let before = self.voice_ms.swap(now, Ordering::Relaxed);
         if now.saturating_sub(before) > SILENCE_MS {
             self.followed.store(0, Ordering::Relaxed);
+            self.began_ms.store(now, Ordering::Relaxed);
         } else if self.followed.fetch_add(1, Ordering::Relaxed) >= 1 {
             self.talked_ms.store(now, Ordering::Relaxed);
         }
+    }
+
+    /// Since when it talks, in ms, if it does at `now`: in the middle of
+    /// what it says, not a second after it like `talked_ms`.
+    pub(super) fn talks_since(&self, now: u64) -> Option<u64> {
+        let at_it = self.followed.load(Ordering::Relaxed) >= 2
+            && now.saturating_sub(self.voice_ms.load(Ordering::Relaxed)) <= SILENCE_MS;
+        at_it.then(|| self.began_ms.load(Ordering::Relaxed))
+    }
+
+    /// Keep a packet of its voice, that came at `now`, until it shows that it
+    /// talks. Those from before a silence are of no more use.
+    pub(super) fn hold(&self, packet: Bytes, now: u64) {
+        let mut held = self.held.lock();
+        if now.saturating_sub(held.0) > SILENCE_MS {
+            held.1.clear();
+        }
+        held.0 = now;
+        if held.1.len() < HELD {
+            held.1.push(packet);
+        }
+    }
+
+    /// It talks: the packets kept since it began, oldest first.
+    pub(super) fn take_held(&self, now: u64) -> Vec<Bytes> {
+        let mut held = self.held.lock();
+        let packets = std::mem::take(&mut held.1);
+        if now.saturating_sub(held.0) > SILENCE_MS {
+            return Vec::new();
+        }
+        packets
     }
 
     /// Whether `len` more bytes fit the member's queue budget, with

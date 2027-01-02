@@ -69,9 +69,12 @@ The first release. Clos has:
   H.264), on the graphics card when it can. They hold on slow and lossy
   networks, without UDP, and through an HTTP proxy, that of the system or
   another. Everyone gets the sound and the video that their own connection can
-  take: a poor one does not lower what the others get. Everyone who can hear a
-  call is shown in it. Someone who enters an empty voice room is told to the
-  others, without a sound.
+  take: a poor one does not lower what the others get. A video shown small
+  comes in no more detail than can be seen, which leaves more of a connection
+  to those shown large. In a call of more than 8, the relay forwards the voices
+  of those who talk only, three at once, and who is not heard for that is told.
+  Everyone who can hear a call is shown in it. Someone who enters an empty
+  voice room is told to the others, without a sound.
 - **Discreet connections**: to the network, the app talks to its relay as a
   browser does to a web site. Nothing in clear names Clos.
 - **Little traffic**: an app that waits sends and receives about 1 kB a minute,

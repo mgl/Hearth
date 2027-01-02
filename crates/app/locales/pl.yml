@@ -975,6 +975,7 @@
 "Too long to quote: %{n} characters, and at most %{max} fit. Select a part of it first.": "Zbyt długie, by zacytować: znaków jest %{n}, a mieści się najwyżej %{max}. Najpierw zaznacz fragment."
 "Too long: %{n} characters, and at most %{max} fit.": "Za długie. Znaków: %{n}, a mieści się najwyżej %{max}."
 "Too many people asked to join from your network today. Try again tomorrow.": "Z twojej sieci wysłano dziś zbyt wiele próśb. Spróbuj jutro."
+"Too many people talk at once: nobody hears you": "Zbyt wiele osób mówi naraz: nikt cię nie słyszy"
 "Travel and places": "Podróże i miejsca"
 "Try": "Wypróbuj"
 "Try again": "Spróbuj ponownie"

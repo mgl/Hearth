@@ -179,8 +179,17 @@ sends at most 4 Mb/s of video.
 - The two versions have their own pictures, key frames and losses. A viewer who
   changes version keeps the picture of the old one until the new one has a key
   frame. The sound of a screen has two versions too.
-- A sender whose uplink turns out to have no room for both makes the light one
-  only, and tries again after 10 s, then 20, up to 80.
+- A sender whose uplink turns out to have no room for both makes one version,
+  at the rate that the slowest viewer takes, and tries again after 10 s, then
+  20, up to 80.
+- A viewer says how high it shows the videos of each member, in pixels of the
+  screen (`VideoSizes`). A video is worth no more than what shows at that
+  size: 170 kb/s up to 220 pixels, 440 kb/s up to 420, 880 kb/s up to 620.
+  A viewer who shows one small gets its light version, and what that leaves
+  of their downlink goes to the videos they show large. When everyone shows a
+  video small, its sender makes one small version. A sender without room for
+  two versions makes the full one for all: the light one then takes nothing
+  from those who look at it large.
 - A member who does not look, because they are away or closed the window, says so
   to the relay (`WatchVideos`). They get no picture, only the sound of a
   screen, and hold nobody back. When no other member looks, the relay lowers

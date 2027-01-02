@@ -937,6 +937,7 @@
 "Too long to quote: %{n} characters, and at most %{max} fit. Select a part of it first.": "太长，无法引用：共 %{n} 个字符，最多 %{max} 个。请先选择其中一部分。"
 "Too long: %{n} characters, and at most %{max} fit.": "太长：%{n} 个字符，最多 %{max} 个。"
 "Too many people asked to join from your network today. Try again tomorrow.": "今天来自你所在网络的请求过多。请明天再试。"
+"Too many people talk at once: nobody hears you": "同时说话的人太多：别人听不到你"
 "Travel and places": "旅行与地点"
 "Try": "测试"
 "Try again": "重试"

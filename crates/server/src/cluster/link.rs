@@ -14,7 +14,7 @@ use anyhow::{Context, Result, ensure};
 use bytes::{BufMut, Bytes, BytesMut};
 use clos_crypto::prims::hmac256;
 use clos_proto::frame::{read_frame, write_frame};
-use clos_proto::{MAX_PAYLOAD, RoomId};
+use clos_proto::{MAX_PAYLOAD, MemberId, RoomId};
 use quinn::rustls::{self, pki_types::CertificateDer};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -118,9 +118,11 @@ impl Link {
         }
     }
 
-    pub fn send_media(&self, room: &RoomId, data: &[u8]) {
-        let mut d = BytesMut::with_capacity(room.len() + data.len());
+    /// What `from`, one of our members of `room`, sends to the others.
+    pub fn send_media(&self, room: &RoomId, from: &MemberId, data: &[u8]) {
+        let mut d = BytesMut::with_capacity(room.len() + from.len() + data.len());
         d.put_slice(room);
+        d.put_slice(from);
         d.put_slice(data);
         let _ = self.conn.send_datagram(d.freeze());
     }
@@ -471,11 +473,14 @@ async fn requests(shared: &Arc<Shared>, link: &Arc<Link>) {
 /// Forward what members connected to the other relay say.
 async fn media(shared: &Shared, conn: &quinn::Connection) {
     while let Ok(d) = conn.read_datagram().await {
-        let Some((room, _)) = d.split_first_chunk::<16>() else {
+        let Some((room, rest)) = d.split_first_chunk::<16>() else {
+            continue;
+        };
+        let Some((from, _)) = rest.split_first_chunk::<32>() else {
             continue;
         };
         if let Some(r) = shared.rooms.get(room) {
-            r.forward_remote(Bytes::slice(&d, room.len()..));
+            r.forward_remote(from, Bytes::slice(&d, room.len() + from.len()..));
         }
     }
 }

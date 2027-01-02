@@ -937,6 +937,7 @@
 "Too long to quote: %{n} characters, and at most %{max} fit. Select a part of it first.": "인용하기에 너무 깁니다. %{n}자이며 최대 %{max}자까지 가능합니다. 먼저 일부를 선택하세요."
 "Too long: %{n} characters, and at most %{max} fit.": "너무 깁니다: %{n}자(최대 %{max}자)."
 "Too many people asked to join from your network today. Try again tomorrow.": "오늘 이 네트워크에서 요청이 너무 많이 왔습니다. 내일 다시 시도하세요."
+"Too many people talk at once: nobody hears you": "동시에 말하는 사람이 너무 많습니다: 아무도 내 소리를 듣지 못합니다"
 "Travel and places": "여행과 장소"
 "Try": "테스트"
 "Try again": "다시 시도"

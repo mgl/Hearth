@@ -956,6 +956,7 @@
 "Too long to quote: %{n} characters, and at most %{max} fit. Select a part of it first.": "Demasiado largo para citarlo: %{n} caracteres, y caben %{max} como máximo. Selecciona antes una parte."
 "Too long: %{n} characters, and at most %{max} fit.": "Demasiado largo: %{n} caracteres, y caben %{max} como máximo."
 "Too many people asked to join from your network today. Try again tomorrow.": "Hoy han llegado demasiadas solicitudes desde tu red. Inténtalo mañana."
+"Too many people talk at once: nobody hears you": "Demasiadas personas hablan a la vez: nadie te oye"
 "Travel and places": "Viajes y lugares"
 "Try": "Probar"
 "Try again": "Reintentar"

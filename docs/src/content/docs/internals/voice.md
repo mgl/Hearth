@@ -114,6 +114,25 @@ twice, and the relay forwards to each listener the version of their group:
 Both versions number their packets by the place of their first frame in time, so a
 listener who changes version hears no gap. They have a key each.
 
+### Large rooms
+
+In a room of more than 8 members, the relay does not forward every voice
+packet (`Room::turn` in `crates/server/src/rooms.rs`). It reads none of them:
+it goes by when they come.
+
+- An open microphone in a silent room sends two packets every 400 ms. In a
+  room of 32 that is 155 packets a second to each member, for nothing to hear.
+  The relay keeps the first two packets of a voice, and forwards them with the
+  third if that one follows within 200 ms, as when someone talks. Nothing of
+  what they say is lost, and silence is not forwarded.
+- Three voices are forwarded at once: that of who began first, who has the
+  floor, and those of the last two who began. Someone who keeps a microphone
+  busy, with music for example, then shuts nobody out. The place of one who
+  stops is free 200 ms later.
+- A member whose voice is not forwarded is told so (`Unheard`), once in three
+  seconds while it lasts, and the app shows it.
+- The budget of a slow downlink is divided by three voices at most.
+
 ### No UDP
 
 If QUIC has no answer after 1.5 s, the desktop app also tries TLS 1.3 over TCP

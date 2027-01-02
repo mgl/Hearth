@@ -102,8 +102,8 @@ async fn hear(h: &ClientHandle, of: &ClientHandle) {
     panic!("{heard} frames of the screen's sound");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_group_sees_a_camera_and_a_screen() {
+/// A relay, three members of a group connected to it, and the group.
+async fn team() -> (clos_server::ServerHandle, [ClientHandle; 3], GroupId) {
     let _ = tracing_subscriber::fmt()
         .with_env_filter("clos_client=debug,clos_server=debug")
         .with_test_writer()
@@ -146,8 +146,12 @@ async fn a_group_sees_a_camera_and_a_screen() {
             .await,
         );
     }
-    let group = group.unwrap();
+    (server, [a, b, c], group.unwrap())
+}
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_sees_a_camera_and_a_screen() {
+    let (_server, [a, b, c], group) = team().await;
     a.send(Command::ShowCamera(true)); // not in a call: nothing to show it to
     a.send(Command::JoinVoice(group));
     let alone = call(&a, "call", |_| true).await;
@@ -213,4 +217,63 @@ async fn a_group_sees_a_camera_and_a_screen() {
     let after = b.media_stats();
     assert!(after.received > before.received, "{before:?} {after:?}");
     assert_eq!(after.rejected, before.rejected);
+}
+
+/// The width of the pictures of a video, once `fits` it, among the next ones.
+async fn width(h: &ClientHandle, of: Shown, fits: impl Fn(u32) -> bool) -> u32 {
+    let pictures = h.pictures();
+    pictures.take();
+    let mut last = 0;
+    let all = async {
+        loop {
+            pictures.wait().await;
+            for (from, p) in pictures.take() {
+                if from == of {
+                    last = p.width;
+                }
+            }
+            if fits(last) {
+                return last;
+            }
+        }
+    };
+    match tokio::time::timeout(Duration::from_secs(30), all).await {
+        Ok(width) => width,
+        Err(_) => panic!("the last picture was {last} wide"),
+    }
+}
+
+/// Who shows a video small gets the light version of it, and the others the
+/// full one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_video_shown_small_comes_small() {
+    let (_server, [a, b, c], group) = team().await;
+    for h in [&a, &b, &c] {
+        h.send(Command::JoinVoice(group));
+    }
+    call(&a, "both", |v| v.connected(&b.me) && v.connected(&c.me)).await;
+    a.send(Command::ShowCamera(true));
+    let camera = (Some(a.me), Source::Camera);
+    for h in [&b, &c] {
+        call(h, "a's camera", |v| shows(v, &a, Source::Camera)).await;
+        width(h, camera, |w| w >= 640).await;
+    }
+    // in a strip of b's window
+    b.send(Command::ShowSizes(vec![(a.me, 96)]));
+    assert_eq!(width(&b, camera, |w| (1..=320).contains(&w)).await, 320);
+    // c has the full one, as large as before once a's uplink showed that it
+    // has room for both
+    width(&c, camera, |w| w >= 640).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let received = |h: &ClientHandle| h.media_stats().bytes_received;
+    let before = [&b, &c].map(received);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let [small, large] = [(&b, before[0]), (&c, before[1])].map(|(h, b)| received(h) - b);
+    println!("bytes received: {small} small, {large} large");
+    assert!(small * 3 < large * 2, "{small} and {large}");
+    assert_eq!(width(&b, camera, |w| w > 0).await, 320);
+    assert!(width(&c, camera, |w| w > 0).await >= 640);
+    // large again
+    b.send(Command::ShowSizes(vec![]));
+    width(&b, camera, |w| w >= 640).await;
 }

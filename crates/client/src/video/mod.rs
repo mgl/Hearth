@@ -348,6 +348,8 @@ pub struct Video {
     /// The same of those with a poor connection, who need a light version; 0:
     /// nobody does.
     light_cap: AtomicU32,
+    /// And what all can take, them included, of a single version.
+    one_cap: AtomicU32,
     two: Mutex<Two>,
     /// What the relay last said of the version it gives us.
     #[cfg(test)]
@@ -434,6 +436,7 @@ impl Video {
         self.budget.store(0, Ordering::Relaxed);
         self.cap.store(MAX_VIDEO, Ordering::Relaxed);
         self.light_cap.store(0, Ordering::Relaxed);
+        self.one_cap.store(0, Ordering::Relaxed);
         *self.two.lock() = Two::default();
         #[cfg(test)]
         self.gets_light.store(false, Ordering::Relaxed);
@@ -510,11 +513,14 @@ impl Video {
         self.share_budget();
     }
 
-    /// What the relay says the others can take, those with a poor connection
-    /// apart if there are some.
-    pub fn set_caps(&self, bps: u32, light: Option<u32>) {
+    /// What the relay says the others can take. Those with a poor connection,
+    /// or who show our video small, are apart if there are some: what they
+    /// take, and what all can if there is one version only.
+    pub fn set_caps(&self, bps: u32, light: Option<(u32, u32)>) {
+        let (light, one) = light.unwrap_or((0, bps));
         self.cap.store(bps, Ordering::Relaxed);
-        self.light_cap.store(light.unwrap_or(0), Ordering::Relaxed);
+        self.light_cap.store(light, Ordering::Relaxed);
+        self.one_cap.store(one, Ordering::Relaxed);
         self.share_budget();
     }
 
@@ -524,13 +530,14 @@ impl Video {
         self.gets_light.load(Ordering::Relaxed)
     }
 
-    /// Which version the relay gives us from now on.
-    pub fn set_version(&self, light: bool) {
+    /// Which version the relay gives us from now on: the light one of the
+    /// videos of `light`, the full one of the others.
+    pub fn set_version(&self, light: &[IdentityKey]) {
         #[cfg(test)]
-        self.gets_light.store(light, Ordering::Relaxed);
+        self.gets_light.store(!light.is_empty(), Ordering::Relaxed);
         let mut i = self.incoming.lock();
-        for v in i.videos.values_mut() {
-            v.coming = light && v.latest[1].is_some();
+        for ((who, _), v) in i.videos.iter_mut() {
+            v.coming = light.contains(who) && v.latest[1].is_some();
         }
     }
 
@@ -563,18 +570,20 @@ impl Video {
     fn rates(&self) -> (u32, u32) {
         let all = [&self.budget, &self.cap, &self.light_cap, &self.most];
         let [budget, cap, light, most] = all.map(|r| r.load(Ordering::Relaxed));
+        let one = self.one_cap.load(Ordering::Relaxed);
         let most = if most == 0 { MAX_VIDEO } else { most };
         // less is no video
         let wanted = Some(light).filter(|bps| *bps >= MIN_VIDEO);
         let two = self.two.lock();
         let light = wanted.filter(|_| two.on || two.may_start(Instant::now()));
-        // until a second version may be tried again, all get what suits
-        // those with a poor connection
-        let cap = match (wanted, light) {
-            (Some(one), None) => cap.min(one),
-            _ => cap,
+        let own = budget.min(most);
+        let (full, light) = match versions(own, cap, light, two.on) {
+            // without room for a second version, or until it may be tried
+            // again, all get what suits the slowest of them: more than the
+            // light one when it is only for who shows our video small
+            (_, None) if wanted.is_some() => (own.min(one), None),
+            both => both,
         };
-        let (full, light) = versions(budget.min(most), cap, light, two.on);
         if full < MIN_VIDEO {
             return (0, 0);
         }
@@ -1495,7 +1504,7 @@ pub(crate) mod tests {
         let v = a.video();
         v.show(CAMERA, true);
         v.set_budget(MAX_WIRE + 1_000_000);
-        v.set_caps(MAX_VIDEO, Some(200_000));
+        v.set_caps(MAX_VIDEO, Some((200_000, 200_000)));
         assert_eq!(v.rates(), (800_000, 200_000));
         assert_eq!(v.encoder_rate(CAMERA.full()), Some(704_000));
         assert_eq!(v.encoder_rate(CAMERA.light()), Some(176_000));
@@ -1534,7 +1543,7 @@ pub(crate) mod tests {
         let (a, _) = pair();
         a.video().show(CAMERA, true);
         a.video().set_budget(MAX_WIRE + 1_000_000);
-        a.video().set_caps(MAX_VIDEO, Some(200_000));
+        a.video().set_caps(MAX_VIDEO, Some((200_000, 200_000)));
         a.frame(CAMERA, true, 50_000);
         assert_eq!(a.video().encoder_rate(CAMERA.full()), None);
         assert!(a.video().encoder_rate(CAMERA.light()).is_some());
@@ -1555,7 +1564,7 @@ pub(crate) mod tests {
         assert_eq!(b.seen(), [(CAMERA, 0, 50)], "only one: for everyone");
         b.tick(1); // what it reads
 
-        a.video().set_caps(MAX_VIDEO, Some(200_000));
+        a.video().set_caps(MAX_VIDEO, Some((200_000, 200_000)));
         assert!(a.video().key_wanted(light));
         let packets = send(&mut a, full, false, 51);
         assert_eq!(Version::of(&videos(&packets)[0]), Some(Version::Full));
@@ -1579,7 +1588,7 @@ pub(crate) mod tests {
         assert_eq!(b.seen(), [(CAMERA, 2, 12), (CAMERA, 3, 13)]);
 
         // it has room again, and the screen of the other is still
-        b.video().set_version(false);
+        b.video().set_version(&[]);
         b.get(&relay(&a.tick(1000), false));
         a.get(&b.tick(20));
         assert!(a.video().key_wanted(full) && b.seen().is_empty());
@@ -1588,13 +1597,16 @@ pub(crate) mod tests {
         assert_eq!(b.seen(), [(CAMERA, 2, 52)]);
         b.get(&relay(&send(&mut a, full, false, 53), false));
         assert_eq!(b.seen(), [(CAMERA, 3, 53)]);
+        // the light one of someone else is not that of this video
+        b.video().set_version(&[b.id]);
+        assert!(!b.video().incoming.lock().videos[&(a.id, CAMERA)].coming);
         // nobody makes a light one: nothing to change to
-        b.video().set_version(true);
+        b.video().set_version(&[a.id]);
         b.video().incoming.lock().videos.clear();
-        b.video().set_version(true);
+        b.video().set_version(&[a.id]);
         a.video().set_caps(MAX_VIDEO, None);
         b.get(&send(&mut a, full, true, 54));
-        b.video().set_version(true);
+        b.video().set_version(&[a.id]);
         b.get(&send(&mut a, full, false, 55));
         assert_eq!(b.seen(), [(CAMERA, 4, 54), (CAMERA, 5, 55)]);
     }
@@ -1655,7 +1667,7 @@ pub(crate) mod tests {
         v.show(CAMERA, true);
         assert!(!v.lacks_room());
         // one for all, at the light rate
-        v.set_caps(MAX_VIDEO, Some(300_000));
+        v.set_caps(MAX_VIDEO, Some((300_000, 300_000)));
         v.set_budget(MAX_WIRE + 700_000);
         assert!(v.lacks_room());
         assert_eq!(v.rates(), (300_000, 0));
@@ -1675,24 +1687,44 @@ pub(crate) mod tests {
         v.set_budget(MAX_WIRE + 2_000_000);
         for stop in [false, true] {
             v.two.lock().not_before = None;
-            v.set_caps(MAX_VIDEO, Some(300_000));
+            v.set_caps(MAX_VIDEO, Some((300_000, 300_000)));
             assert_eq!(v.rates().1, 300_000);
             match stop {
                 true => v.set_budget(0),
                 false => v.set_caps(MAX_VIDEO, None),
             }
             v.set_budget(MAX_WIRE + 2_000_000);
-            v.set_caps(MAX_VIDEO, Some(300_000));
+            v.set_caps(MAX_VIDEO, Some((300_000, 300_000)));
             assert_eq!(v.rates().1, 300_000, "{stop}");
         }
         // the pace counts both versions
         let all = v.rates().0 + 300_000;
         assert_eq!(v.queue_room(), (all / 8 * QUEUE_MS / 1000) as usize);
         // the least a video takes, and less: no light version, and no limit
-        v.set_caps(MAX_VIDEO, Some(MIN_VIDEO));
+        v.set_caps(MAX_VIDEO, Some((MIN_VIDEO, MIN_VIDEO)));
         assert_eq!(v.rates().1, MIN_VIDEO);
-        v.set_caps(MAX_VIDEO, Some(MIN_VIDEO - 1));
+        v.set_caps(MAX_VIDEO, Some((MIN_VIDEO - 1, MIN_VIDEO - 1)));
         assert_eq!(v.rates(), (2_000_000, 0));
+    }
+
+    #[test]
+    fn a_light_version_for_who_shows_it_small_takes_nothing_from_the_others() {
+        let (a, _) = pair();
+        let v = a.video();
+        v.show(CAMERA, true);
+        // some show it small, and all could take the whole
+        v.set_caps(MAX_VIDEO, Some((170_000, MAX_VIDEO)));
+        v.set_budget(MAX_WIRE + 400_000);
+        assert_eq!(v.rates(), (400_000, 0), "one version, as large as fits");
+        assert!(v.lacks_room());
+        v.set_budget(MAX_WIRE + 800_000);
+        assert_eq!(v.rates(), (630_000, 170_000));
+        // one of them has a slow connection too: no more than it takes
+        v.set_caps(MAX_VIDEO, Some((170_000, 300_000)));
+        v.set_budget(MAX_WIRE + 350_000);
+        assert_eq!(v.rates(), (300_000, 0));
+        v.set_budget(MAX_WIRE + 250_000);
+        assert_eq!(v.rates(), (250_000, 0));
     }
 
     #[test]
@@ -1700,7 +1732,7 @@ pub(crate) mod tests {
         let (mut a, mut b) = pair();
         a.video().show(CAMERA, true);
         a.video().set_budget(MAX_WIRE + MAX_VIDEO);
-        a.video().set_caps(MAX_VIDEO, Some(200_000));
+        a.video().set_caps(MAX_VIDEO, Some((200_000, 200_000)));
         for s in [CAMERA.full(), CAMERA.light()] {
             a.video().send(s, (Codec::Av1, true), 0, vec![1; 9].into());
         }
