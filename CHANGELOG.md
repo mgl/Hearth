@@ -97,7 +97,9 @@ The first release. Clos has:
   Discord.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
-  you choose, and Clos reminds you when you have none or an old one. Each
+  you choose or online: in OneDrive, iCloud Drive, Google Drive or Dropbox when
+  they are on the computer, or in any S3 storage, which only gets the sealed
+  file. Clos reminds you when you have none or an old one. Each
   version opens the profiles and backups of those before it. A device is added
   with a code and six digits to compare on both: the copy of the profile is
   for the two devices that show the same digits, and nobody else. A code whose

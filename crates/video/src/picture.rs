@@ -41,6 +41,14 @@ impl<'a> Pixels<'a> {
         })
     }
 
+    /// A part of it, from `x` and `y`. `None` if it is not all inside.
+    pub fn part(&self, x: u32, y: u32, width: u32, height: u32) -> Option<Self> {
+        let inside = x.checked_add(width)? <= self.width && y.checked_add(height)? <= self.height;
+        let from = y as usize * self.stride + x as usize * 4;
+        let data = self.data.get(from..).filter(|_| inside)?;
+        Self::new(data, width, height, self.stride, self.order)
+    }
+
     fn row(&self, y: usize) -> &'a [u8] {
         &self.data[y * self.stride..][..self.width as usize * 4]
     }
@@ -352,6 +360,25 @@ pub fn to_bgra(p: Planes, mirror: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_is_the_pixels_at_its_place() {
+        // 4 by 3, each pixel numbered, in rows of 5
+        let data: Vec<u8> = (0..15u8).flat_map(|n| [n; 4]).collect();
+        let all = Pixels::new(&data, 4, 3, 20, Order::Bgra).unwrap();
+        let part = all.part(1, 1, 3, 2).unwrap();
+        assert_eq!((part.width, part.height, part.stride), (3, 2, 20));
+        assert_eq!(part.row(0), [[6u8; 4], [7; 4], [8; 4]].concat());
+        assert_eq!(part.row(1), [[11u8; 4], [12; 4], [13; 4]].concat());
+        assert_eq!(all.part(0, 0, 4, 3).unwrap().data, all.data);
+        assert_eq!(all.part(3, 2, 1, 1).unwrap().row(0), [13; 4]);
+        for (x, y, w, h) in [(2, 0, 3, 1), (0, 2, 1, 2), (4, 0, 1, 1), (0, 3, 1, 1)] {
+            assert!(all.part(x, y, w, h).is_none(), "{x} {y} {w} {h}");
+        }
+        assert!(all.part(0, 0, 0, 1).is_none());
+        assert!(all.part(u32::MAX, 0, 2, 1).is_none());
+        assert!(all.part(0, u32::MAX, 1, 2).is_none());
+    }
 
     fn solid(w: u32, h: u32, px: [u8; 4]) -> Vec<u8> {
         px.repeat((w * h) as usize)

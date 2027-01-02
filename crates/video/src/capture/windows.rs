@@ -1,13 +1,14 @@
 //! Screens and windows with Windows Graphics Capture.
 
+mod drawn;
 mod sound;
 mod state;
 
 pub use super::camera::cameras;
-use super::{Format, Screen, Slot, camera as cam};
+use super::{Format, Screen, Slot, camera as cam, program};
 use crate::picture::{Order, Pixels, Small, small};
 pub use sound::{Sound, sound};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::Duration;
 use windows_capture::capture::{CaptureControl, Context, GraphicsCaptureApiHandler};
 use windows_capture::frame::Frame;
@@ -71,8 +72,6 @@ pub fn camera(id: Option<&str>, f: Format, to: Arc<Slot>) -> Result<Capture, Str
 
 /// A window smaller than this, each way, has nothing worth showing.
 const SMALLEST: i32 = 48;
-/// How long the first picture of a screen or a window may take.
-const FIRST_PICTURE: Duration = Duration::from_millis(500);
 
 fn monitor_id(m: &Monitor) -> String {
     format!("m{}", m.as_raw_hmonitor() as usize)
@@ -102,17 +101,6 @@ fn windows() -> Vec<(Window, String, bool)> {
     listed.collect()
 }
 
-/// "firefox.exe" is Firefox to who looks for it.
-fn program(w: &Window) -> String {
-    let name = w.process_name().unwrap_or_default();
-    let name = name.strip_suffix(".exe").unwrap_or(&name);
-    let mut letters = name.chars();
-    match letters.next() {
-        Some(first) => first.to_uppercase().chain(letters).collect(),
-        None => String::new(),
-    }
-}
-
 pub fn screens() -> Result<Vec<Screen>, String> {
     let monitors = Monitor::enumerate().map_err(|e| e.to_string())?;
     let mut all: Vec<Screen> = monitors
@@ -132,75 +120,23 @@ pub fn screens() -> Result<Vec<Screen>, String> {
         id: window_id(&w),
         name: title,
         window: true,
-        about: program(&w),
+        about: program(&w.process_name().unwrap_or_default()),
         minimized,
     }));
     Ok(all)
 }
 
-/// Takes the first picture and stops.
-pub struct Once {
-    to: mpsc::Sender<Small>,
-    max: (u32, u32),
-}
-
-impl GraphicsCaptureApiHandler for Once {
-    type Flags = (mpsc::Sender<Small>, (u32, u32));
-    type Error = Error;
-
-    fn new(ctx: Context<Self::Flags>) -> Result<Self, Error> {
-        let (to, max) = ctx.flags;
-        Ok(Self { to, max })
-    }
-
-    fn on_frame_arrived(&mut self, f: &mut Frame, c: InternalCaptureControl) -> Result<(), Error> {
-        let mut b = f.buffer()?;
-        let (w, h, stride) = (b.width(), b.height(), b.row_pitch() as usize);
-        if let Some(px) = Pixels::new(b.as_raw_buffer(), w, h, stride, Order::Bgra) {
-            let _ = self.to.send(small(px, self.max));
-        }
-        c.stop();
-        Ok(())
-    }
-
-    fn on_closed(&mut self) -> Result<(), Error> {
-        Ok(())
-    }
-}
-
+/// A small picture of a screen or of a window as it is now. Not through a
+/// capture, which flashes a frame around what it starts to record.
 pub fn preview(id: &str, max: (u32, u32)) -> Option<Small> {
-    let (to, from) = mpsc::channel();
-    let control = if id.starts_with('w') {
+    if id.starts_with('w') {
         let (w, ..) = windows().into_iter().find(|(w, ..)| window_id(w) == id)?;
-        once(w, (to, max))
+        drawn::window(w.as_raw_hwnd(), |px| small(px, max))
     } else {
         let all = Monitor::enumerate().ok()?;
-        once(all.into_iter().find(|m| monitor_id(m) == id)?, (to, max))
-    }?;
-    let small = from.recv_timeout(FIRST_PICTURE).ok();
-    // waits for its thread, which has nothing more to do
-    let _ = control.stop();
-    small
-}
-
-fn once<T>(
-    item: T,
-    flags: <Once as GraphicsCaptureApiHandler>::Flags,
-) -> Option<CaptureControl<Once, Error>>
-where
-    T: TryInto<GraphicsCaptureItemType> + Send + 'static,
-{
-    let settings = Settings::new(
-        item,
-        CursorCaptureSettings::WithoutCursor,
-        DrawBorderSettings::WithoutBorder,
-        SecondaryWindowSettings::Default,
-        MinimumUpdateIntervalSettings::Default,
-        DirtyRegionSettings::Default,
-        ColorFormat::Bgra8,
-        flags,
-    );
-    Once::start_free_threaded(settings).ok()
+        let m = all.into_iter().find(|m| monitor_id(m) == id)?;
+        drawn::screen(m.as_raw_hmonitor(), |px| small(px, max))
+    }
 }
 
 pub fn screen(id: Option<&str>, f: Format, to: Arc<Slot>) -> Result<Option<Capture>, String> {
@@ -213,6 +149,10 @@ pub fn screen(id: Option<&str>, f: Format, to: Arc<Slot>) -> Result<Option<Captu
                 .into_iter()
                 .find(|w| Some(w.as_raw_hwnd() as usize) == wanted)
                 .ok_or("That window is gone.")?;
+            // one put away gives no picture, and those who watch would wait
+            if state::minimized(w.as_raw_hwnd()) {
+                state::restore(w.as_raw_hwnd());
+            }
             start(w, f, to)?
         }
         _ => {

@@ -99,6 +99,11 @@ impl ClosApp {
                                 d.child(Button::new("restore-first").icon(I::ArchiveRestore).label(t!("Restore a backup")).outline().on_click(
                                     cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
                                 ))
+                                .map(|d| {
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    let d = d.child(Self::restore_online("restore-online-first", cx).icon(I::ArchiveRestore));
+                                    d
+                                })
                                 .child(Button::new("join-first").icon(I::KeyRound).label(t!("Link to my other device")).outline().on_click(
                                     cx.listener(|this, _: &ClickEvent, window, cx| this.open_join(window, cx)),
                                 ))

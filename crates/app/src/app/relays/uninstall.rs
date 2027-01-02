@@ -41,7 +41,8 @@ enum Saved {
     /// A backup of today.
     Fresh(u64),
     Old(u64),
-    Daily(std::path::PathBuf),
+    /// Each day, there.
+    Daily(String),
     /// Those of each day no longer come.
     Stopped,
 }
@@ -49,7 +50,7 @@ enum Saved {
 fn saved(b: &Backups, fails: bool, now: u64) -> Saved {
     match (&b.daily, b.last) {
         (Some(_), _) if fails => Saved::Stopped,
-        (Some(d), _) => Saved::Daily(d.file.clone()),
+        (Some(d), _) => Saved::Daily(d.place.shown()),
         (None, Some(last)) if now.saturating_sub(last) < DAY => Saved::Fresh(last),
         (None, Some(last)) => Saved::Old(last),
         (None, None) => Saved::Never,
@@ -74,10 +75,7 @@ impl Saved {
                 "Your last backup is of %{date}. What came since would be lost with this device.",
                 date = fmt_day(*last)
             ),
-            Self::Daily(file) => t!(
-                "A backup is made every day in %{file}.",
-                file = file.display().to_string()
-            ),
+            Self::Daily(file) => t!("A backup is made every day in %{file}.", file = file),
             Self::Stopped => {
                 t!("The backup of each day no longer works. See why in the settings.")
             }
@@ -345,7 +343,7 @@ mod tests {
         assert_eq!(saved(&b, false, DAY + 5), Saved::Old(5));
         let key = BackupKey::new("p").unwrap();
         b.daily = Some(DailyBackup::new("d".as_ref(), key, 0));
-        let daily = Saved::Daily(b.daily.as_ref().unwrap().file.clone());
+        let daily = Saved::Daily(b.daily.as_ref().unwrap().place.shown());
         assert_eq!(saved(&b, false, 9 * DAY), daily);
         assert_eq!(saved(&b, true, 9 * DAY), Saved::Stopped);
         let good = [Saved::Fresh(5), daily];

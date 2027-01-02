@@ -52,6 +52,58 @@ pub struct Screen {
     pub minimized: bool,
 }
 
+/// The name of a program from that of its file: "firefox.exe" is Firefox to
+/// who looks for it. Empty for the program that only holds the windows of
+/// others, such as the system's settings.
+#[cfg(any(windows, test))]
+fn program(file: &str) -> String {
+    let name = match file
+        .len()
+        .checked_sub(4)
+        .and_then(|at| file.split_at_checked(at))
+    {
+        Some((name, end)) if end.eq_ignore_ascii_case(".exe") => name,
+        _ => file,
+    };
+    if name.eq_ignore_ascii_case("ApplicationFrameHost") {
+        return String::new();
+    }
+    let mut letters = name.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+/// The left, top, right and bottom of a rectangle on the screens.
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy)]
+struct Sides(i32, i32, i32, i32);
+
+/// Where the part of a window that is `seen` is in a picture of the `whole`
+/// window, which is `drawn` wide and high: smaller than on the screen when
+/// the system enlarges the window. Left, top, width and height; `None` if
+/// the part is not inside the window.
+#[cfg(any(windows, test))]
+fn part_seen(whole: Sides, seen: Sides, drawn: (u32, u32)) -> Option<(u32, u32, u32, u32)> {
+    // rounded to the nearest: a picture may be a pixel off, not a row short
+    let along = |at: i32, from: i32, to: i32, drawn: u32| {
+        let (at, length) = (
+            i128::from(at) - i128::from(from),
+            i128::from(to) - i128::from(from),
+        );
+        let inside = length > 0 && (0..=length).contains(&at);
+        let scaled = (at * i128::from(drawn) * 2 + length) / (length * 2).max(1);
+        u32::try_from(scaled).ok().filter(|_| inside)
+    };
+    let left = along(seen.0, whole.0, whole.2, drawn.0)?;
+    let right = along(seen.2, whole.0, whole.2, drawn.0)?;
+    let top = along(seen.1, whole.1, whole.3, drawn.1)?;
+    let bottom = along(seen.3, whole.1, whole.3, drawn.1)?;
+    let (width, height) = (right.checked_sub(left)?, bottom.checked_sub(top)?);
+    (width > 0 && height > 0).then_some((left, top, width, height))
+}
+
 /// The system asks what to show itself, in a dialog of its own: there is no
 /// list to choose from.
 pub const SYSTEM_PICKS: bool = cfg!(target_os = "linux");
@@ -100,4 +152,78 @@ pub fn camera(id: Option<&str>, format: Format, to: Arc<Slot>) -> Result<Capture
 /// changed their mind.
 pub fn screen(id: Option<&str>, format: Format, to: Arc<Slot>) -> Result<Option<Capture>, String> {
     Ok(platform::screen(id, format, to)?.map(Capture))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Sides, part_seen, program};
+
+    #[test]
+    fn a_program_is_named_without_its_file_ending() {
+        for (file, name) in [
+            ("firefox.exe", "Firefox"),
+            ("Explorer.EXE", "Explorer"),
+            ("éditeur.Exe", "Éditeur"),
+            ("Code", "Code"),
+            ("exe", "Exe"),
+            (".exe", ""),
+            ("", ""),
+            ("ApplicationFrameHost.exe", ""),
+            ("applicationframehost", ""),
+        ] {
+            assert_eq!(program(file), name, "{file}");
+        }
+    }
+
+    #[test]
+    fn the_part_seen_of_a_window_is_found_in_its_picture() {
+        // as on the screen: the margins on three sides are left out
+        let whole = Sides(100, 50, 900, 650);
+        let seen = Sides(107, 50, 893, 643);
+        assert_eq!(part_seen(whole, seen, (800, 600)), Some((7, 0, 786, 593)));
+        assert_eq!(part_seen(whole, whole, (800, 600)), Some((0, 0, 800, 600)));
+        // enlarged by half by the system: the picture is of the smaller one
+        let whole = Sides(-300, 150, 900, 1050);
+        let seen = Sides(-288, 150, 888, 1038);
+        assert_eq!(part_seen(whole, seen, (800, 600)), Some((8, 0, 784, 592)));
+        // to the nearest pixel
+        assert_eq!(
+            part_seen(Sides(0, 0, 3, 3), Sides(1, 1, 3, 3), (2, 2)),
+            Some((1, 1, 1, 1))
+        );
+        // nothing left once rounded
+        let seen = Sides(1, 3, 4, 4);
+        assert_eq!(part_seen(Sides(0, 0, 4, 4), seen, (2, 2)), None);
+    }
+
+    #[test]
+    fn a_part_that_is_not_in_the_window_is_none() {
+        let whole = Sides(100, 50, 900, 650);
+        for seen in [
+            Sides(99, 50, 900, 650),
+            Sides(100, 49, 900, 650),
+            Sides(100, 50, 901, 650),
+            Sides(100, 50, 900, 651),
+            Sides(500, 50, 500, 650),
+            Sides(100, 300, 900, 300),
+            Sides(600, 50, 500, 650),
+            Sides(100, 400, 900, 300),
+        ] {
+            assert_eq!(part_seen(whole, seen, (800, 600)), None, "{seen:?}");
+        }
+        // a window of no size, and positions at the ends of what there is
+        assert_eq!(
+            part_seen(Sides(5, 5, 5, 5), Sides(5, 5, 5, 5), (10, 10)),
+            None
+        );
+        assert_eq!(
+            part_seen(Sides(0, 0, -4, 4), Sides(0, 0, 0, 4), (4, 4)),
+            None
+        );
+        let far = Sides(i32::MIN, i32::MIN, i32::MAX, i32::MAX);
+        assert_eq!(
+            part_seen(far, far, (u32::MAX, 1)),
+            Some((0, 0, u32::MAX, 1))
+        );
+    }
 }

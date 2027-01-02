@@ -360,7 +360,17 @@ impl ClosApp {
                     .when(self.is_new(), |v| {
                         v.child(div().h_px().bg(p.border)).child(field(
                             t!("Already on Clos?"),
-                            h_flex().flex_wrap().gap_2().child(link).child(restore),
+                            h_flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(link)
+                                .child(restore)
+                                .map(|d| {
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    let d =
+                                        d.child(Self::restore_online("setup-restore-online", cx));
+                                    d
+                                }),
                             p,
                         ))
                     }),

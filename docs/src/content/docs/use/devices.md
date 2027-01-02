@@ -46,12 +46,26 @@ the device. Clos reminds you of it above your name when you have none after
 three days, or when the last one is a month old. Do not copy the profile folder in its place: a copy put back later
 would encrypt with keys that have already served, which a backup never does.
 
-In the desktop app, **Back up every day** makes one by itself while Clos runs,
-in a folder you choose. Take one on another disk, or that is synchronised with
-another computer. Each backup takes the place of the last, and is sealed with
-the passphrase you chose then: Clos asks after a week, then twice a year,
-whether you still know it. If a backup cannot be made, the settings say why, and
-Clos tells you after three days.
+In the desktop app, **Back up every day** makes one by itself while Clos runs.
+Each backup takes the place of the last, and is sealed with the passphrase you
+chose then: Clos asks after a week, then twice a year, whether you still know
+it. If a backup cannot be made, the settings say why, and Clos tells you after
+three days. It can go:
+
+- **Online, through OneDrive, iCloud Drive, Google Drive or Dropbox.** Clos
+  shows a button for each of them that is installed on the computer, and writes
+  the backup in a `Clos` folder there: the program of the service sends it. Clos
+  needs no account with them.
+- **Online, to S3 storage**: Amazon S3, Backblaze B2, Cloudflare R2, Scaleway,
+  OVH, a MinIO of your own, or any other service that speaks that protocol. Give
+  the address of the service, its region if it has some, a bucket and a pair of
+  keys. Clos sends the backup itself, through your proxy if you set one. Make
+  keys that open that bucket only: they are kept in your profile.
+- **In a folder you choose**, on another disk or on the network.
+
+Online, the service only ever gets the sealed file. It cannot open it, and
+neither can anyone who takes it from there without your passphrase, so its
+strength is all that protects you: take a long one.
 
 In a browser, the profile is in the data of the site: clearing them erases it,
 and a private window forgets it once closed. A backup matters even more there.
@@ -62,7 +76,10 @@ An identity that is already in Clos where you restore it stays as it is there.
 On another device, start Clos and choose **Restore a backup** on the
 welcome screen, before you add anyone. The profile then opens with the
 passphrase of the backup, which you can change or remove in the settings.
-Your contacts have nothing to do.
+Your contacts have nothing to do. A backup kept by OneDrive, iCloud Drive,
+Google Drive or Dropbox is a file like any other: install their program, or
+download `Clos/clos-backup-….clos` from their site. For S3 storage, choose
+**Restore from online storage** and give the same bucket and keys.
 
 Clos opens the backups and the profiles of earlier versions, not those of a
 later one: update it first.

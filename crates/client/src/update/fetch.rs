@@ -100,6 +100,18 @@ fn resumes_at<T>(response: &Response<T>) -> Option<u64> {
     range.split_once('-')?.0.parse().ok()
 }
 
+/// For a storage service that the user chose (`crate::bucket`): its refusals
+/// are read, not errors, and it says itself what may go unencrypted.
+pub(crate) fn storage(proxy: &ProxySettings) -> ureq::Agent {
+    let limits = ureq::Agent::config_builder()
+        .user_agent("clos")
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_global(Some(Duration::from_mins(30)));
+    with(limits, Names::new(proxy), proxy)
+}
+
 fn agent(proxy: &ProxySettings) -> ureq::Agent {
     let limits = ureq::Agent::config_builder()
         .https_only(super::RELEASES.starts_with("https:") && !cfg!(test))

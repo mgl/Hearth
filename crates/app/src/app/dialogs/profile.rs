@@ -1,6 +1,8 @@
 //! Dialogs about the profile: its passphrase, its backups.
 
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
+use clos_client::BackupPlace;
 use clos_client::{BackupKey, DailyBackup};
 use std::path::PathBuf;
 
@@ -12,6 +14,16 @@ pub(in crate::app) enum Sealed {
     /// The backups of each day, in this folder.
     #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     Daily(PathBuf),
+    /// The backups of each day, in this bucket of a storage service.
+    #[cfg(not(target_arch = "wasm32"))]
+    Online(clos_client::Bucket),
+}
+
+impl Sealed {
+    /// Backups that are made without the user.
+    fn daily(&self) -> bool {
+        !matches!(self, Self::Profile | Self::Backup)
+    }
 }
 
 /// Set, change or remove the passphrase, or give a backup its own: the new
@@ -59,10 +71,7 @@ impl ClosApp {
         cx.spawn_in(window, async move |this, cx| {
             let picked = picked.await;
             let _ = this.update_in(cx, |this, window, cx| match picked {
-                Ok(Some(backup)) => {
-                    let passphrase = secret(t!("Passphrase"), window, cx);
-                    this.open_modal(Modal::Restore { backup, passphrase }, window, cx)
-                }
+                Ok(Some(backup)) => this.ask_to_restore(backup, window, cx),
                 Ok(None) => {}
                 Err(e) => window.push_notification(
                     Notification::error(t!("Could not open the file: %{error}", error = e)),
@@ -71,6 +80,17 @@ impl ClosApp {
             });
         })
         .detach();
+    }
+
+    /// Ask for the passphrase of this backup, to restore it.
+    pub(super) fn ask_to_restore(
+        &mut self,
+        backup: Vec<u8>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let passphrase = secret(t!("Passphrase"), window, cx);
+        self.open_modal(Modal::Restore { backup, passphrase }, window, cx)
     }
 
     pub(super) fn apply_passphrase(
@@ -95,15 +115,25 @@ impl ClosApp {
         match &d.seals {
             Sealed::Backup => cx.emit(Asked::BackUp(new)),
             Sealed::Profile => self.client.send(Command::SetPassphrase(Some(new))),
-            Sealed::Daily(folder) => self.back_up_daily(folder.clone(), new, window, cx),
+            Sealed::Daily(folder) => {
+                let folder = folder.clone();
+                let daily = move |key, now| DailyBackup::new(&folder, key, now);
+                self.back_up_daily(daily, new, window, cx)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Sealed::Online(bucket) => {
+                let place = BackupPlace::Bucket(Box::new(bucket.clone()));
+                let daily = move |key, now| DailyBackup::at(place, key, now);
+                self.back_up_daily(daily, new, window, cx)
+            }
         }
         false // until it is done
     }
 
-    /// Make a backup in this folder each day from now on.
+    /// Make the backup that `daily` tells each day from now on.
     fn back_up_daily(
         &self,
-        folder: PathBuf,
+        daily: impl FnOnce(BackupKey, u64) -> DailyBackup + 'static,
         passphrase: Passphrase,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -114,9 +144,8 @@ impl ClosApp {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.dialog_done(window, cx);
                 let Ok(key) = key else { return };
-                this.change_backups(|b, now| {
-                    b.daily = Some(DailyBackup::new(&folder, key, now));
-                });
+                this.change_backups(|b, now| b.daily = Some(daily(key, now)));
+                this.backup_places = false;
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::daily::begin(cx);
                 cx.notify();
@@ -181,8 +210,8 @@ impl ClosApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let help = t!(
-            "Nobody can recover it. If you no longer know it, close this and choose the folder \
-             again: you then choose another passphrase."
+            "Nobody can recover it. If you no longer know it, close this and choose again where \
+             your backups go: you then choose another passphrase."
         );
         let wrong = d.wrong.then(|| t!("Wrong passphrase.").into());
         dialog
@@ -209,7 +238,7 @@ impl ClosApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let profile = d.seals == Sealed::Profile;
-        let daily = matches!(d.seals, Sealed::Daily(_));
+        let daily = d.seals.daily();
         let remove = (self.passphrase && profile).then(|| {
             Button::new("passphrase-remove")
                 .label(t!("Remove passphrase"))

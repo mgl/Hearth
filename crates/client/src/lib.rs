@@ -10,6 +10,8 @@ pub mod antivirus;
 pub mod api;
 mod audio;
 mod backups;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod bucket;
 mod calls;
 pub mod caution;
 mod clean;

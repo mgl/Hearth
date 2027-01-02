@@ -139,6 +139,15 @@ jobs:
         run: |
           BIN=target/ci scripts/ci-run.sh scripts/package-desktop.sh 0.0.1 "${{ matrix.platform }}" target/packages
           scripts/ci-run.sh scripts/package-smoke.sh 0.0.1 "${{ matrix.platform }}" target/packages
+      # to try the installer and its uninstaller by hand before a release: it
+      # is numbered 0.0.1, is not signed and does not update itself
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: windows-installer
+          path: target/packages/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
       # benchmarks: on one reference platform, compared run to run
       - name: Network benchmark (emulated weak links)
         if: runner.os == 'Linux'

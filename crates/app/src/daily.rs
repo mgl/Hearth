@@ -1,8 +1,10 @@
 //! The backup of each day (desktop): one file with all the relays, in the
-//! folder that the user chose, in the place of the one before.
+//! folder or the online storage that the user chose, in the place of the one
+//! before.
 
 use crate::background;
-use clos_client::{Command, join_backups, now_millis, write_backup};
+use crate::clouds::{self, Service};
+use clos_client::{BackupPlace, Command, ProxySettings, join_backups, now_millis, write_backup};
 use gpui::*;
 use gpui_component::{WindowExt, notification::Notification};
 use rust_i18n::t;
@@ -30,10 +32,23 @@ struct Daily {
 
 impl Global for Daily {}
 
+/// The folders that a service keeps online ([`clouds`]), once looked for.
+#[derive(Default)]
+struct Clouds(Vec<(Service, PathBuf)>);
+
+impl Global for Clouds {}
+
+/// Those where the backup of each day can go.
+pub(crate) fn clouds(cx: &App) -> &[(Service, PathBuf)] {
+    cx.try_global::<Clouds>().map_or(&[], |c| &c.0)
+}
+
 /// A backup being made: what each profile gives to it, as it comes.
 struct Round {
     since: u64,
-    file: PathBuf,
+    place: BackupPlace,
+    /// To reach a storage service.
+    proxy: ProxySettings,
     parts: Vec<(String, Option<Vec<u8>>)>,
 }
 
@@ -49,6 +64,16 @@ impl Round {
 
 pub(crate) fn follow(cx: &mut App) {
     cx.set_global(Daily::default());
+    // a disk of the network may be slow to answer
+    let found = cx.background_spawn(async { clouds::found() });
+    cx.spawn(async move |cx| {
+        let found = found.await;
+        cx.update(|cx| {
+            cx.set_global(Clouds(found));
+            cx.refresh_windows();
+        });
+    })
+    .detach();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(FIRST).await;
         loop {
@@ -85,6 +110,7 @@ fn look(cx: &mut App) {
         return;
     };
     let backups = first.together().backups().unwrap_or_default();
+    let proxy = first.together().settings().map(|s| s.proxy);
     let Some(due) = backups.due(now) else {
         return;
     };
@@ -111,7 +137,8 @@ fn look(cx: &mut App) {
     let parts = open.iter().map(|(p, _)| (p.clone(), None)).collect();
     cx.global_mut::<Daily>().round = Some(Round {
         since: now,
-        file: due.file.clone(),
+        place: due.place.clone(),
+        proxy: proxy.unwrap_or_default(),
         parts,
     });
     for (_, client) in open {
@@ -130,13 +157,22 @@ pub(crate) fn part(profile: &str, part: Option<Vec<u8>>, cx: &mut App) {
     let Some(parts) = round.take(profile, part) else {
         return;
     };
-    let file = round.file.clone();
-    let written = cx.background_spawn(async move { write_backup(&file, &join_backups(parts)) });
+    let (place, proxy) = (round.place.clone(), round.proxy.clone());
+    let written = cx.background_spawn(async move {
+        let whole = join_backups(parts);
+        match place {
+            BackupPlace::File(file) => write_backup(&file, &whole).map_err(|e| e.to_string()),
+            BackupPlace::Bucket(bucket) => {
+                let put = bucket.put(&whole, &proxy);
+                put.map_err(|e| crate::i18n::say(&e).to_string())
+            }
+        }
+    });
     cx.spawn(async move |cx| {
         let written = written.await;
         cx.update(|cx| match written {
             Ok(()) => done(cx),
-            Err(e) => failed(e.to_string().into(), cx),
+            Err(e) => failed(e.into(), cx),
         });
     })
     .detach();
@@ -180,14 +216,16 @@ fn show(said: Option<Notification>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{PathBuf, Round};
+    use super::Round;
+    use clos_client::BackupPlace;
 
     #[test]
     fn a_backup_is_written_once_all_the_profiles_gave_their_part() {
         let parts = ["", "b"].map(|p| (p.to_string(), None)).to_vec();
         let mut round = Round {
             since: 0,
-            file: PathBuf::new(),
+            place: BackupPlace::File("f".into()),
+            proxy: Default::default(),
             parts,
         };
         assert_eq!(round.take("b", vec![2]), None);
