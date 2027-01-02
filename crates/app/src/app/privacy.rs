@@ -360,10 +360,7 @@ impl ClosApp {
             .label(t!("Lock"))
             .outline()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.lock_now(window, cx)));
-        let keys = match cfg!(target_os = "macos") {
-            true => "⌘L",
-            false => "Ctrl+L",
-        };
+        let keys = shortcuts::keys(Shortcut::Lock, cx).unwrap_or_default();
         let now = row(t!("Lock now"), keys, now, p);
         card([after, now], p)
     }

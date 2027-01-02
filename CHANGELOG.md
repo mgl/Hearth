@@ -132,7 +132,8 @@ The first release. Clos has:
   Enter does, pictures, folder of saved files, how many messages are kept,
   volume of notifications, quality of videos, and when those of a call stop
   because you are away. Every keyboard shortcut is listed there, and Ctrl+/
-  opens the list.
+  opens the list. You choose the keys of most of them, or leave one without
+  any; Clos says so when keys already do something else.
 - **Without a mouse or a screen**: everything is reached with the keyboard, and
   the apps for Windows, macOS and Linux tell a screen reader the name and the
   role of what they show. The page in a browser does not yet.

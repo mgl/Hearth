@@ -34,7 +34,7 @@ impl ClosApp {
         self.preferences.enter_sends && !crate::on_touch_screen()
     }
 
-    fn prefer(
+    pub(super) fn prefer(
         &mut self,
         change: impl FnOnce(&mut Preferences),
         window: &mut Window,
@@ -49,6 +49,7 @@ impl ClosApp {
 
     pub(super) fn apply_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let p = &self.preferences;
+        Keys::of(&p.shortcuts).bind(cx);
         use_twelve_hours(p.twelve_hours);
         // off, it is as the system says
         match (p.still, self.system_still) {

@@ -276,7 +276,7 @@ impl ClosApp {
     /// Show a dialog in place of the one open, if any.
     pub(super) fn open_modal(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
         window.close_all_dialogs(cx);
-        self.choosing_key = None;
+        (self.choosing_key, self.choosing_shortcut) = (None, None);
         self.talk(Held::Here, false); // the dialog takes the keys
         // the browser end-to-end test waits for these `ui:` lines
         tracing::debug!("ui: dialog open");

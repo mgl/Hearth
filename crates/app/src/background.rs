@@ -4,7 +4,7 @@
 //! what must reach the user: alerts, calls, the icon near the clock. The
 //! window opens again as it was left.
 
-use crate::app::{About, COMMAND_KEY, Kept, Left, Quit, Relays, ToRead, Was, ring, whose};
+use crate::app::{About, Kept, Left, Quit, Relays, Shortcut, ToRead, Was, ring, whose};
 use crate::i18n::say;
 use crate::tray::{self, Tray};
 use crate::{Launch, daily, updates};
@@ -452,8 +452,8 @@ impl Away {
             true => t!("You still get calls and messages. To quit, use its icon near the clock."),
             false => t!(
                 "You still get calls and messages. This desktop shows no icon for it: start Clos \
-                 again to see its window, and press %{key}+Q there to quit.",
-                key = COMMAND_KEY
+                 again to see its window, and press %{keys} there to quit.",
+                keys = crate::app::shortcut_keys(Shortcut::Quit, cx).unwrap_or_default()
             ),
         };
         let title = t!("Clos is still running");

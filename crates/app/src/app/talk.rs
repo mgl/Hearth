@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 /// How keys are written here, and shown.
-const HERE: OperatingSystem = if cfg!(target_os = "macos") {
+pub(super) const HERE: OperatingSystem = if cfg!(target_os = "macos") {
     OperatingSystem::Mac
 } else if cfg!(target_os = "windows") {
     OperatingSystem::Windows
@@ -22,7 +22,7 @@ pub(super) fn parse_key(key: &str) -> Option<Keystroke> {
 
 /// Whether a key may be held to talk: one that types nothing, or text could
 /// not be written during a call.
-fn holds(k: &Keystroke) -> bool {
+pub(super) fn holds(k: &Keystroke) -> bool {
     let m = &k.modifiers;
     let function = k.key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok());
     let alone = function.is_some_and(|n| n > 0) || matches!(&k.key[..], "insert" | "pause");
@@ -36,9 +36,14 @@ fn holds(k: &Keystroke) -> bool {
 
 /// The key as the settings show it.
 pub(super) fn key_name(key: &str) -> String {
-    let Some(k) = parse_key(key) else {
-        return key.to_uppercase();
-    };
+    match parse_key(key) {
+        Some(k) => shown(&k),
+        None => key.to_uppercase(),
+    }
+}
+
+/// Keys as a keyboard shows them.
+pub(super) fn shown(k: &Keystroke) -> String {
     let (m, mac) = (&k.modifiers, cfg!(target_os = "macos"));
     let mut name = String::new();
     for (held, modifier) in [
@@ -50,6 +55,16 @@ pub(super) fn key_name(key: &str) -> String {
         if held {
             name += modifier;
         }
+    }
+    let arrow = match &k.key[..] {
+        "up" => "↑",
+        "down" => "↓",
+        "left" => "←",
+        "right" => "→",
+        _ => "",
+    };
+    if !arrow.is_empty() {
+        return name + arrow;
     }
     let mut rest = k.key.chars();
     name.extend(rest.next().into_iter().flat_map(char::to_uppercase));
@@ -309,6 +324,8 @@ mod tests {
     fn keys_are_shown_as_on_a_keyboard() {
         assert_eq!(key_name("ctrl-shift-space"), "Ctrl+Shift+Space");
         assert_eq!(key_name("alt-v"), "Alt+V");
+        assert_eq!(key_name("alt-up"), "Alt+↑");
+        assert_eq!(key_name("ctrl-,"), "Ctrl+,");
     }
 
     #[test]

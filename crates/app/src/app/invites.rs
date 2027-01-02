@@ -104,7 +104,7 @@ impl ClosApp {
                                 ))
                             }),
                     )
-                    .when(self.is_set_up(), |d| d.child(Self::tips(p))),
+                    .when(self.is_set_up(), |d| d.child(Self::tips(p, cx))),
             )
     }
 
@@ -128,16 +128,19 @@ impl ClosApp {
     }
 
     /// What no button shows.
-    fn tips(p: Pal) -> Div {
+    fn tips(p: Pal, cx: &App) -> Div {
+        let search = shortcuts::keys(Shortcut::Search, cx);
+        let search = search.map(|keys| {
+            t!(
+                "%{keys} finds a person, a channel or a message.",
+                keys = keys
+            )
+        });
         let tips = [
             t!("A right click on a message, a person or a group shows what you can do with it."),
             t!("A click on a face or a name shows who it is, to write to them or call them."),
-            t!(
-                "%{key}+F finds a person, a channel or a message.",
-                key = COMMAND_KEY
-            ),
         ];
-        let tips = tips.map(|tip| {
+        let tips = tips.into_iter().chain(search).map(|tip| {
             h_flex()
                 .gap_2()
                 .items_start()

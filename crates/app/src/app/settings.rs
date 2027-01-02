@@ -439,7 +439,7 @@ impl ClosApp {
 
     /// What was being done in the part shown is over.
     fn leave_part(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.choosing_key = None;
+        (self.choosing_key, self.choosing_shortcut) = (None, None);
         match self.settings.as_ref().and_then(|s| s.part) {
             Some(Part::Profile) => self.save_name(window, cx),
             Some(Part::Devices) => self.stop_linking(),
@@ -762,7 +762,7 @@ impl ClosApp {
             Part::Notifications => self.notifications_part(p, cx),
             Part::Connection => self.connection_part(s, p, cx),
             Part::Members => self.members_part(p, cx),
-            Part::Shortcuts => self.shortcuts_part(p),
+            Part::Shortcuts => self.shortcuts_part(p, cx),
             Part::About => self.about_part(p, cx),
         };
         v_flex()
@@ -1116,8 +1116,8 @@ impl ClosApp {
             t!("Keep running when the window is closed"),
             t!(
                 "You still get calls and messages, and a call goes on. To quit, use the icon \
-                 near the clock, or %{key}+Q in the window.",
-                key = crate::app::COMMAND_KEY
+                 near the clock, or %{keys} in the window.",
+                keys = shortcuts::keys(Shortcut::Quit, cx).unwrap_or_default()
             ),
         );
         let set = |this: &mut Self, on| {
