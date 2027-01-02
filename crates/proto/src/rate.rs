@@ -100,6 +100,8 @@ const PRIOR_PERIOD: Duration = Duration::from_secs(10);
 /// quiet time after a decrease before increasing again.
 const DOWN_EVERY: Duration = Duration::from_secs(1);
 const HOLD: Duration = Duration::from_secs(2);
+/// The smallest budget that keeps a video beside a voice.
+const MIN_WITH_VIDEO: u32 = MAX_WIRE + MIN_VIDEO;
 /// A first queue that is gone this soon was not ours: we send almost as much
 /// as before. What a new contact takes, or a file, can leave one when a call
 /// starts, on a path with all the room for a video.
@@ -377,8 +379,13 @@ impl RateControl {
                     .last_down
                     .is_some_and(|(_, at)| rtt > at + QUEUE_HIGH_MS / 2);
                 let floor = match rate {
-                    // enough to empty the queue, and often to keep a video
-                    Some(d) if self.video => (d / 5 * 3).max(delivered.min(SEVERE_WIRE)),
+                    // enough to empty the queue, and often to keep a video:
+                    // the smallest one, when what comes has room for it.
+                    // Without it for a moment is seconds without it
+                    Some(d) if self.video => (d / 5 * 3).max(match delivered {
+                        MIN_WITH_VIDEO.. => MIN_WITH_VIDEO,
+                        _ => delivered.min(SEVERE_WIRE),
+                    }),
                     Some(_) => delivered.min(SEVERE_WIRE),
                     None if growing => 0,
                     None => SEVERE_WIRE.min(self.budget),
@@ -389,7 +396,7 @@ impl RateControl {
                 self.budget = lower.max(floor);
                 self.passing = self.last_down.is_none() && !refused && queue_ms <= QUEUE_SEVERE_MS;
                 self.last_down = Some((now, rtt));
-                if self.budget < MAX_WIRE + MIN_VIDEO
+                if self.budget < MIN_WITH_VIDEO
                     && let Some(since) = self.video_since.take()
                 {
                     if now.duration_since(since) >= VIDEO_PROVEN {
@@ -668,6 +675,20 @@ mod tests {
         // the queue is still there: what comes now is the rate
         assert_eq!(at(2250, 1060, 32_000).0, SEVERE_WIRE);
         assert_eq!(at(3250, 1060, 32_000).0, SEVERE_WIRE);
+    }
+
+    #[test]
+    fn a_downlink_keeps_the_smallest_video_that_fits_in_what_comes() {
+        let mut at = downlink();
+        at(0, 10, 1_500_000);
+        assert_eq!(at(250, 150, 350_000).0, 297_500);
+        assert_eq!(at(1250, 150, 340_000).0, 223_125);
+        // three quarters of it would be no video, on a link that has room
+        // for one
+        assert_eq!(at(2250, 180, 281_000).0, MIN_WITH_VIDEO);
+        assert_eq!(at(3250, 180, 218_840).0, MIN_WITH_VIDEO);
+        // no longer
+        assert_eq!(at(4250, 180, 218_820).0, 139_500);
     }
 
     #[test]
