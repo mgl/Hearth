@@ -993,17 +993,18 @@ async fn one_poor_connection_does_not_lower_what_the_others_get() {
     let video = with_a_poor_connection(link(350), false).await;
     let later = with_a_poor_connection(link(350), true).await;
     let voice = with_a_poor_connection(link(32), false).await;
-    for (made, [bob, _]) in [&video, &later, &voice] {
+    for (made, [bob, carol]) in [&video, &later, &voice] {
         assert!(
             bob.voice_kbps > 25.0 && bob.frames_per_packet < 1.1,
             "{bob:?}"
         );
         // most of the pictures that this machine makes (a video that has to
-        // slow down sends two out of three), at more than twice the rate of
-        // a light video
+        // slow down sends two out of three), and not the light video: both
+        // weigh less on a machine that makes few
         assert!(*made > 5.0, "{made} pictures/s made");
         assert!(bob.pictures > 0.6 * made, "{bob:?} of {made}");
-        assert!(bob.kbps > 2.0 * 350.0, "{bob:?} of {made}");
+        assert!(bob.kbps > 1.5 * carol.kbps, "{bob:?} {carol:?}");
+        assert!(bob.kbps > 2.0 * bob.voice_kbps, "{bob:?} of {made}");
         assert!(bob.concealed_pct < 3.0, "{bob:?}");
     }
     for (_, [_, carol]) in [video, later] {
