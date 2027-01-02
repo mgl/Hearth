@@ -47,6 +47,12 @@ import { Icon, LinkCard, CardGrid } from '@astrojs/starlight/components';
 	<a href="start/why/">Why Clos →</a>
 </article>
 <article>
+	<Icon name="laptop" size="1.5rem" />
+	<h3>No telemetry</h3>
+	<p>The app sends no usage data and no crash reports. Nothing watches which apps or games you run.</p>
+	<a href="security/metadata/#telemetry">What the app looks at →</a>
+</article>
+<article>
 	<Icon name="rocket" size="1.5rem" />
 	<h3>Fast</h3>
 	<p>Written in Rust and drawn by the graphics card, without Electron. Neural noise suppression takes 8 % of one core.</p>
@@ -82,6 +88,7 @@ import { Icon, LinkCard, CardGrid } from '@astrojs/starlight/components';
 | Largest file | **5 GB**, or what your relay sets | [20 MB, up to 1 GB with Nitro](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ) |
 | Starts without an account | **Yes** | No |
 | Can ask for your ID or a scan of your face | **No** | [Yes](https://discord.com/blog/getting-global-age-assurance-right-what-we-got-wrong-and-whats-changing), for age-restricted content |
+| Can collect how you use it, and the game you are playing | **No** | [Yes](https://discord.com/privacy) |
 | Runs on your own server | **Yes** | No |
 | Open source app and server | **Yes** | No |
 | Bots, webhooks | Yes, [on your own machine](bots/create/), also [those written for Discord](bots/discord/) | Yes |

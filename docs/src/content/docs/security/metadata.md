@@ -218,14 +218,31 @@ read anything.
 
 ## Telemetry
 
-The relay's OpenTelemetry metrics are aggregate counts only: no identity, room,
-address or per-user message size is ever an attribute. Its traces have one entry
-per connection: when it opened and closed, and over which transport, not whose
-it was. Its log names no client either, unless the operator asks for `debug`,
-which shows IP addresses.
-[deploy/README.md](https://github.com/mgl/clos/blob/main/deploy/README.md#observability) lists every metric.
-
 The app sends no telemetry and no crash report. The desktop app keeps a
 [log file](../../start/install/#when-something-goes-wrong) on the computer, not
 encrypted, with nothing of what you write, to whom, or your keys. It does show
 when the app ran and the address of each relay.
+
+No service runs beside the app. With its window closed, Clos itself goes on, for
+messages and calls, until you quit it; **Settings**, **Notifications** turns that
+off. It does not watch which apps or games you run. Of what you do outside Clos, it
+asks the system only:
+
+- on Windows, which windows are open, when you choose what to share in a call.
+  The list stays on your computer;
+- for how long nobody has used the computer, to
+  [pause the videos](../../use/calls/#when-you-are-away) of a call when you are
+  away. The relay then knows that you are not watching;
+- on Windows, whether something fills the screen when a call rings, so as not to
+  cover it. This stays on your computer too.
+
+Once a day it looks for a new version, which shows your IP address to GitHub:
+**Settings**, **About** turns that off.
+
+A relay sends metrics only if its operator gives it an address for them, one of
+their choice. These OpenTelemetry metrics are aggregate counts only: no identity,
+room, address or per-user message size is ever an attribute. Its traces have one entry
+per connection: when it opened and closed, and over which transport, not whose
+it was. Its log names no client either, unless the operator asks for `debug`,
+which shows IP addresses.
+[deploy/README.md](https://github.com/mgl/clos/blob/main/deploy/README.md#observability) lists every metric.

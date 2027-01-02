@@ -138,6 +138,10 @@ h3 {
 	border-radius: 1rem;
 	background: linear-gradient(180deg, var(--sl-color-gray-6), transparent);
 }
+/* alone on its row, with two columns or three */
+.features article:last-child:nth-child(6n + 1) {
+	grid-column: 1 / -1;
+}
 .features svg {
 	box-sizing: content-box;
 	padding: 0.55rem;

@@ -16,6 +16,13 @@ There is no email, phone number or password. Nobody will ask for your ID card or
 a scan of your face either: there is no account to attach them to, and the relay
 only knows a key.
 
+## No telemetry
+
+The app sends no usage data and no crash reports, and has no service that
+watches which apps or games you run.
+[What it looks at on your computer](../../security/metadata/#telemetry) fits in
+a short list.
+
 ## End-to-end encryption
 
 Messages, files, group names and calls are encrypted on your device, and opened

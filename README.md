@@ -38,6 +38,8 @@ and about 20 minutes for the first build. There is no release to download yet.
   quantum computers too. The protocols are [formally proved](formal/README.md).
 - **No identity check.** Your identity is a key made on your device. No email, no
   phone number, no scan of your face.
+- **No telemetry.** The app sends no usage data and no crash reports, and
+  [nothing watches which apps or games you run](https://mgl.github.io/clos/security/metadata/#telemetry).
 - **Fast.** Written in Rust and drawn by the graphics card, without Electron.
 - **Calls that hold.** Noise suppression, camera and screen sharing, and a voice
   that gets through [bad networks](https://mgl.github.io/clos/internals/bad-networks/).
