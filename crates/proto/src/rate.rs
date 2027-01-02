@@ -155,6 +155,8 @@ pub struct RateControl {
     queue_ms: u32,
     /// When the budget was last lowered, and the RTT then.
     last_down: Option<(Instant, u32)>,
+    /// When it was first lowered for the queue that is there.
+    queue_from: Option<Instant>,
     /// Whether that was the only time, for a queue that is or was
     /// [`PASSING`]: it says nothing of the path.
     passing: bool,
@@ -210,6 +212,7 @@ impl RateControl {
             prior: true,
             queue_ms: 0,
             last_down: None,
+            queue_from: None,
             passing: false,
             last_tick: None,
             prev: None,
@@ -340,9 +343,16 @@ impl RateControl {
                 // below what the bottleneck delivers, so the queue drains,
                 // in one step when that rate is known
                 // in the same queue, the senders slow down before it is
-                // gone: what came at first was the bottleneck's rate
+                // gone: what came at first was the bottleneck's rate. Not for
+                // long: that first measure may hold what came before the
+                // queue, and a queue that lasts shows the rate by itself
                 let same = (self.last_down).is_some_and(|(t, _)| now.duration_since(t) < HOLD);
-                let first = self.ceiling.filter(|_| same && self.video);
+                let from = *self.queue_from.insert(match self.queue_from {
+                    Some(from) if same => from,
+                    _ => now,
+                });
+                let fresh = now.duration_since(from) < HOLD;
+                let first = self.ceiling.filter(|_| same && fresh && self.video);
                 let rate = s.delivered_bps.map(|d| d.max(first.unwrap_or(0)));
                 let delivered = rate.map_or(u32::MAX, |d| d / 20 * 17);
                 let mut lower = (self.budget / 4 * 3).min(delivered);
@@ -628,6 +638,52 @@ mod tests {
         };
         assert_eq!(after(HOLD - TICK), Some(900_000));
         assert_eq!(after(HOLD), Some(300_000));
+    }
+
+    /// A downlink with a video, measured at `ms` from the start.
+    fn downlink() -> impl FnMut(u64, u32, u32) -> (u32, Option<u32>) {
+        let mut rc = RateControl::one_way(MAX_WIRE);
+        rc.set_video(true);
+        let start = Instant::now();
+        move |ms, queue, delivered| {
+            let s = Sample {
+                rtt_ms: Some(queue),
+                delivered_bps: Some(delivered),
+                ..Sample::default()
+            };
+            rc.update(start + Duration::from_millis(ms), s);
+            (rc.budget(), rc.ceiling)
+        }
+    }
+
+    #[test]
+    fn a_first_measure_too_high_does_not_hold_a_downlink_up() {
+        let mut at = downlink();
+        at(0, 10, 900_000);
+        // the link narrowed to 32 kb/s: the first measure still holds what
+        // came before
+        assert_eq!(at(250, 1000, 89_000), (75_650, Some(89_000)));
+        assert_eq!(at(1250, 1060, 32_000), (53_400, Some(89_000)));
+        assert_eq!(at(2249, 1060, 32_000), (53_400, Some(89_000)));
+        // the queue is still there: what comes now is the rate
+        assert_eq!(at(2250, 1060, 32_000).0, SEVERE_WIRE);
+        assert_eq!(at(3250, 1060, 32_000).0, SEVERE_WIRE);
+    }
+
+    #[test]
+    fn each_queue_of_a_downlink_has_a_first_measure() {
+        let mut at = downlink();
+        at(0, 10, 1_500_000);
+        at(250, 150, 350_000);
+        // the first queue lasted, and is gone
+        assert_eq!(at(3250, 150, 300_000).0, 223_125);
+        at(13_250, 10, 300_000);
+        // the next one: what comes at first counts again
+        assert_eq!(at(13_500, 150, 400_000).0, 240_000);
+        assert_eq!(at(14_500, 300, 200_000).0, 240_000);
+        // and of one that comes as the last one ends
+        assert_eq!(at(16_500, 300, 200_000).0, 170_000);
+        assert_eq!(at(17_500, 300, 100_000).0, 127_500);
     }
 
     #[test]
