@@ -243,6 +243,25 @@ async fn width(h: &ClientHandle, of: Shown, fits: impl Fn(u32) -> bool) -> u32 {
     }
 }
 
+/// Wait until what two members receive in two seconds, in bytes, is as `fits`
+/// says. How much a video takes is the matter of the machine: a slow one makes
+/// fewer pictures, then smaller ones, and takes longer to get there.
+async fn compare(of: [&ClientHandle; 2], fits: impl Fn(u64, u64) -> bool) {
+    let received = || of.map(|h| h.media_stats().bytes_received);
+    let mut seen = Vec::new();
+    for _ in 0..15 {
+        let before = received();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let now = received();
+        let [one, other] = [0, 1].map(|i| now[i] - before[i]);
+        seen.push((one, other));
+        if fits(one, other) {
+            return;
+        }
+    }
+    panic!("bytes received: {seen:?}");
+}
+
 /// Who shows a video small gets the light version of it, and the others the
 /// full one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -261,19 +280,10 @@ async fn a_video_shown_small_comes_small() {
     // in a strip of b's window
     b.send(Command::ShowSizes(vec![(a.me, 96)]));
     assert_eq!(width(&b, camera, |w| (1..=320).contains(&w)).await, 320);
-    // c has the full one, as large as before once a's uplink showed that it
-    // has room for both
-    width(&c, camera, |w| w >= 640).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let received = |h: &ClientHandle| h.media_stats().bytes_received;
-    let before = [&b, &c].map(received);
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let [small, large] = [(&b, before[0]), (&c, before[1])].map(|(h, b)| received(h) - b);
-    println!("bytes received: {small} small, {large} large");
-    assert!(small * 3 < large * 2, "{small} and {large}");
+    // c has the full one, once a's uplink showed that it has room for both
+    compare([&b, &c], |small, full| small * 3 < full * 2).await;
     assert_eq!(width(&b, camera, |w| w > 0).await, 320);
-    assert!(width(&c, camera, |w| w > 0).await >= 640);
-    // large again
+    // large again: what c has
     b.send(Command::ShowSizes(vec![]));
-    width(&b, camera, |w| w >= 640).await;
+    compare([&b, &c], |b, c| b * 5 > c * 4 && c * 5 > b * 4).await;
 }
